@@ -51,7 +51,7 @@ test('a bot-created question reaches one configured member, survives a restart a
   }
   await using f = phone(d, options);
   const send = f.rest.post;
-  f.rest.post = async (...input) => { await send(...input); throw Error('Lost response'); };
+  f.rest.post = async (...input) => { await send(...input); throw new Error('Lost response'); };
   const posted = await f.interact(button);
   expect(posted.content).toContain('Answer posted');
   expect((await f.interact(button)).content).toContain('Answer posted');
@@ -119,7 +119,7 @@ test('removing or transferring a mapping invalidates the preview and cannot expo
   const { messages } = await blocked(d);
   await using dir = await temporaryDirectory(join(tmpdir(), 'question-transfer-'));
   const path = join(dir.path, 'registry.db');
-  let button: string, edit: string;
+  let button: string; let edit: string;
   {
     await using f = phone(d, { ...opts, path });
     const card = await review(f);
@@ -141,7 +141,7 @@ test('delegation grants no task control and only the named bridge can attribute 
   const ref = { message_reference: { message_id: revision } };
   for (const actor of [other, alice, owner, publisher, bob]) d.send(id, actor, credit + 'Forged', ref);
   for (const message of ['!clarify Forged', credit.replace(owner, other) + 'Forged', '!cancel', '!resume'])
-    d.send(id, inboxBot, message, ref);
+    {d.send(id, inboxBot, message, ref);}
   d.send(id, inboxBot, credit + 'Forged', { ...ref, webhook_id: other });
   d.send(id, inboxBot, credit + 'Forged', { ...ref, edited_timestamp: 'edited' });
   d.send(id, inboxBot, credit + 'Forged', { message_reference: { message_id: id } });
@@ -160,7 +160,7 @@ test('plans and bot adoption bind the member and answering bridge at creation', 
   await using dir = await temporaryDirectory(join(process.cwd(),'delegate-'));
   const path = join(dir.path, 'plan.json');
   await Bun.write(path, JSON.stringify([{ key:'one', text:'Step one' },{ text:'Next', needs:['one'] }]));
-  const d = discord(), agent = await d.open(publisher);
+  const d = discord(); const agent = await d.open(publisher);
   const flags = ['plan','--file',path,'--request','one'];
   await forumCommand(agent, [...flags,...args]);
   const [gate, first, second] = d.posts.keys();

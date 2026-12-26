@@ -24,9 +24,9 @@ export function recoverPublishedReply(replay: ReplyReplay, copy: PublishedCopy, 
   const { store, board, task, actor, copies: { origin }, message: m, row: { event_id: event, created_at: at } } = replay;
   const invalid = () => new Error('Native publication differs from the confirmed Discord copy or original audience.');
   const base = copy.edits?.[0]?.before ?? copy;
-  const d = base.delivery,
-    mark = d.boardTask?.publication,
-    forum = board.forum;
+  const d = base.delivery;
+    const mark = d.boardTask?.publication;
+    const forum = board.forum;
   if (
     !matchesPublication(replay, copy) || m.editedAt || m.revision !== Number(m.id) ||
     board.snapshotDiscussion(task).after !== copy.adoption ||
@@ -40,7 +40,7 @@ export function recoverPublishedReply(replay: ReplyReplay, copy: PublishedCopy, 
     (m.replyTo && !parent) ||
     base.files.length !== m.attachments.length + Number(Boolean(d.file))
   )
-    throw invalid();
+    {throw invalid();}
   const binding = { task: task.id, post: copy.post, boundary: copy.boundary, adoption: copy.adoption };
   const artifacts = m.attachments.map(attachment => {
     const file = replay.copies.restoreUpload(actor, at, attachment);
@@ -53,7 +53,7 @@ export function recoverPublishedReply(replay: ReplyReplay, copy: PublishedCopy, 
     !isDeepStrictEqual(artifacts, d.artifacts ?? []) ||
     publicationDigest(binding, actor, event, m.text, m.attachments, artifacts, parent) !== copy.digest
   )
-    throw invalid();
+    {throw invalid();}
   const entry = board.restoreFact(task.id, actor, at, {
     type: 'message.replied',
     text: m.text,
@@ -79,14 +79,14 @@ export function publicationEditSteps(copies: Map<string, PublishedCopy>) {
   for (const copy of copies.values()) {
     const edits = copy.edits ?? [];
     if (edits.length && !edits[0]?.before)
-      throw new Error('Missing original Discord delivery for a published correction.');
+      {throw new Error('Missing original Discord delivery for a published correction.');}
     for (const [i, edit] of edits.entries()) {
       if (
         !Number.isSafeInteger(edit.revision) ||
         edit.revision <= (edits[i - 1]?.revision ?? Number(copy.native)) ||
         result.has(edit.revision)
       )
-        throw new Error('Invalid native correction history.');
+        {throw new Error('Invalid native correction history.');}
       const after =
         edits[i + 1]?.before ?? (i === edits.length - 1 ? { delivery: copy.delivery, files: copy.files } : undefined);
       result.set(edit.revision, { copy, edit, after });
@@ -106,7 +106,7 @@ export function recoverPublishedEdit(replay: ReplyReplay, step: ConfirmedEdit, e
     edit.journal !== editJournal(row) ||
     board.snapshotDiscussion(task).after !== copy.adoption
   )
-    throw invalid();
+    {throw invalid();}
   const key = 'board-entry:' + board.forum + ':' + entry;
   const saved = store.db
     .query<
@@ -126,7 +126,7 @@ export function recoverPublishedEdit(replay: ReplyReplay, step: ConfirmedEdit, e
         JSON.parse(store.getMeta('attachments:' + copy.post + ':' + copy.message) ?? '[]')
       ))
   )
-    throw invalid();
+    {throw invalid();}
   const seq = recordCopyEdit(
     store,
     board,

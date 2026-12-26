@@ -65,9 +65,9 @@ export function taskMessage(view: RecordView, message: ForumMessage) {
   const creator = thread.owner_id;
   const member = task.inboxFor;
   if (!inboxMessage(view,message)) return entry;
-  if (member) return { ...entry, memberClarification: {
+  if (member) {return { ...entry, memberClarification: {
     member, creator, authorizedInboxBot: entry.author, question: message.message_reference?.message_id
-  } };
+  } };}
   return { ...entry, creatorClarification: {
     creator, authorizedInboxBot: entry.author, question: message.message_reference?.message_id
   } };

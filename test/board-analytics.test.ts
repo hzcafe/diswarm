@@ -10,8 +10,8 @@ import { DiscordAdapter } from '../src/discord.js';
 import { ConversationAnalytics } from '../src/conversation-analytics.js';
 import { alice, bob, config, fixture, forum } from './board-navigation-fixture.js';
 
-const base = Date.UTC(2026, 0, 12),
-  operator = '333333333333333333';
+const base = Date.UTC(2026, 0, 12);
+  const operator = '333333333333333333';
 const cfg = { ...config, allowedUserIds: [alice, bob, operator], boardOperatorUserIds: [alice, operator] };
 const iso = (n: number) => new Date(n).toISOString();
 const snow = (ms: number, ordinal = 0) => String((BigInt(ms) - 1420070400000n) * 4194304n + BigInt(ordinal));
@@ -25,8 +25,8 @@ const file = (name: string, discordId: string, size: number) => ({
 
 test('operator analytics measures the original author and clock, resolved addresses, current files and thread-specific answers', async () => {
   let now = base - 60000;
-  const clock = spyOn(Date, 'now').mockImplementation(() => now),
-    f = fixture(undefined, cfg);
+  const clock = spyOn(Date, 'now').mockImplementation(() => now);
+    const f = fixture(undefined, cfg);
   const report = (member = operator, end = base + 86400000) => f.run('analytics', member, iso(base), iso(end));
   const device = (member: string) =>
     chatDevice(
@@ -37,22 +37,22 @@ test('operator analytics measures the original author and clock, resolved addres
       member
     );
   try {
-    const key = join(f.dir, 'key'),
-      { agent } = await f.run('pair', alice, 'Reviewer', '--credential-file', key),
-      agentActor = 'agent:' + agent;
-    const task = f.root('root outside', '81'),
-      other = f.root('hidden', '82'),
-      second = f.root('separate visible task', '83');
+    const key = join(f.dir, 'key');
+      const { agent } = await f.run('pair', alice, 'Reviewer', '--credential-file', key);
+      const agentActor = 'agent:' + agent;
+    const task = f.root('root outside', '81');
+      const other = f.root('hidden', '82');
+      const second = f.root('separate visible task', '83');
     const give = (id: string) =>
       f.board.act('discord:' + alice, crypto.randomUUID(), { action: 'assign', id, assignee: agentActor });
     give(task.id);
     give(second.id);
     f.access(async (member, id) => !(member === operator && id === '82'));
     now = base;
-    const target = '@[' + agentActor + ']',
-      source = (id: string, channel = '81') => ({ channel, message: id });
-    const original = snow(now),
-      early = file('one.txt', snow(now, 10), 17);
+    const target = '@[' + agentActor + ']';
+      const source = (id: string, channel = '81') => ({ channel, message: id });
+    const original = snow(now);
+      const early = file('one.txt', snow(now, 10), 17);
     f.post(task.id, { text: 'wrong ' + target, source: source(original), files: [early] });
     now += 1_000;
     const direct = snow(now);
@@ -166,12 +166,12 @@ test('an empty recorded audience and a legacy message without an audience count 
 
 test('DMs use current owner consent, preserve Unicode metrics and pair each addressed message once across reopen', async () => {
   let now = base;
-  const clock = spyOn(Date, 'now').mockImplementation(() => now),
-    f = fixture(undefined, cfg);
+  const clock = spyOn(Date, 'now').mockImplementation(() => now);
+    const f = fixture(undefined, cfg);
   const report = (who: string, to = now + 1) => f.run('analytics', who, iso(base), iso(to));
   try {
-    const key = join(f.dir, 'a.key'),
-      { agent } = await f.run('pair', alice, 'Triage', '--credential-file', key);
+    const key = join(f.dir, 'a.key');
+      const { agent } = await f.run('pair', alice, 'Triage', '--credential-file', key);
     await f.board.chats.toggle(alice, agent, 0, true, 'open');
     await f.board.chats.send({ member: alice }, agent, 1, 'one', 'Café isn’t 東京 🙂');
     now += 500;
@@ -203,7 +203,7 @@ test('DMs use current owner consent, preserve Unicode metrics and pair each addr
     let forumChecks = 0;
     f.access(async (who, channel) => {
       if (who === alice && channel === forum && ++forumChecks === 3)
-        await f.board.chats.toggle(alice, agent, 3, false, 'withdraw-before-delivery');
+        {await f.board.chats.toggle(alice, agent, 3, false, 'withdraw-before-delivery');}
       return true;
     });
     await expect(report(alice)).rejects.toThrow('conversation changed');
@@ -215,12 +215,12 @@ test('DMs use current owner consent, preserve Unicode metrics and pair each addr
 });
 
 test('interaction graph bounds its node list, deduplicates reply plus mention and preserves totals inside Other', () => {
-  const ids = Array.from({ length: 12 }, (_, i) => 'agent:' + i),
-    metrics = new ConversationAnalytics(base, base + 1000, new Set(ids));
+  const ids = Array.from({ length: 12 }, (_, i) => 'agent:' + i);
+    const metrics = new ConversationAnalytics(base, base + 1000, new Set(ids));
   for (const [i, target] of ids.entries())
-    metrics.conversation('test', [
+    {metrics.conversation('test', [
       { at: base, order: i, actor: 'discord:' + i, body: 'hello', mentions: [target, target], replyAuthor: target }
-    ]);
+    ]);}
   const { interactions, responses } = metrics.result();
   expect(interactions.total).toBe(12);
   expect(interactions.nodes).toHaveLength(11);
@@ -230,8 +230,8 @@ test('interaction graph bounds its node list, deduplicates reply plus mention an
 });
 
 test('named Board reports keep each native thread, private grant, published upload and imported identity in scope', async () => {
-  const conf = { ...cfg, boardSpaces: true, boardOperatorUserIds: [alice, bob] },
-    f = fixture(undefined, conf);
+  const conf = { ...cfg, boardSpaces: true, boardOperatorUserIds: [alice, bob] };
+    const f = fixture(undefined, conf);
   const phone = (member: string) =>
     chatDevice(
       (i) => (new DiscordAdapter(conf, f.store, f.board) as any).interact(i),
@@ -240,10 +240,10 @@ test('named Board reports keep each native thread, private grant, published uplo
       forum,
       member
     );
-  const name = 'analytics',
-    path = 'reviews',
-    owner = { member: alice },
-    key = join(f.dir, 'worker.key');
+  const name = 'analytics';
+    const path = 'reviews';
+    const owner = { member: alice };
+    const key = join(f.dir, 'worker.key');
   const report = (who: string, channel: string, ...bounds: string[]) =>
     f.run('analytics', who, 'space', name, channel, ...bounds);
   let connection;
@@ -264,7 +264,7 @@ test('named Board reports keep each native thread, private grant, published uplo
         headers: { ...options.headers, authorization: 'Bearer ' + connection!.token }
       });
       const result = await response.json();
-      if (!response.ok) throw Error(JSON.stringify(result));
+      if (!response.ok) throw new Error(JSON.stringify(result));
       return result;
     };
     const post = async (data: Record<string, unknown>) =>
@@ -332,9 +332,9 @@ test('named Board reports keep each native thread, private grant, published uplo
 });
 
 test('a writer cutover retains the readable history and includes a native reply exactly once after restart', async () => {
-  const f = fixture(undefined, cfg),
-    scratch = await mkdtemp(join(tmpdir(), 'dx-analytics-cutover-')),
-    window = [iso(Date.now() - 86400000), iso(Date.now() + 86400000)];
+  const f = fixture(undefined, cfg);
+    const scratch = await mkdtemp(join(tmpdir(), 'dx-analytics-cutover-'));
+    const window = [iso(Date.now() - 86400000), iso(Date.now() + 86400000)];
   try {
     const task = f.root('Original', '88');
     f.post(task.id, { text: 'Visible source reply' });

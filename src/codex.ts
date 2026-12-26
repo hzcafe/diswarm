@@ -52,7 +52,7 @@ export async function* pagedItems<T>(read: (cursor: string | null) => Promise<Pa
     yield* page.data;
     if (!page.nextCursor) return;
     cursor = page.nextCursor;
-    if (seen.has(cursor)) throw Error(repeated);
+    if (seen.has(cursor)) throw new Error(repeated);
     seen.add(cursor);
   }
 }
@@ -98,11 +98,11 @@ export class CodexClient extends EventEmitter<CodexEvents> {
   private reconnect?: NodeJS.Timeout;
   private heartbeat?: NodeJS.Timeout;
   private retryMs = 500;
-  private pending = new Map<RequestId, Pick<PromiseWithResolvers<unknown>, 'resolve' | 'reject'>>();
+  private readonly pending = new Map<RequestId, Pick<PromiseWithResolvers<unknown>, 'resolve' | 'reject'>>();
   connected = false;
   epoch = '';
 
-  constructor(readonly socketPath: string, private timeoutMs = 15_000) { super(); }
+  constructor(readonly socketPath: string, private readonly timeoutMs = 15_000) { super(); }
 
   start(): void { if (!this.stopped) return; this.stopped = false; this.connect(); }
   private connect(): void {

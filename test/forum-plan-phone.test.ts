@@ -17,7 +17,7 @@ async function setup(rows: unknown[] = normal, d = discord()) {
   await Bun.write(file, JSON.stringify(rows));
   const agent = await d.open(publisher);
   const result = await agent.plan(file,{ request:'test' });
-  if (!('plan' in result)) throw Error('No plan release.');
+  if (!('plan' in result)) throw new Error('No plan release.');
   const posts = result.tasks.map(t => t.id);
   const ui = phone(d, { bot:inboxBot });
   d.reads.clear();
@@ -32,9 +32,9 @@ test('a private plan opens in publication order from the gate or a task and foll
   const [child,first,paused,last] = d.posts;
   const neighbor = d.create('Other', '!task',publisher);
   const hold = await d.agent.change(paused!, '!hold Waiting');
-  const rest = d.ui.rest, get = rest.get;
+  const rest = d.ui.rest; const get = rest.get;
   rest.get = async (path,opts) => {
-    if (path === Routes.guildActiveThreads(guild) || path.includes('/threads/archived')) throw Error('Unrelated directory scan');
+    if (path === Routes.guildActiveThreads(guild) || path.includes('/threads/archived')) throw new Error('Unrelated directory scan');
     return get(path,opts);
   };
   d.reads.clear();

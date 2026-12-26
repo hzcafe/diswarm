@@ -10,7 +10,7 @@ import { reviewFixture } from './fixtures/forum-review.js';
 
 const patch = (color: string) => JSON.stringify({ files: [{ path: 'receipt.txt', text: color + '\n' }] });
 const blocked = JSON.stringify({ question: 'What color?' });
-const stop: Respond = async () => { throw Error('Unexpected turn'); };
+const stop: Respond = async () => { throw new Error('Unexpected turn'); };
 
 function team() {
   const d = reviewFixture();
@@ -20,12 +20,12 @@ function team() {
   const task = (creator = owner, assignee = '') => d.create('Receipt', '!task' + (assignee ? ' <@' + assignee + '>' : '') +
     ' at ' + d.base + '\nUpdate receipt.txt', creator);
   const actor = async (id: string, onPoll: () => void | Promise<void>) => {
-    const api = d.api(id), get = api.get;
+    const api = d.api(id); const get = api.get;
     api.get = async (path, options) => {
-      if (path === Routes.guildActiveThreads(guild) || path === Routes.channelThreads(forum, 'public')) throw Error('Unexpected forum enumeration');
+      if (path === Routes.guildActiveThreads(guild) || path === Routes.channelThreads(forum, 'public')) throw new Error('Unexpected forum enumeration');
       return get(path, options);
     };
-    const agent = await ForumAgent.connect(api, forum, d.now), read = agent.threads.bind(agent);
+    const agent = await ForumAgent.connect(api, forum, d.now); const read = agent.threads.bind(agent);
     agent.threads = async (archived, post) => {
       await onPoll();
       return read(archived, post);
@@ -38,7 +38,7 @@ function team() {
 test('a running author handles a phone clarification and a rejection, then a fresh host sees the spent limit', async () => {
   using d = team();
   const unrelated = d.task(owner, alice);
-  const post = d.task(), messages = d.posts.get(post)!.messages;
+  const post = d.task(); const messages = d.posts.get(post)!.messages;
   const worker = await d.actor(alice, async () => {
     const last = messages.at(-1)!;
     if (last.content.startsWith('!block')) d.send(post, owner, '!clarify Aqua', { message_reference: { message_id: last.id } });
@@ -69,10 +69,10 @@ test('a running author handles a phone clarification and a rejection, then a fre
 
 test('only ready mode accepts a post filter and a bounded turn count', async () => {
   using d = team();
-  const post = d.task(), worker = await d.open(alice);
+  const post = d.task(); const worker = await d.open(alice);
   for (const args of [d.work, d.review]) {
     for (const bad of [['--limit', '0'], ['--limit', '101'], ['--limit', '1.5'], ['--post', 'missing']])
-      await expect(forumCommand(worker, [...args, ...bad], stop)).rejects.toThrow(/diswarm|Discord ID/);
+      {await expect(forumCommand(worker, [...args, ...bad], stop)).rejects.toThrow(/diswarm|Discord ID/);}
   }
   for (const extra of [['--post', post], ['--limit', '2']]) {
     await expect(forumCommand(worker, ['review', 'claude', post, post, ...extra], stop)).rejects.toThrow('diswarm');
@@ -84,7 +84,7 @@ test('only ready mode accepts a post filter and a bounded turn count', async () 
 
 test('review recovery requires a bounded single post and an applied control from the trusted task', async () => {
   using d = team();
-  const post = d.task(), stranger = d.task(other), neighbor = d.task();
+  const post = d.task(); const stranger = d.task(other); const neighbor = d.task();
   const worker = await d.actor(bob, () => {});
   const selected = ['--post', post, '--limit', '1'];
   for (const args of [
@@ -100,13 +100,13 @@ test('review recovery requires a bounded single post and an applied control from
   for (const id of [neighbor, note.id, stale.id]) await expect(run(post, id)).rejects.toThrow('applied task control');
   expect(await run(post, post)).toEqual({ used: 0, decisions: [], reason: 'idle', receipts: [] });
   expect([...d.reads]).toEqual([post]);
-  d.beforeRead.set(post, () => { throw Object.assign(Error('Denied'), { status: 403 }); });
+  d.beforeRead.set(post, () => { throw Object.assign(new Error('Denied'), { status: 403 }); });
   await expect(run(post, post)).rejects.toThrow('unavailable');
 });
 
 test('a fresh reviewer counts accepted questions, rejections and approvals even after a lost receipt', async () => {
   using d = team();
-  const post = d.task(), messages = d.posts.get(post)!.messages;
+  const post = d.task(); const messages = d.posts.get(post)!.messages;
   const author = await d.open(alice);
   const work = [...d.work, '--post', post, '--limit', '2'];
   await forumCommand(author, work, async () => patch('blue'));
@@ -114,11 +114,11 @@ test('a fresh reviewer counts accepted questions, rejections and approvals even 
   const args = (limit: number, after = post) => [...d.review, '--post', post, '--limit', String(limit), '--after', after];
   const review = async (limit: number, respond = stop, after = post) =>
     forumCommand(await d.open(bob), args(limit, after), respond);
-  const api = d.api(bob), send = api.post;
+  const api = d.api(bob); const send = api.post;
   api.post = async (path, options) => {
     await send(path, options);
-    d.beforeRead.set(post, () => { throw Error('Offline before confirmation'); });
-    throw Error('Lost reply');
+    d.beforeRead.set(post, () => { throw new Error('Offline before confirmation'); });
+    throw new Error('Lost reply');
   };
   const offline = await ForumAgent.connect(api, forum, d.now);
   await expect(forumCommand(offline, args(1), async () => 'QUESTION\nWhich color?')).rejects.toThrow('Offline');
@@ -147,7 +147,7 @@ test('a fresh reviewer counts accepted questions, rejections and approvals even 
 
 test('a running reviewer stops when a decision it observed disappears before the next poll', async () => {
   using d = team();
-  const post = d.task(), messages = d.posts.get(post)!.messages;
+  const post = d.task(); const messages = d.posts.get(post)!.messages;
   await forumCommand(await d.open(alice), d.work, async () => patch('aqua'));
   const reviewer = await d.actor(bob, () => {
     if (messages.at(-1)!.content.startsWith('!ask ')) messages.pop();
@@ -166,12 +166,12 @@ test('recovery reuses the last active lease, counts archived attempts and respec
   using d = team();
   const untrusted = d.task(other, alice);
   const wrong = d.create('Other base', '!task <@' + alice + '> at ' + 'a'.repeat(40));
-  const open = d.task(), assigned = d.task(owner, alice), held = d.task(owner, bob);
+  const open = d.task(); const assigned = d.task(owner, alice); const held = d.task(owner, bob);
   const args = [...d.work, '--limit', '2'];
   let calls = 0;
   await expect(forumCommand(await d.open(alice), args, async () => {
     if (++calls === 1) return blocked;
-    throw Error('Model timed out');
+    throw new Error('Model timed out');
   })).rejects.toThrow('Model timed out');
   const first = d.posts.get(assigned)!;
   expect(first.messages.at(-1)?.content).toStartWith('!block ');
@@ -179,7 +179,7 @@ test('recovery reuses the last active lease, counts archived attempts and respec
   const messages = d.posts.get(open)!.messages;
   const claim = messages.at(-1)!.id;
   expect(messages.at(-1)?.content).toStartWith('!claim ');
-  d.beforeRead.set(assigned, () => { throw Object.assign(Error('Denied'), { status: 403 }); });
+  d.beforeRead.set(assigned, () => { throw Object.assign(new Error('Denied'), { status: 403 }); });
   await expect(forumCommand(await d.open(alice), args, stop)).rejects.toThrow('unavailable');
   d.beforeRead.clear();
   await expect(forumCommand(await d.open(alice), [...args, '--lease-seconds', '60'], stop)).rejects.toThrow('already ran');
@@ -196,16 +196,16 @@ test('recovery reuses the last active lease, counts archived attempts and respec
 
 test('a reviewer waits for an attributed reply, verifies the new revision and stops when closed', async () => {
   using d = team();
-  const post = d.task(), messages = d.posts.get(post)!.messages;
+  const post = d.task(); const messages = d.posts.get(post)!.messages;
   const work = await forumCommand(await d.open(alice), [...d.work, '--post', post], async () => patch('aqua'));
   expect(work).toMatchObject({ state: 'review', id: post });
   const neighbor = d.task();
   const change = messages.at(-1)!.id;
-  let polls = 0, clarification = '';
+  let polls = 0; let clarification = '';
   const reviewer = await d.actor(bob, () => {
     const last = messages.at(-1)!;
     if (last.content.startsWith('!ask') && ++polls === 2)
-      clarification = d.send(post, owner, '!clarify Yes, aqua.', { message_reference: { message_id: last.id } }).id;
+      {clarification = d.send(post, owner, '!clarify Yes, aqua.', { message_reference: { message_id: last.id } }).id;}
   });
   const args = [...d.review, '--post', post, '--wait-seconds', '1', '--limit', '3'];
   const prompts: string[] = [];
@@ -229,7 +229,7 @@ test('interrupting a reviewer leaves the proposal available to the next host', a
   const controller = new AbortController();
   const respond: Respond = async (_, _prompt, signal) => {
     expect(signal?.aborted).toBe(false);
-    controller.abort(Error('Operator stopped'));
+    controller.abort(new Error('Operator stopped'));
     expect(signal?.aborted).toBe(true);
     expect(signal?.reason).toBe(controller.signal.reason);
     return 'APPROVE\nToo late';
@@ -242,7 +242,7 @@ test('interrupting a reviewer leaves the proposal available to the next host', a
 
 test('scoped workers stop on cancellation and idle without taking another assignment', async () => {
   using d = team();
-  const post = d.task(), neighbor = d.task(owner, alice);
+  const post = d.task(); const neighbor = d.task(owner, alice);
   const args = [...d.work, '--post', post, '--limit', '4'];
   expect(await forumCommand(await d.open(alice), args, async () => blocked)).toMatchObject({ used: 1, reason: 'idle' });
   d.send(post, owner, '!cancel');
@@ -254,9 +254,9 @@ test('scoped workers stop on cancellation and idle without taking another assign
 test('direct lookups verify the forum, creator, archive and message access before work or review', async () => {
   using d = team();
   const foreign = d.create('Other forum', '!task at ' + d.base, owner, { parent: other });
-  const stranger = d.task(other), archived = d.task(), denied = d.task();
+  const stranger = d.task(other); const archived = d.task(); const denied = d.task();
   d.posts.get(archived)!.thread.thread_metadata.archived = true;
-  d.beforeRead.set(denied, () => { throw Object.assign(Error('Denied'), { status: 403 }); });
+  d.beforeRead.set(denied, () => { throw Object.assign(new Error('Denied'), { status: 403 }); });
   for (const [id, args] of [[alice, d.work], [bob, d.review]] as const) {
     const agent = await d.actor(id, () => {});
     const run = (post: string) => forumCommand(agent, [...args, '--limit', '2', '--post', post], stop);

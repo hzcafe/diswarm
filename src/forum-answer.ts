@@ -10,8 +10,8 @@ type Answer = {
 
 function validateInput(messages: ForumMessage[], request: Answer) {
   const input = messages.find(m => m.id === request.input);
-  if (!input || input.webhook_id || input.author.id === request.me) throw Error('Choose an incoming message on this post.');
-  if (request.version && messageVersion(input) !== request.version) throw Error('The input changed. Read it again.');
+  if (!input || input.webhook_id || input.author.id === request.me) throw new Error('Choose an incoming message on this post.');
+  if (request.version && messageVersion(input) !== request.version) throw new Error('The input changed. Read it again.');
   return input;
 }
 
@@ -21,7 +21,7 @@ function received(messages: ForumMessage[], request: Answer) {
     m.channel_id === request.post && references(m, thread, request.input) && !controlText(m.content));
   const [reply] = replies;
   if (reply && (replies.length > 1 || reply.content !== request.body.content || (!request.full && reply.attachments.length > 0)))
-    throw Error('This worker already answered that message. Read the discussion before posting a correction.');
+    {throw new Error('This worker already answered that message. Read the discussion before posting a correction.');}
   return reply;
 }
 
@@ -42,7 +42,7 @@ async function send(rest: Transport, read: Read, request: Answer) {
     throw sent.error;
   }
   const receipt = received([messageSchema.parse(sent.result)], request);
-  if (!receipt) throw Error('Discord did not confirm the reply on the selected message.');
+  if (!receipt) throw new Error('Discord did not confirm the reply on the selected message.');
   return receipt;
 }
 
@@ -57,7 +57,7 @@ export async function answer(rest: Transport, read: Read, request: Answer) {
     validateInput(latest, { ...request, version });
     const saved = received(latest, request);
     if (!saved || attachmentVersion(saved) !== attachmentVersion(receipt))
-      throw Error('Full reply changed during verification.');
+      {throw new Error('Full reply changed during verification.');}
     return saved;
   };
   await readReply(await check(), request.full.hash);

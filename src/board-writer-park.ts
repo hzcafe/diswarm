@@ -66,7 +66,7 @@ export function recordNativeEnrollment(db: Database, forum: string, agent: strin
   const handoff = writerHandoff(db, forum);
   if (!sourceFenced(handoff)) return;
   if (!db.inTransaction || handoff?.state !== 'native' || !/^\d{1,20}$/.test(forum))
-    throw new Error('The task writer is parked or sealed.');
+    {throw new Error('The task writer is parked or sealed.');}
   db.exec(`CREATE TABLE IF NOT EXISTS board_native_enrollments(
     forum TEXT NOT NULL,ticket TEXT NOT NULL,agent TEXT NOT NULL,owner TEXT NOT NULL,PRIMARY KEY(forum,ticket,agent));`);
   const name = 'dx_park_' + forum + '_board_agents_INSERT';
@@ -97,7 +97,7 @@ export function parkWriter(
   if (old?.state === 'parked' && old.generation === expectedGeneration + 1 && matchesStage(old, stage)) return old;
   if (!ready) return;
   if (sourceFenced(old) || (old?.generation ?? 0) !== expectedGeneration)
-    throw new Error('The writer generation changed. Refresh the cutover check.');
+    {throw new Error('The writer generation changed. Refresh the cutover check.');}
   const receipt: Park = {
     state: 'parked',
     ticket: randomUUID(),
@@ -126,7 +126,7 @@ export function transferWriter(
     before.state !== (head ? 'native' : 'parked') ||
     (head && before.directory !== directory)
   )
-    throw new Error('The task writer handoff changed.');
+    {throw new Error('The task writer handoff changed.');}
   const next: Park = {
     ...before,
     directory,
@@ -142,7 +142,7 @@ export function releaseWriter(db: Database, forum: string, ticket: string, detac
     .transaction(() => {
       const park = writerHandoff(db, forum);
       if (!park || park.ticket !== ticket)
-        throw new Error('The ticket does not identify the current task writer handoff.');
+        {throw new Error('The ticket does not identify the current task writer handoff.');}
       if (park.state === 'released') return park;
       if (
         park.state !== 'parked' &&
@@ -153,7 +153,7 @@ export function releaseWriter(db: Database, forum: string, ticket: string, detac
           park.sealedHead.sha256 === detachedHead.sha256
         )
       )
-        throw new Error('The task writer was transferred. Recover its changes before rollback.');
+        {throw new Error('The task writer was transferred. Recover its changes before rollback.');}
       guards(db, forum, false);
       const { directory, sealedHead, ...base } = park;
       const receipt: Park = { ...base, state: 'released', generation: park.generation + 1 };

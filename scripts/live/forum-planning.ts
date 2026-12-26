@@ -216,7 +216,7 @@ async function verify() {
     publish(d, source, 8);
     const receipt = publish(d, source);
     if (malformed) d.advance(Date.now() - d.now() + 1);
-    const gate = receipt.plan, copy = [...d.posts.values()].find(p => p.thread.name === 'Copy')?.thread.id;
+    const gate = receipt.plan; const copy = [...d.posts.values()].find(p => p.thread.name === 'Copy')?.thread.id;
     assert(copy);
     if (!source) assert.deepEqual(receipt.tasks.map((t: { id:string }) => t.id),[copy,first]);
     await assert.rejects(d.run(alice,'claim',copy), /unavailable/);

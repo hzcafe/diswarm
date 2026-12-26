@@ -11,7 +11,7 @@ export const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c'
 export function reviewFixture(initial: Record<string, string> = { 'receipt.txt': 'pending\n' }) {
   const d = discord();
   const dir = mkdtempSync(resolve('.review-'));
-  const seed = join(dir, 'seed'), output = join(dir, 'worker');
+  const seed = join(dir, 'seed'); const output = join(dir, 'worker');
   mkdirSync(seed);
   mkdirSync(output);
   git(seed, 'init', '--quiet', '--template=');

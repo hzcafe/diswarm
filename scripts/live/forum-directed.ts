@@ -54,7 +54,7 @@ async function exercise() {
     topic.thread.last_message_id = answers[1].id;
     return answers;
   };
-  const a = randomBytes(4).toString('hex'), b = randomBytes(4).toString('hex'), c = randomBytes(4).toString('hex');
+  const a = randomBytes(4).toString('hex'); const b = randomBytes(4).toString('hex'); const c = randomBytes(4).toString('hex');
   const first = d.send(post, owner, '<@' + alice + '> Choose either ' + a + ' or ' + b + '. Reply only with the selected code.');
   const second = d.send(post, other, '<@' + bob + '> Respond only with this code: ' + c);
   const again = 'What was your previous answer? Repeat just that exact code.';

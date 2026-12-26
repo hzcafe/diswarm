@@ -10,7 +10,7 @@ import { ForumAgent } from '../src/forum-agent.js';
 import { forumCommand } from '../src/forum-cli.js';
 import type { Respond } from '../src/forum-native.js';
 
-const forbidden: Respond = async () => { throw Error('Unexpected inference'); };
+const forbidden: Respond = async () => { throw new Error('Unexpected inference'); };
 const scope = ['--text','--from',owner];
 const ready = [...scope,'--ready','--request','text'];
 const limited = [...ready,'--limit','1'];
@@ -119,7 +119,7 @@ test('text mode refuses code options, foreign and stale claims, and omitted scop
   const d = discord();
   const post = d.create('Text','!task');
   for (const extra of [['--repo','.'],['--base',pin],['--project','app'],['--reviewer',bob],['--path','code'],['--retry-format']])
-    await expect(write(d,forbidden,[...ready,...extra])).rejects.toThrow('diswarm agent');
+    {await expect(write(d,forbidden,[...ready,...extra])).rejects.toThrow('diswarm agent');}
   await expect(write(d,forbidden,['--text','--ready','--request','bad'])).rejects.toThrow('diswarm agent');
   expect(d.posts.get(post)!.messages).toHaveLength(1);
   const claim = (await d.run(alice,'claim',post,'--lease-seconds','30')).lease!.id;
@@ -195,7 +195,7 @@ test.each(['missing','wrong','changed','during','revoked'])('attachment failure 
   await expect(write(d,async () => {
     calls++;
     if (kind === 'during') corrupt();
-    if (kind === 'revoked') d.beforeRead.set(post,() => { throw Object.assign(Error('Access denied'),{ status:403 }); });
+    if (kind === 'revoked') d.beforeRead.set(post,() => { throw Object.assign(new Error('Access denied'),{ status:403 }); });
     return 'Should never appear';
   },[...ready,'--post',child],bob)).rejects.toThrow();
   expect(calls).toBe(['during','revoked'].includes(kind) ? 1 : 0);
@@ -210,7 +210,7 @@ test('a lost completion response recovers the original result and a restarted wo
   let writes = 0;
   rest.post = async (...args) => {
     const result = await send(...args);
-    if (++writes === 2) throw Error('Receipt lost');
+    if (++writes === 2) throw new Error('Receipt lost');
     return result;
   };
   const agent = await ForumAgent.connect(rest,forum,d.now);
@@ -254,7 +254,7 @@ test('losing visibility during confirmation leaves one accepted upload and no du
   const fetch = globalThis.fetch;
   globalThis.fetch = Object.assign(async (url:Request | URL | string,init?:RequestInit) => {
     const result = await fetch(url,init);
-    d.beforeRead.set(id,() => { throw Object.assign(Error('Lost access'),{ status:403 }); });
+    d.beforeRead.set(id,() => { throw Object.assign(new Error('Lost access'),{ status:403 }); });
     return result;
   },fetch);
   const args = [...limited,'--post',id];
@@ -328,12 +328,12 @@ test('an edit during completion leaves a single stale receipt, including after t
   const d=discord();
   const post=d.create('Answer','!task');
   const note=d.send(post,owner,'Aqua');
-  const api=d.api(alice), deliver=api.post;
+  const api=d.api(alice); const deliver=api.post;
   api.post=async(...args)=>{
     const result=await deliver(...args);
     if(d.posts.get(post)!.messages.at(-1)?.content.startsWith('!done')){
       note.content='Gold';
-      throw Error('Lost response');
+      throw new Error('Lost response');
     }
     return result;
   };

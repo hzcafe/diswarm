@@ -9,9 +9,9 @@ export { boardUsage, filesUsage };
 
 const envelope = z.looseObject({ args: z.array(z.string()), profile: z.string().regex(/^[a-zA-Z0-9._-]{1,80}$/), request: z.string() });
 export type BoardRequest = z.output<typeof envelope>;
-const yes = z.literal(true), boolean = z.boolean(), text = z.string();
-const positive = z.int().positive(), seconds = positive.max(2147483);
-const absolutePath = text.startsWith('/'), nonempty = text.min(1), revision = z.int().nonnegative();
+const yes = z.literal(true); const boolean = z.boolean(); const text = z.string();
+const positive = z.int().positive(); const seconds = positive.max(2147483);
+const absolutePath = text.startsWith('/'); const nonempty = text.min(1); const revision = z.int().nonnegative();
 const sequences = z.array(z.int());
 const cursorCommands = new Set(['search', 'directory', 'space', ...activityCommands]);
 
@@ -23,10 +23,10 @@ export function boardEnvelope(body: string, bytes: number) {
     const kib = verb === 'picture' && subcommand === 'set' ? 352
       : verb === 'space' && subcommand === 'register-schema' ? 96
       : verb === 'propose' ? 160 : 32;
-    if (bytes > kib * 1024 && !['plan', 'save-notes'].includes(verb)) throw Error('Board request exceeds 32 KiB');
+    if (bytes > kib * 1024 && !['plan', 'save-notes'].includes(verb)) throw new Error('Board request exceeds 32 KiB');
   }
   const request = envelope.safeParse(raw);
-  if (!request.success) throw Error('Invalid board request');
+  if (!request.success) throw new Error('Invalid board request');
   return request.data;
 }
 
@@ -39,7 +39,7 @@ export function listenerWaitTarget(action: string, subcommand?: string) {
 function option<T>(value: unknown, schema: z.ZodType<T>, error: string, allowed = true): T | undefined {
   if (value === undefined) return;
   const result = schema.safeParse(value);
-  if (!allowed || !result.success) throw Error(error);
+  if (!allowed || !result.success) throw new Error(error);
   return result.data;
 }
 
@@ -59,7 +59,7 @@ export function searchOptions(body: BoardRequest) {
 export function boardOptions(body: BoardRequest) {
   const [action = '', subcommand] = body.args;
   if ((body.sort !== undefined && action !== 'search') || (body.cursor !== undefined && !cursorCommands.has(action)))
-    throw Error('Use --sort with search and --cursor with search, directory, Activity or named Boards.');
+    {throw new Error('Use --sort with search and --cursor with search, directory, Activity or named Boards.');}
   const waitForDrain = option(body.waitForDrain, yes, 'Use drain --wait to wait for current workers.', action === 'drain');
   const waitForWork = option(body.waitForWork, boolean, 'Use --wait with claim --ready', action === 'claim-ready');
   const waitSeconds = option(body.waitSeconds, seconds,
@@ -72,11 +72,11 @@ export function boardOptions(body: BoardRequest) {
   const assignee = option(body.assignee, nonempty, 'Use --for with create or list', ['create', 'list'].includes(action));
   const pool = option(body.pool, yes, 'Use --pool with assign', action === 'assign');
   if (body.labels !== undefined && !['create', 'list', 'claim-ready'].includes(action))
-    throw Error('Use --label with create, list or claim --ready');
+    {throw new Error('Use --label with create, list or claim --ready');}
   if (action !== 'list' && [body.state, body.by, body.post].some(v => v !== undefined))
-    throw Error('Use --state, --by and --post with list');
+    {throw new Error('Use --state, --by and --post with list');}
   if (action !== 'label' && [body.unset, body.conditions, body.absent].some(v => v !== undefined))
-    throw Error('Use label conditions with board label');
+    {throw new Error('Use label conditions with board label');}
   const remove = option(body.remove, boolean, 'Use --remove with react', action === 'react');
   const entry = option(body.entry, positive, 'Supply a positive --entry sequence with react, reactions, label or labels',
     ['react', 'reactions', 'labels', 'label'].includes(action));
@@ -109,10 +109,10 @@ function parseCommand<A extends Arguments>(forms: Forms<A>) {
   };
 }
 
-const task = z.tuple([nonempty]), taskText = z.tuple([nonempty, text]), pair = z.tuple([nonempty, nonempty]);
-const optionalText = text.optional(), taskTail = task.rest(text);
-const rawNumber = text.transform(Number), after = rawNumber.default(0);
-const epoch = nonempty.transform(Number), lease = z.tuple([nonempty, epoch]), settlement = z.tuple([nonempty, epoch, optionalText]);
+const task = z.tuple([nonempty]); const taskText = z.tuple([nonempty, text]); const pair = z.tuple([nonempty, nonempty]);
+const optionalText = text.optional(); const taskTail = task.rest(text);
+const rawNumber = text.transform(Number); const after = rawNumber.default(0);
+const epoch = nonempty.transform(Number); const lease = z.tuple([nonempty, epoch]); const settlement = z.tuple([nonempty, epoch, optionalText]);
 const leaseForms = {
   claim: task, renew: lease, release: lease, complete: settlement, fail: settlement, ask: settlement
 } satisfies Record<LeaseControl['action'], z.ZodType>;
@@ -150,7 +150,7 @@ function commands<A extends Arguments>(forms: Forms<A>) {
     return routes;
   };
 }
-export const hostCommands = commands(hostForms), decisionCommands = commands(decisionForms);
+export const hostCommands = commands(hostForms); export const decisionCommands = commands(decisionForms);
 export function isLeaseCommand(value: ReturnType<typeof assignedArguments>): value is NonNullable<ReturnType<typeof leaseArguments>> {
   return value !== undefined && isLeaseAction(value[0]);
 }

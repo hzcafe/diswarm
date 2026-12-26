@@ -20,16 +20,16 @@ const answer = 'Aqua';
 const marker = 'This scripted task needs no member action.\n';
 const document = (code:string) => marker + 'Fixture line.\n'.repeat(170) + 'Final code ' + code;
 const receipt = z.object({ id:z.string() });
-const never: Respond = async () => { throw Error('Unexpected extra inference'); };
+const never: Respond = async () => { throw new Error('Unexpected extra inference'); };
 const spent = { receipts:[],used:1,reason:'limit' };
 
 function restricted(rest:Transport, forum:string, actor:string, created:(post:string) => void) {
   const posts:string[] = [];
   const allowed = new Set<string>([Routes.user('@me'),Routes.currentApplication(),Routes.channel(forum)]);
-  let offline = false, writes = 0;
+  let offline = false; let writes = 0;
   const transport:Transport = {
     async get(path, options) {
-      if (offline) throw Error('Scripted disconnect');
+      if (offline) throw new Error('Scripted disconnect');
       assert(allowed.has(path),'Unexpected read outside this trial');
       const value = await rest.get(path,options);
       if (Array.isArray(value)) assert(value.every(m => m.author.id === actor && m.author.bot && !m.webhook_id && !m.edited_timestamp));
@@ -50,7 +50,7 @@ function restricted(rest:Transport, forum:string, actor:string, created:(post:st
         allowed.add(Routes.channelMessage(id,id));
       } else if (options?.files?.length) {
         offline = true;
-        throw Error('Scripted disconnect');
+        throw new Error('Scripted disconnect');
       }
       return result;
     }
@@ -88,7 +88,7 @@ async function inspect(agent:ForumAgent, posts:string[]) {
   assert.equal(source.messages[3].message_reference?.message_id,source.messages[2].id);
   const sha256 = sha256Hex(document(code));
   await verifyResult(source,sha256);
-  const first = await expandedResults(extract), second = await expandedResults(confirm);
+  const first = await expandedResults(extract); const second = await expandedResults(confirm);
   assert.equal(first?.[0]?.result,document(code));
   assert.equal(second?.[0]?.result,code);
   assert.equal(first[0].message,source.task.revision);

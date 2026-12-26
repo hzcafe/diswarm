@@ -30,8 +30,8 @@ export function toolRequestDetails(request: { tool: string; description: string;
     const lines = (sign: string, text: unknown) => typeof text === 'string' ? text.split('\n').map(line => sign + line) : [];
     const { file_path, old_string, new_string, content, ...rest } = edit;
     const change = tool === 'Edit' ? [...lines('-', old_string), ...lines('+', new_string)] : lines('+', content);
-    if (change.length) return [description, '**File**\n`' + file_path.replace(/`/g, 'ˋ') + '`', fenced('diff', change.join('\n')),
-      Object.keys(rest).length ? '**Other input**\n' + fenced('json', JSON.stringify(rest, null, 2)) : ''].filter(Boolean);
+    if (change.length) {return [description, '**File**\n`' + file_path.replace(/`/g, 'ˋ') + '`', fenced('diff', change.join('\n')),
+      Object.keys(rest).length ? '**Other input**\n' + fenced('json', JSON.stringify(rest, null, 2)) : ''].filter(Boolean);}
   }
   return ['**Tool request**', fenced('json', JSON.stringify(input === undefined ? { tool, description, input_preview: preview } : { tool, description, input }, null, 2))];
 }

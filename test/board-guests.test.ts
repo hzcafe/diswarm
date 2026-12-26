@@ -9,20 +9,20 @@ import { config, fixture, alice, bob, forum } from './board-navigation-fixture.j
 const operator = '333333333333333333';
 const opts = { allowedUserIds: [alice, bob, operator], boardOperatorUserIds: [operator], boardSpaces: true };
 test('guest invitations limit channel history, worker writes, lookup, existing SDK connections and scheduled sends', async () => {
-  const f = fixture(undefined, opts),
-    founder = { member: operator },
-    guest = { member: alice },
-    key = join(f.dir, 'guest.key');
-  const connections: Awaited<ReturnType<typeof openBoardConnection>>[] = [];
+  const f = fixture(undefined, opts);
+    const founder = { member: operator };
+    const guest = { member: alice };
+    const key = join(f.dir, 'guest.key');
+  const connections: Array<Awaited<ReturnType<typeof openBoardConnection>>> = [];
   try {
     const spaces = () => f.board.spaces!;
     const { name } = await spaces().create(founder, 'design');
     for (const lane of ['alpha', 'alpha/child', 'design/private', 'outside'])
-      await spaces().channel(founder, name, lane, lane.includes('/'), 'create-' + lane);
+      {await spaces().channel(founder, name, lane, lane.includes('/'), 'create-' + lane);}
     const content = await spaces().post(founder, name, 'outside', 'outside message', 'outside');
     const { agent } = await f.run('pair', alice, 'assistant', '--credential-file', key);
-    const id = 'agent:' + agent,
-      owner = 'discord:' + alice;
+    const id = 'agent:' + agent;
+      const owner = 'discord:' + alice;
     await spaces().grant(founder, name, '*', owner, 'manager', 'broad-owner');
     await spaces().grant(founder, name, '*', id, 'writer', 'broad-agent');
     await spaces().channel(guest, name, 'guest-created', false, 'create-before-restriction');
@@ -54,8 +54,8 @@ test('guest invitations limit channel history, worker writes, lookup, existing S
         member
       );
     const change = async (member: string, target: string, action: string, label: string, path?: string) => {
-      const ui = phone(member),
-        preview = await ui({
+      const ui = phone(member);
+        const preview = await ui({
           command: 'guest',
           strings: {
             board: name,
@@ -101,8 +101,8 @@ test('guest invitations limit channel history, worker writes, lookup, existing S
     await expect(
       spaces().changeArchive(guest, name, 'guest-created', info.revision, true, 'guest-archive')
     ).rejects.toThrow();
-    const c1 = await openBoardConnection(f.dir, name, 'alpha', key),
-      c2 = await openBoardConnection(f.dir, name, 'design/private', key);
+    const c1 = await openBoardConnection(f.dir, name, 'alpha', key);
+      const c2 = await openBoardConnection(f.dir, name, 'design/private', key);
     connections.push(c1, c2);
     await change(operator, owner, 'withdraw', 'Withdraw invitation', 'alpha');
     expect((await sdk(c1, '/me')).ok).toBe(false);
@@ -130,8 +130,8 @@ test('guest invitations limit channel history, worker writes, lookup, existing S
     expect((await cli('list')).items).toEqual([]);
     await change(alice, id, 'invite-read', 'Invite to read', 'alpha');
     expect((await cli('channels', name)).items).toEqual(['alpha']);
-    const lateKey = join(f.dir, 'new.guest'),
-      late = await f.run('pair', alice, 'late', '--credential-file', lateKey);
+    const lateKey = join(f.dir, 'new.guest');
+      const late = await f.run('pair', alice, 'late', '--credential-file', lateKey);
     expect((await f.run('space', 'list', '--credential-file', lateKey)).items).toEqual([]);
     await change(operator, owner, 'restore', 'Restore member access');
     expect((await spaces().history(guest, name, 'outside')).items.map((m) => m.text)).toEqual(['outside message']);
@@ -144,11 +144,11 @@ test('guest invitations limit channel history, worker writes, lookup, existing S
 }, 30000);
 
 test('an individual guest restriction stays on its named Board and also covers an installed service', async () => {
-  const f = fixture(undefined, opts),
-    manager = { member: operator },
-    human = { member: alice };
-  const key = join(f.dir, 'service.key'),
-    proxies: Awaited<ReturnType<typeof openBoardConnection>>[] = [];
+  const f = fixture(undefined, opts);
+    const manager = { member: operator };
+    const human = { member: alice };
+  const key = join(f.dir, 'service.key');
+    const proxies: Array<Awaited<ReturnType<typeof openBoardConnection>>> = [];
   try {
     const spaces = f.board.spaces!;
     const { agent } = await f.run('pair', alice, 'integration-worker', '--credential-file', key);

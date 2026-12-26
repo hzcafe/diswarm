@@ -14,7 +14,7 @@ import { sha256Hex } from '../src/digest.js';
 import { fixture, alice, bob, config, forum } from './board-navigation-fixture.js';
 
 const settings = { allowedUserIds:[alice,bob], boardFileQuotaBytes:32 };
-const a = { member:alice }, b = { member:bob };
+const a = { member:alice }; const b = { member:bob };
 const phone = (f: ReturnType<typeof fixture>, member: string, channel = '80') => chatDevice(
   input => new DiscordAdapter(config,f.store,f.board)['interact'](input), config.guildId,forum,channel,member);
 const attachment = { name:'report.txt',size:4,contentType:'text/plain',url:'https://cdn.discordapp.com/attachments/80/456/report.txt' };
@@ -24,7 +24,7 @@ test('mobile Files stores a private upload, shares one version and rejects old b
   const f = fixture(undefined,settings);
   const task = f.root('Delivery','80');
   f.root('Other','81');
-  const owner = phone(f,alice), reader = phone(f,bob);
+  const owner = phone(f,alice); const reader = phone(f,bob);
   let text = 'v1.0';
   const fetcher = spyOn(globalThis,'fetch').mockImplementation((async (url, options) => {
     expect(url).toBe(attachment.url);
@@ -81,7 +81,7 @@ test('the enrolled worker CLI publishes a version to one post and receives an au
   const f = fixture(undefined,{...settings,boardFileQuotaBytes:100});
   f.root('First','80');
   f.root('Second','81');
-  const key = join(f.dir,'worker.key'), target = join(f.dir,'out.txt');
+  const key = join(f.dir,'worker.key'); const target = join(f.dir,'out.txt');
   const worker = credentialCommands(f.run,key,'files');
   try {
     const { agent } = await f.run('pair',alice,'author','--credential-file',key);
@@ -98,7 +98,7 @@ test('the enrolled worker CLI publishes a version to one post and receives an au
     const result = await worker('share',version,'80','--request-id','publish');
     expect(result.name).toBe('result.txt');
     expect((await worker('list','runs')).items).toEqual([out]);
-    const files = f.board.files!, scope = files.scope('80')!;
+    const files = f.board.files!; const scope = files.scope('80')!;
     expect((await files.list(a)).items).toEqual([]);
     expect((await files.shared(b,files.scope('81')!)).items).toEqual([]);
     expect((await files.download(b,result.share,scope)).bytes.toString()).toBe('receipt');
@@ -135,12 +135,12 @@ test('file quota and path validation isolate each principal, serialize competing
   const put = (path: string, text: string, expected = 0) => files.put(a,{ path,expected,request:crypto.randomUUID() },data(text));
   try {
     for (const path of ['../x','a//b','.','a/.','a/../../x','a\\b','/etc/passwd','a\x01b','x'.repeat(250),'trailing '])
-      await expect(put(path,'data')).rejects.toThrow('relative');
+      {await expect(put(path,'data')).rejects.toThrow('relative');}
     await expect(put('too-big','123456789')).rejects.toThrow('oversized');
     const original = await put('runs/1/a.txt','value');
     await expect(put('runs/1','data')).rejects.toThrow('overlap');
     await expect(put('runs/1/a.txt/nested','data')).rejects.toThrow('overlap');
-    const reached = Promise.withResolvers<void>(), proceed = Promise.withResolvers<Buffer>();
+    const reached = Promise.withResolvers<void>(); const proceed = Promise.withResolvers<Buffer>();
     const late = files.put(a,{ path:original.path,expected:original.version,request:'slow' },async () => {
       reached.resolve();
       return proceed.promise;
@@ -163,9 +163,9 @@ test('file quota and path validation isolate each principal, serialize competing
 });
 
 test('sharing to a plan child checks both posts, the exact starter and the current rights of both parties', async () => {
-  const f = fixture(undefined,settings), files = f.board.files!;
+  const f = fixture(undefined,settings); const files = f.board.files!;
   try {
-    const origin = f.root('Package','80'), actor = 'discord:' + alice;
+    const origin = f.root('Package','80'); const actor = 'discord:' + alice;
     const scope = { task:origin.id,channel:'80',recordAfter:'100' };
     const { version } = f.board.plans.preview(actor,'plan',scope,[{text:'Documentation'}]);
     const receipt = await f.board.plans.applyDraft(actor,'plan','80',version);
@@ -192,13 +192,13 @@ test('sharing to a plan child checks both posts, the exact starter and the curre
 });
 
 test('a replacement during a permission check and a suspension during upload leave no stray file or share', async () => {
-  const f = fixture(undefined,{...settings,boardOperatorUserIds:[bob]}), files = f.board.files!;
+  const f = fixture(undefined,{...settings,boardOperatorUserIds:[bob]}); const files = f.board.files!;
   f.root('Public task','80');
   const task = files.scope('80')!;
   try {
     const original = await files.put(a,{path:'one.txt',request:'upload'},data('first'));
     const { share } = await files.share(a,original.version,task,'share');
-    const pending = Promise.withResolvers<void>(), wait = Promise.withResolvers<boolean>();
+    const pending = Promise.withResolvers<void>(); const wait = Promise.withResolvers<boolean>();
     f.access(async (member,channel) => {
       if (member === alice && channel === '80') { pending.resolve(); return wait.promise; }
       return true;
@@ -226,9 +226,9 @@ test('a replacement during a permission check and a suspension during upload lea
 });
 
 test('Discord paging lists only the requested folder and only explicit shares for the current post', async () => {
-  const f = fixture(undefined,settings), files = f.board.files!;
+  const f = fixture(undefined,settings); const files = f.board.files!;
   f.root('Current task','80');
-  const owner = phone(f,alice), visitor = phone(f,bob);
+  const owner = phone(f,alice); const visitor = phone(f,bob);
   const task = files.scope('80')!;
   try {
     for (let i = 0; i < 7; i++) {
@@ -264,7 +264,7 @@ test('folder storage is opt-in, with a Discord forum, enabled artifacts and a po
     await expect(parse({boardFileQuotaBytes:8})).rejects.toThrow('boardForumId');
     await expect(parse({...enabled,artifacts:{enabled:false}})).rejects.toThrow('enabled artifacts');
     for (const boardFileQuotaBytes of [-5,0,1.5,'100',2**31])
-      await expect(parse({...enabled,boardFileQuotaBytes})).rejects.toThrow('boardFileQuotaBytes');
+      {await expect(parse({...enabled,boardFileQuotaBytes})).rejects.toThrow('boardFileQuotaBytes');}
     expect((await parse(enabled)).boardFileQuotaBytes).toBe(1024);
     const pickupSession = 'claude-sdk/0b4f3c2a-9d1e-4f6a-8b7c-5d4e3f2a1b0c';
     expect(await parse({ ...enabled, pickupSession })).toMatchObject({ ...enabled, pickupSession });
@@ -273,7 +273,7 @@ test('folder storage is opt-in, with a Discord forum, enabled artifacts and a po
 });
 
 test('folder confirmation covers a stable subtree and retry cannot delete a newly uploaded file with the same name', async () => {
-  const f = fixture(undefined,settings), files = f.board.files!, owner = phone(f,alice);
+  const f = fixture(undefined,settings); const files = f.board.files!; const owner = phone(f,alice);
   f.root('Work','80');
   const task = files.scope('80')!;
   const put = (path:string) => files.put(a,{path,request:crypto.randomUUID()},data('a'));
@@ -305,7 +305,7 @@ test('folder confirmation covers a stable subtree and retry cannot delete a newl
 
 test('the Bun entry point uploads and retrieves a private file across disable and re-enable with a real Board socket', async () => {
   const dir = await mkdtemp(join(tmpdir(),'files-'));
-  const path = join(dir,'config.json'), key = join(dir,'key'), source = join(dir,'source'), target = join(dir,'receipt');
+  const path = join(dir,'config.json'); const key = join(dir,'key'); const source = join(dir,'source'); const target = join(dir,'receipt');
   const options = {guildId:alice,channelId:bob,sessionForumId:'333333333333333333',boardForumId:'333333333333333333',stateDir:dir,allowedUserIds:[alice],approverUserIds:[alice]};
   async function launch(enabled: boolean) {
     await Bun.write(path,JSON.stringify(enabled ? {...options,boardFileQuotaBytes:1024} : options));
@@ -319,7 +319,7 @@ test('the Bun entry point uploads and retrieves a private file across disable an
       cwd:dir,env:{PATH:process.env.PATH,DISWARM_CONFIG:path},stdout:'pipe',stderr:'pipe'
     });
     const [output,error,code] = await Promise.all([new Response(child.stdout).text(),new Response(child.stderr).text(),child.exited]);
-    if (code) throw Error(error);
+    if (code) throw new Error(error);
     return JSON.parse(output);
   };
   const local = credentialCommands((...args) => boardCli(dir,args),key);
@@ -346,7 +346,7 @@ test('the Bun entry point uploads and retrieves a private file across disable an
 test('the same scoped file survives writer cutover and a cold restart without entering the shared task history', async () => {
   const f = fixture(undefined,settings);
   const scratch = await mkdtemp(join(tmpdir(),'file-stage-'));
-  const key = join(f.dir,'worker.key'), output = join(f.dir,'verified');
+  const key = join(f.dir,'worker.key'); const output = join(f.dir,'verified');
   const worker = credentialCommands(f.run,key,'files');
   const reader = phone(f,bob);
   try {

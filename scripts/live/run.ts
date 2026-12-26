@@ -21,32 +21,32 @@ import { defaultSocket, type Config } from '../../src/config.js';
 import { Store } from '../../src/store.js';
 import type { ChatPort, CodexPort, Delivery } from '../../src/types.js';
 
-const owner = '111111111111111111', cheap = 'claude-haiku-5-5';
+const owner = '111111111111111111'; const cheap = 'claude-haiku-5-5';
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
 function expectThat(condition: unknown, message: string): asserts condition {
-  if (!condition) throw Error(message);
+  if (!condition) throw new Error(message);
 }
 async function until<T>(read: () => T | undefined | null | false | Promise<T | undefined | null | false>, what: string, seconds = 150): Promise<T> {
   for (const end = Date.now() + seconds * 1000; Date.now() < end; await sleep(150)) {
     const value = await read();
     if (value) return value;
   }
-  throw Error('Timed out after ' + seconds + ' s waiting for ' + what);
+  throw new Error('Timed out after ' + seconds + ' s waiting for ' + what);
 }
 
 const chat = { createThread: async (thread: { id: string }) => 'channel-' + thread.id.slice(-6), checkThread: async () => {}, hasUserInputAfter: async () => false,
   send: async () => '1', edit: async () => {} } as unknown as ChatPort;
-const noCodex = Object.assign(new EventEmitter(), { epoch: 'none', connected: false, request: async () => { throw Error('Codex is not part of this check.'); }, respond: async () => {} }) as unknown as CodexPort;
+const noCodex = Object.assign(new EventEmitter(), { epoch: 'none', connected: false, request: async () => { throw new Error('Codex is not part of this check.'); }, respond: async () => {} }) as unknown as CodexPort;
 
 /** A scratch bridge on a real store, with the helpers a check reads the thread through. */
 function scratch(config: (dir: string) => Partial<Config>, codex: CodexPort = noCodex) {
   const dir = mkdtempSync(join(tmpdir(), 'diswarm-live-'));
   mkdirSync(join(dir, 'work'));
-  const work = join(dir, 'work'), file = join(dir, 'state.sqlite');
+  const work = join(dir, 'work'); const file = join(dir, 'state.sqlite');
   const settings = { stateDir: dir, guildId: 'guild', channelId: 'parent', projectRoots: [work], allowedUserIds: [owner], approverUserIds: [owner],
     autoDiscover: false, socketPath: '/unused', ...config(work) } as Config;
-  let store = new Store(file), bridge = new Bridge(settings, codex, store, chat, () => {});
+  let store = new Store(file); let bridge = new Bridge(settings, codex, store, chat, () => {});
   bridge.start();
   const delivery = (key: string) => {
     const row = store.db.query<{ payload: string }, [string]>('SELECT payload FROM outbox WHERE key LIKE ? ORDER BY rowid DESC LIMIT 1').get(key);
@@ -88,7 +88,7 @@ async function claudeSession(claudeSdk: Record<string, unknown> = {}) {
   const s = scratch(() => ({ harnesses: { codex: { enabled: false }, claudeSdk: { ownerUserId: owner, permissionMode: 'acceptEdits', allowedTools: ['Bash'], ...claudeSdk } } } as Partial<Config>));
   let session = '';
   for await (const message of query({ prompt: 'Reply with the single word: ok', options: { cwd: s.work, model: cheap, settingSources: [], tools: [], maxTurns: 1 } }))
-    if (message.type === 'result') session = message.session_id;
+    {if (message.type === 'result') session = message.session_id;}
   expectThat(session, 'Claude did not create a session. Is `claude` logged in on this machine?');
   const binding = await s.bridge.linkSession('claude-sdk/' + session, owner);
   s.store.saveBinding({ ...s.store.binding(binding.threadId)!, model: cheap });
@@ -117,7 +117,7 @@ async function checkTopic(restart: boolean) {
     const bridge = c.bridge;
     const pickup = new TopicPickup(interrupt ? {
       store: c.store, runtimes: bridge.runtimes, serial: bridge.serial.bind(bridge),
-      submit: async () => { throw Error('Stopped before submit'); }
+      submit: async () => { throw new Error('Stopped before submit'); }
     } : bridge, board, {
       base: () => c.store.binding(c.thread),
       fork: (base, channel, title) => sessions.forkInto(base, channel, title),
@@ -291,7 +291,7 @@ const claudeChecks: Record<string, () => Promise<void>> = {
     } finally { rmSync(dir, { recursive: true, force: true }); }
   },
   async 'history: a message is saved under the id Diswarm gave it'() {
-    const dir = mkdtempSync(join(tmpdir(), 'diswarm-live-')), uuid = crypto.randomUUID();
+    const dir = mkdtempSync(join(tmpdir(), 'diswarm-live-')); const uuid = crypto.randomUUID();
     try {
       let release!: () => void;
       const done = new Promise<void>(resolve => { release = resolve; });
@@ -301,7 +301,7 @@ const claudeChecks: Record<string, () => Promise<void>> = {
       })();
       let session = '';
       for await (const message of query({ prompt: input, options: { cwd: dir, model: cheap, settingSources: [], tools: [], maxTurns: 1 } }))
-        if (message.type === 'result') { session = message.session_id; release(); break; }
+        {if (message.type === 'result') { session = message.session_id; release(); break; }}
       const saved = await getSessionMessages(session, { dir });
       expectThat(saved.some(message => message.type === 'user' && message.uuid === uuid), 'The saved history does not hold the message under its id.');
     } finally { rmSync(dir, { recursive: true, force: true }); }
@@ -346,7 +346,7 @@ const claudeChecks: Record<string, () => Promise<void>> = {
 
 /** A real Claude swarm worker in a scratch checkout, with a store its cards are written to. */
 async function worker(readOnly: boolean) {
-  const dir = mkdtempSync(join(tmpdir(), 'diswarm-live-')), cwd = join(dir, 'w1');
+  const dir = mkdtempSync(join(tmpdir(), 'diswarm-live-')); const cwd = join(dir, 'w1');
   mkdirSync(cwd);
   execFileSync('git', ['init', '-q', cwd]);
   writeFileSync(join(cwd, 'seed.txt'), 'seed\n');

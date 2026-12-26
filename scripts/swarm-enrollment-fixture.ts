@@ -33,8 +33,8 @@ export async function verifyForumEnrollment(
   );
   const cli = boardCommands(config.stateDir);
   const file = (name: string) => join(config.stateDir, name);
-  const invite = file('enrollment-invitation.key'),
-    key = file('enrollment-worker.key');
+  const invite = file('enrollment-invitation.key');
+    const key = file('enrollment-worker.key');
   const prepare = () => cli('enrollment', 'prepare', owner, '1', '60', 'patch-reader', '--invite-file', invite);
   const joinWorker = (keyfile: string) =>
     cli('enrollment', 'join', '--invite-file', invite, '--credential-file', keyfile);

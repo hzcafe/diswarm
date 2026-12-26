@@ -27,10 +27,10 @@ export class InboundMediaCache {
   private pressureDirectoryMtime?: bigint;
   private directoryInode?: number;
   private directoryDevice?: number;
-  private sizes = new Map<string, number>();
+  private readonly sizes = new Map<string, number>();
   private usedBytes = 0;
   readonly run = limitConcurrency(() => this.limits.concurrency);
-  constructor(private store: Store, stateDir: string, readonly limits: InboundConfig = defaultInbound) {
+  constructor(private readonly store: Store, stateDir: string, readonly limits: InboundConfig = defaultInbound) {
     this.directory = join(stateDir, 'inbound-media');
   }
   private serial<T>(operation: () => Promise<T>): Promise<T> {
@@ -147,8 +147,8 @@ export class InboundMediaCache {
       let row = find.get(inputId, sourceKey);
       if (!row && legacyKey) {
         row = find.get(inputId, legacyKey);
-        if (row) this.store.db.query('UPDATE inbound_media_refs SET sourceKey = ? WHERE inputId = ? AND sourceKey = ?')
-          .run(sourceKey, inputId, legacyKey);
+        if (row) {this.store.db.query('UPDATE inbound_media_refs SET sourceKey = ? WHERE inputId = ? AND sourceKey = ?')
+          .run(sourceKey, inputId, legacyKey);}
       }
       if (!row) return;
       const bytes = await this.verifiedBytes(row);

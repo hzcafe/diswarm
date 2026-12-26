@@ -27,8 +27,8 @@ const stale = () => new Error('This Activity control is unavailable. Open Activi
 
 export class ActivityControls {
   constructor(
-    private board: BoardService,
-    private checkpointKey: string
+    private readonly board: BoardService,
+    private readonly checkpointKey: string
   ) {}
   private checkpoint(reader: Viewer, target: string, scopes: ActivityScope[], after: number, view: ActivityView) {
     const anchor = this.board.tasks.activity.anchor(after);
@@ -38,23 +38,23 @@ export class ActivityControls {
     return `a1.${view}.${after}.${mac}`;
   }
   private resume(reader: Viewer, target: string, scopes: ActivityScope[], cursor: string, head: number) {
-    const [, filter, seq] = cursor.split('.'),
-      after = Number(seq),
-      view = activityViews.find(value => value === filter);
+    const [, filter, seq] = cursor.split('.');
+      const after = Number(seq);
+      const view = activityViews.find(value => value === filter);
     if (!view) throw stale();
     if (!Number.isSafeInteger(after) || after < 0 || after > head) throw stale();
-    const expected = Buffer.from(this.checkpoint(reader, target, scopes, after, view)),
-      supplied = Buffer.from(cursor);
+    const expected = Buffer.from(this.checkpoint(reader, target, scopes, after, view));
+      const supplied = Buffer.from(cursor);
     if (expected.length !== supplied.length || !timingSafeEqual(expected, supplied)) throw stale();
     return { after, view };
   }
   async command(reader: Reader, args: string[], request: string, cursor?: string) {
     const [action = '', target, arg] = args;
     if (!target || !activityCommands.includes(action) || args.length > 3)
-      throw new Error('Supply an Activity action and task ID or all.');
-    const { tasks, browser, assigned } = this.board,
-      log = tasks.activity,
-      { context, credential, member, signal } = reader;
+      {throw new Error('Supply an Activity action and task ID or all.');}
+    const { tasks, browser, assigned } = this.board;
+      const log = tasks.activity;
+      const { context, credential, member, signal } = reader;
     const actor =
       credential !== undefined
         ? 'agent:' + this.board.decisions.agentIdentity(credential)
@@ -69,10 +69,10 @@ export class ActivityControls {
       (action === 'activity-read' && (!cursor || (arg !== 'page' && arg !== 'all'))) ||
       (action === 'activity-follow' && ((!mode && arg !== 'status') || target === 'all'))
     )
-      throw new Error('Supply the Activity page, checkpoint or subscription mode for this action.');
+      {throw new Error('Supply the Activity page, checkpoint or subscription mode for this action.');}
     const view = action === 'activity' ? activityViews.find(value => value === (arg ?? 'unread')) : 'unread';
     if (!view)
-      throw new Error('Choose unread, all, mentions, replies or reactions.');
+      {throw new Error('Choose unread, all, mentions, replies or reactions.');}
     let panel: ActivityPanel | undefined;
     if (cursor && !streaming) {
       const saved = browser.load(actor, context, cursor);
@@ -89,9 +89,9 @@ export class ActivityControls {
       const head = tasks.lastSequence(target === 'all' ? undefined : target);
       const point = streaming ? this.resume(viewer, target, scopes, cursor!, head) : undefined;
       if (action === 'activity-follow') {
-        const task = tasks.get(target),
-          current = log.subscription(actor, task),
-          expected = panel?.subscription;
+        const task = tasks.get(target);
+          const current = log.subscription(actor, task);
+          const expected = panel?.subscription;
         if (
           panel &&
           (!expected ||
@@ -99,7 +99,7 @@ export class ActivityControls {
             expected.boundary !== current.boundary ||
             !scopes.some((a) => a.id === target))
         )
-          throw stale();
+          {throw stale();}
         if (!mode) return current;
         return tasks.write(actor, request, { action, target, arg, cursor, boundary: current.boundary }, () =>
           log.setSubscription(actor, task, mode, expected?.revision)
@@ -116,8 +116,8 @@ export class ActivityControls {
           return result;
         });
       }
-      const ceiling = panel?.head ?? head,
-        before = panel?.next ?? null;
+      const ceiling = panel?.head ?? head;
+        const before = panel?.next ?? null;
       const filter = point?.view ?? view;
       const result = log.page(actor, active, filter, ceiling, before, point?.after);
       const observe = (held: boolean) => {
@@ -130,8 +130,8 @@ export class ActivityControls {
         observe(true);
         return undefined;
       }
-      const last = result.items.at(-1)?.event ?? null,
-        post = target === 'all' ? tasks.inThread(context) : tasks.get(target);
+      const last = result.items.at(-1)?.event ?? null;
+        const post = target === 'all' ? tasks.inThread(context) : tasks.get(target);
       const sub = post && scopes.some((s) => s.id === post.id) ? log.subscription(actor, post) : undefined;
       const chat=member && target==='all'?this.board.chats.attention(member,undefined,panel?.chatHead):undefined;
       const dm=direct?.();

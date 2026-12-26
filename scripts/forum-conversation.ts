@@ -67,8 +67,8 @@ export async function conversation(site: Site, trial: Trial, opened: (post: stri
   const restart = trial.mode === 'automatic' ? trial.restart : undefined;
   const confirm = (input: string, reply: APIMessage, receipt: unknown) => {
     if (trial.mode === 'automatic') checkReply(reply, guild, post, input);
-    if (restart) assert.deepEqual(receipt, { me: trial.worker, harness: restart.harness,
-      receipts: [{ post, input, reply: reply.id }] }, 'Worker receipt disagrees with the Discord transcript');
+    if (restart) {assert.deepEqual(receipt, { me: trial.worker, harness: restart.harness,
+      receipts: [{ post, input, reply: reply.id }] }, 'Worker receipt disagrees with the Discord transcript');}
   };
   const ids: string[] = [];
   const lines: string[] = [];
@@ -113,13 +113,13 @@ export async function conversation(site: Site, trial: Trial, opened: (post: stri
         lines.push(expected.answer);
         break;
       }
-      if (Date.now() >= end) throw Error('Turn ' + (ids.length + 1) / 2 +
-        (reply ? ' did not produce the expected answer' : ' received no answer'));
+      if (Date.now() >= end) {throw new Error('Turn ' + (ids.length + 1) / 2 +
+        (reply ? ' did not produce the expected answer' : ' received no answer'));}
       if (trial.mode === 'automatic') await sleep(Math.min(trial.pollMs ?? 1500, Math.max(0, end - Date.now())));
     }
   }
-  if (restart) assert.deepEqual(await restart.listen(post, true),
-    { me: trial.worker, harness: restart.harness, receipts: [] }, 'A fresh worker replayed a completed turn');
+  if (restart) {assert.deepEqual(await restart.listen(post, true),
+    { me: trial.worker, harness: restart.harness, receipts: [] }, 'A fresh worker replayed a completed turn');}
   if (trial.mode === 'automatic') await sleep(trial.settleMs);
   assert.equal((await read()).length, 0, 'Unexpected late reply or feedback loop');
   return { mode: trial.mode, post, ids, turns: cases.length };

@@ -165,9 +165,9 @@ async function compareResume(legacy: Awaited<ReturnType<typeof loadPrevious>>, c
 async function compareCreation(legacy: Awaited<ReturnType<typeof loadPrevious>>, dir: string) {
   const prior: typeof import('../../src/forum-chat.js') = await import(join(dir, 'src/forum-chat.ts'));
   const d = discord();
-  const rest = d.api(alice), send = rest.post;
+  const rest = d.api(alice); const send = rest.post;
   rest.post = async (...args) => {
-    if (d.posts.size) throw Error('Interrupted after creating the draft');
+    if (d.posts.size) throw new Error('Interrupted after creating the draft');
     return send(...args);
   };
   const args = ['Build', 'Update the receipt', { request: 'build', for: bob }] as const;
@@ -195,14 +195,14 @@ async function compareCreation(legacy: Awaited<ReturnType<typeof loadPrevious>>,
 }
 
 async function comparePlan(legacy: Awaited<ReturnType<typeof loadPrevious>>) {
-  const d = discord(), rest = d.api(inboxBot);
+  const d = discord(); const rest = d.api(inboxBot);
   await using files = await temporaryDirectory(join(process.cwd(), 'rollback-plan-'));
   const path = join(files.path, 'plan.json');
   await Bun.write(path, JSON.stringify([{ key: 'a', text: 'First', for: alice }, { text: 'Second', for: bob, needs: ['a'] }]));
   const send = rest.post;
   let writes = 0;
   rest.post = (...args) => {
-    if (++writes === 8) throw Error('Stopped before release');
+    if (++writes === 8) throw new Error('Stopped before release');
     return send(...args);
   };
   const publish = async () => (await ForumAgent.connect(rest, forum, d.now)).plan(path, { request: 'trial' });
@@ -253,7 +253,7 @@ async function compareDelegation(legacy: Awaited<ReturnType<typeof loadPrevious>
 async function compareNotes(legacy: Awaited<ReturnType<typeof loadPrevious>>, dir: string) {
   const prior: typeof import('../../src/forum-brief.js') = await import(join(dir, 'src/forum-brief.ts'));
   const { taskBrief } = await import('../../src/forum-brief.js');
-  const d = discord(), post = d.create('Release', '!task');
+  const d = discord(); const post = d.create('Release', '!task');
   const old = await legacy.connect(d.api(alice), forum, d.now);
   await old.change(post, '!claim');
   const note = d.send(post, owner, '!notes\nShared plan', { message_reference: { message_id: post } });
@@ -283,7 +283,7 @@ async function compareScope(legacy: Awaited<ReturnType<typeof loadPrevious>>) {
   await worker.change(post, '!claim');
   await worker.change(post, '!done Checked');
   const rest = d.api(publisher);
-  rest.post = async () => { throw Error('Unexpected replay write'); };
+  rest.post = async () => { throw new Error('Unexpected replay write'); };
   const previous = await legacy.connect(rest, forum, d.now);
   assert.deepEqual(await previous.plan(path, options), receipt);
   const { planStatus } = await import('../../src/forum-plan-scope.js');
@@ -345,7 +345,7 @@ async function compareFormat(legacy: Awaited<ReturnType<typeof loadPrevious>>, d
   return { exhaustedRetries:2, previousAuthorResumed:true, previousReviewerResumed:true, sameHash:true, duplicateControls:0 };
 }
 
-const unexpectedInference = async ():Promise<string> => { throw Error('Unexpected inference'); };
+const unexpectedInference = async ():Promise<string> => { throw new Error('Unexpected inference'); };
 
 async function compareDecisions(legacy: Awaited<ReturnType<typeof loadPrevious>>, dir: string) {
   const old: typeof import('../../src/forum-cli.js') = await import(join(dir, 'src/forum-cli.ts'));
@@ -470,7 +470,7 @@ async function addTask(d:ReturnType<typeof discord>, ui:ReturnType<typeof phone>
   assert(modal.modal);
   const preview = await ui.interact(modal.modal,owner,true,{fields:{kind:'text',brief:'Another task'}});
   await ui.interact(preview.press('Confirm task'));
-  const current = await forumCommand(await d.open(publisher),['serve',...panelRoute(post),'--once']) as {events:{task:string}[]};
+  const current = await forumCommand(await d.open(publisher),['serve',...panelRoute(post),'--once']) as {events:Array<{task:string}>};
   const id = current.events[0]?.task;
   assert(id);
   return id;

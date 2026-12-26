@@ -16,7 +16,7 @@ type Options = {
 type View = Awaited<ReturnType<ForumAgent['inspect']>>;
 
 function repositories(dir: string) {
-  const seed = join(dir, 'pilot-seed'), author = join(dir, 'pilot-author'), reviewer = join(dir, 'pilot-reviewer');
+  const seed = join(dir, 'pilot-seed'); const author = join(dir, 'pilot-author'); const reviewer = join(dir, 'pilot-reviewer');
   mkdirSync(seed);
   git(seed, 'init', '--quiet', '--template=');
   writeFileSync(join(seed, 'receipt.txt'), 'pending\n');

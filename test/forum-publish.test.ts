@@ -82,7 +82,7 @@ test('the member can recover a lost bridge response after restarting without cre
   const post = f.ui.rest.post;
   f.ui.rest.post = async (...input) => {
     await post(...input);
-    throw Error('Lost response');
+    throw new Error('Lost response');
   };
   expect((await f.ui.interact(token)).content).toContain('Waiting');
   await using fresh = phone(f.d,f.options);
@@ -179,7 +179,7 @@ test('preview rejects malformed or external plans without reading through depend
     const channelId = d.create('Draft',heading + bad);
     expect((await ui.interact('plan',owner,true,{channelId})).buttons).toHaveLength(0);
     const agent = await d.open(alice);
-    const idle = await forumCommand(agent,['listen','codex','--post',channelId,'--from',owner], async () => { throw Error('Unexpected chat'); });
+    const idle = await forumCommand(agent,['listen','codex','--post',channelId,'--from',owner], async () => { throw new Error('Unexpected chat'); });
     expect(idle).toMatchObject({ receipts:[] });
   }
   expect(d.reads.has(otherPost)).toBeFalse();
@@ -193,9 +193,9 @@ test.each([1,4,7,8,9])('a new publisher resumes after losing write %i without a 
   const post = rest.post;
   let count = 0;
   rest.post = async (...input) => {
-    if (count >= stop) throw Error('disconnected');
+    if (count >= stop) throw new Error('disconnected');
     const receipt = await post(...input);
-    if (++count === stop) throw Error('lost');
+    if (++count === stop) throw new Error('lost');
     return receipt;
   };
   const cmd = ['publish','--post',source,...args];

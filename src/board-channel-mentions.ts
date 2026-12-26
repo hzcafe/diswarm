@@ -15,7 +15,7 @@ type Notice = {
 };
 
 export class ChannelMentions {
-  constructor(private store: Store) {
+  constructor(private readonly store: Store) {
     store.db
       .exec(`CREATE TABLE IF NOT EXISTS board_channel_mention_sets(space TEXT NOT NULL,ref TEXT NOT NULL,path TEXT NOT NULL,digest TEXT NOT NULL,targets TEXT NOT NULL,
       PRIMARY KEY(space,ref), UNIQUE(space,path,digest));
@@ -63,7 +63,7 @@ export class ChannelMentions {
         string[]
       >('SELECT path,targets FROM board_channel_mention_sets WHERE space=? AND ref=?')
       .get(space, row.ref);
-    if (!snapshot) throw Error('The named Board mention snapshot is missing. Restore its matching registry.');
+    if (!snapshot) throw new Error('The named Board mention snapshot is missing. Restore its matching registry.');
     this.store.db
       .query(
         `INSERT INTO board_channel_mention_messages(space,message,path,version,bodyHash,excerpt) VALUES(?,?,?,?,?,?)
@@ -95,7 +95,7 @@ export class ChannelMentions {
   }
   page(space: string, who: string, channel: string | undefined, before: number, limit = 16) {
     return this.store.db
-      .query<Notice, (string | number)[]>(
+      .query<Notice, Array<string | number>>(
         `SELECT n.message,n.reason,n.seen,n.arrival,m.path,m.version,m.excerpt
       FROM board_channel_mentions n JOIN board_channel_mention_messages m ON m.space=n.space AND m.message=n.message
       WHERE n.space=? AND n.recipient=? AND n.arrival<? ${channel ? 'AND m.path=?' : ''} ORDER BY n.arrival DESC LIMIT ?`

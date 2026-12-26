@@ -18,9 +18,9 @@ type Step =
   | { modal: string; text: string };
 type Component = {
   data: { custom_id?: string; placeholder?: string; label?: string };
-  options?: { data: { value: string } }[];
+  options?: Array<{ data: { value: string } }>;
 };
-type Panel = { content?: string; data?: { custom_id: string }; components?: { components: Component[] }[]; files?: {name:string; attachment:Buffer}[] };
+type Panel = { content?: string; data?: { custom_id: string }; components?: Array<{ components: Component[] }>; files?: Array<{name:string; attachment:Buffer}> };
 
 // Script the Discord member interaction only. The adapter, Board writer, card delivery and daemon reviewer stay live.
 type Receive = (input: Parameters<typeof interactRun>[0]) => Promise<void>;
@@ -77,7 +77,7 @@ export async function startPilotPipeline(ctx: Context, agent?: string, automatic
 // Use the same live autocomplete route as a phone client. Only the Discord interaction is scripted.
 export async function choosePilotModel(ctx:Context):Promise<WorkerModel>{
   const choices=async(name:string,value:string,model?:string)=>{
-    let reply:{name:string;value:string}[]|undefined;
+    let reply:Array<{name:string;value:string}>|undefined;
     const input={isAutocomplete:()=>true, commandName:'diswarm',guildId:ctx.forum.guild,channelId:ctx.task.channel!,user:{id:ctx.forum.bot},
       channel:{isThread:()=>true,parentId:ctx.forum.forum},options:{getSubcommandGroup:()=>'run',getSubcommand:()=>'plan',
         getFocused:()=>({name,value}),getString:()=>model??null},respond:async(items:typeof reply)=>{reply=items;}};
@@ -105,8 +105,8 @@ export async function readPilotReview(ctx:Context,button:string) {
   return Buffer.concat(panel.files.map(f=>f.attachment));
 }
 export async function guidePilotReviewer(ctx: Context, run: string) {
-  const post = ctx.task.channel!,
-    key = 'board-run:' + ctx.forum.forum + ':' + run;
+  const post = ctx.task.channel!;
+    const key = 'board-run:' + ctx.forum.forum + ':' + run;
   const card = ctx.store.messageId(key);
   assert(card, 'Missing published run card.');
   const published = await ctx.forum.read(post, card);

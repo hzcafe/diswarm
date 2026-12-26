@@ -23,9 +23,9 @@ export async function verifyNotesBackup(source: string) {
   if (await present(join(source, 'board', 'upstream'))) await copyRegular(join(source, 'board', 'upstream'), dir);
   using db = new Database(registryPath(scratch.path), { readonly: true, strict: true });
   if (db.query<{ quick_check: string }, []>('PRAGMA quick_check').get()?.quick_check !== 'ok')
-    throw new Error('Invalid Diswarm SQLite backup.');
+    {throw new Error('Invalid Diswarm SQLite backup.');}
   if (!hasTable(db, 'bindings'))
-    throw new Error('Expected a Diswarm state backup.');
+    {throw new Error('Expected a Diswarm state backup.');}
   await using authority = await openBoardAuthority(dir);
   const read = (path: string) => authority.request('local:backup', path);
   const receiptInputs = hasTable(db, 'board_note_receipts') && db.query<
@@ -44,10 +44,10 @@ export async function verifyNotesBackup(source: string) {
       )
       .get(sha256Json([0, sha256Hex('')]))
   )
-    throw new Error('Invalid empty note acknowledgement.');
-  let scopes = 0,
-    versions = 0,
-    bytes = 0;
+    {throw new Error('Invalid empty note acknowledgement.');}
+  let scopes = 0;
+    let versions = 0;
+    let bytes = 0;
   let next: string | null = null;
   do {
     const query = new URLSearchParams({ prefix: 'notes/', limit: '100' });
@@ -57,8 +57,8 @@ export async function verifyNotesBackup(source: string) {
     const page = channelsPage.parse(await response.json());
     for (const { path } of page.channels) {
       if (!/^notes\/[^/]+\/[^/]+\/[^/]+$/.test(path)) throw new Error('Invalid notes channel in backup.');
-      let cursor = '0',
-        version = 0;
+      let cursor = '0';
+        let version = 0;
       for (;;) {
         const list = new URLSearchParams({ channel: path, limit: '100', after: cursor });
         const entries = await read('/messages?' + list);
@@ -67,11 +67,11 @@ export async function verifyNotesBackup(source: string) {
         for (const message of part.messages) {
           const { metadata: note, body } = noteRevision(message);
           if (message.channel !== path || note.version !== ++version)
-            throw new Error('The backup has a gap in its note versions.');
+            {throw new Error('The backup has a gap in its note versions.');}
           await body(id => read('/attachments/' + encodeURIComponent(id)));
           const acknowledgements = receiptInputs ? receiptInputs.all(path, version) : [];
-          const change = sha256Json([version - 1, note.digest]),
-            unchanged = sha256Json([version, note.digest]);
+          const change = sha256Json([version - 1, note.digest]);
+            const unchanged = sha256Json([version, note.digest]);
           for (const row of acknowledgements) {
             if (row.input === unchanged) continue;
             if (
@@ -79,7 +79,7 @@ export async function verifyNotesBackup(source: string) {
               row.actor !== note.author ||
               sha256Json([row.actor, row.request]) !== message.labels.request
             )
-              throw new Error('A saved note differs from its receipt.');
+              {throw new Error('A saved note differs from its receipt.');}
           }
           versions++;
           bytes += note.bytes;
@@ -89,7 +89,7 @@ export async function verifyNotesBackup(source: string) {
         cursor = part.cursor;
       }
       if ((receiptHeads.get(path) ?? 0) > version)
-        throw new Error('The backup is missing an acknowledged note revision.');
+        {throw new Error('The backup is missing an acknowledged note revision.');}
       receiptHeads.delete(path);
       scopes++;
     }
@@ -97,6 +97,6 @@ export async function verifyNotesBackup(source: string) {
     next = page.next;
   } while (next);
   if (receiptHeads.size)
-    throw new Error('The backup is missing acknowledged notes. Restore the matching board/upstream directory.');
+    {throw new Error('The backup is missing acknowledged notes. Restore the matching board/upstream directory.');}
   return { scopes, versions, bytes };
 }

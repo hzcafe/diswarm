@@ -37,7 +37,7 @@ async function recover(d:Fixture, plan:Plan, jobs:Job[], reopen:()=>Promise<void
   const waiting = new Set<string>();
   const controller = new AbortController();
   const signal = AbortSignal.any([controller.signal,AbortSignal.timeout(180000)]);
-  let ready = false, calls = 0;
+  let ready = false; let calls = 0;
   async function serve({actor,harness,args}:Job) {
     const reads = new Set<string>();
     const api = d.api(actor,undefined,reads);
@@ -104,7 +104,7 @@ async function check(d:Fixture,author:Harness,reviewer:Harness) {
   assert(combined);
   const saved = JSON.stringify([...d.posts]);
   for (const {actor,args} of jobs) {
-    const result = await forumCommand(await d.open(actor),[...args,'--once'],async ()=>{throw Error('Repeated inference');});
+    const result = await forumCommand(await d.open(actor),[...args,'--once'],async ()=>{throw new Error('Repeated inference');});
     assert.deepEqual(result,{closed:true,events:[{post,action:'closed'}],unavailable:[],suspended:[]});
   }
   const result = await forumCommand(await d.open(bob),['checkout','--plan',plan.plan,'--after',release,'--from',publisher,

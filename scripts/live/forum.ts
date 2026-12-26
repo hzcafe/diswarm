@@ -95,7 +95,7 @@ async function live(mode: string) {
       if (rows.length < 100 && rows.some(m => m.id === post && m.author.id === site.actor) &&
           rows.every(m => m.channel_id === post && m.author.bot && !m.webhook_id &&
             (m.author.id === site.actor || m.author.id === responder)))
-        await rest.patch(Routes.channel(post), { body: { archived: true } });
+        {await rest.patch(Routes.channel(post), { body: { archived: true } });}
     }
   }
 }

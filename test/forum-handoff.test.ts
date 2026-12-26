@@ -16,12 +16,12 @@ function team() {
   const work = ['work', 'codex', ...args, '--request', 'color', '--path', 'receipt.txt', '--reviewer', bob, ...d.repo];
   const review = ['review', 'claude', ...args, '--by', alice, '--repo', d.second];
   const worker = (id: string, after: After, lost = false) => {
-    const api = d.api(id), send = api.post;
+    const api = d.api(id); const send = api.post;
     api.post = async (route, options) => {
       const sent = await send(route, options);
       const message = messages.at(-1)!;
       await after(message);
-      if (lost) throw Error('Lost response');
+      if (lost) throw new Error('Lost response');
       return sent;
     };
     return ForumAgent.connect(api, forum, d.now);
@@ -35,7 +35,7 @@ const aqua = JSON.stringify({ files: [{ path: 'receipt.txt', text: 'aqua\n' }] }
 test('the handoff pilot checks the separate worker before creating a task', async () => {
   using d = team();
   const agent = await d.open(bob);
-  const options = { dir: d.dir, worker: alice, harness: 'codex' as const, created() { throw Error('Unexpected task'); },
+  const options = { dir: d.dir, worker: alice, harness: 'codex' as const, created() { throw new Error('Unexpected task'); },
     run: async () => d.run(bob, 'whoami') };
   await expect(handoffTrial(agent, options)).rejects.toThrow('Wrong worker');
   await expect(handoffTrial(agent, { ...options, worker: bob })).rejects.toThrow('distinct responder');
@@ -48,7 +48,7 @@ test.each(['success', 'corrupt', 'wrong content', 'withdrawn', 'wrong receipt', 
     using d = team();
     if (scenario === 'success') d.tags.push({ name: 'Diswarm chat', id: '700000000000000001' });
     const agent = await d.open(bob);
-    let post = '', turns = 0, reviews = 0, calls = 0;
+    let post = ''; let turns = 0; let reviews = 0; let calls = 0;
     const run = async (args: string[]) => {
       const result = await forumCommand(await d.open(alice), args, async () => {
         turns++;
@@ -138,7 +138,7 @@ test.each(['claim', 'renew'])('a released %s cannot give an old worker authority
 test('a busy worker skips a competing claim that already handed off before the losing write returned', async () => {
   using d = team();
   const next = d.create('Next', '!task');
-  const api = d.api(alice), send = api.post;
+  const api = d.api(alice); const send = api.post;
   let race = true;
   api.post = async (route, options) => {
     if (!race) return send(route, options);
@@ -160,7 +160,7 @@ test('a busy worker skips a competing claim that already handed off before the l
 test.each(['deleted', 'edited', 'wrong parent', 'wrong author', 'wrong receipt'])('question receipt fails validation after a change to the control (%s)', async event => {
   using d = team();
   const held = await d.run(alice, 'claim', d.post);
-  const api = d.api(alice), send = api.post;
+  const api = d.api(alice); const send = api.post;
   api.post = async (route, options) => {
     const result = await send(route, options);
     const question = d.messages.at(-1)!;
@@ -206,9 +206,9 @@ test('a verdict before the attachment read-back changes the current state while 
     if (!m.content.startsWith('!submit ')) return;
     let reads = 0;
     d.beforeRead.set(d.post, () => {
-      if (++reads === 2) d.send(d.post, bob, '!reject ' + m.id + ' Add tests', {
+      if (++reads === 2) {d.send(d.post, bob, '!reject ' + m.id + ' Add tests', {
         message_reference: { channel_id: d.post, message_id: m.id }
-      });
+      });}
     });
   });
   const result = await forumCommand(writer, d.work, async () => aqua);

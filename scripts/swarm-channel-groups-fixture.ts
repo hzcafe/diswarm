@@ -20,8 +20,8 @@ export async function verifyForumChannelGroups(
 ) {
   const phone = () =>
     chatDevice((i) => interactSpaces(i, board, config), config.guildId, config.boardForumId!, post, member);
-  const first = phone(),
-    second = phone();
+  const first = phone();
+    const second = phone();
   const creatorKey = join(config.stateDir, 'navigation-creator.key');
   const creator = JSON.parse(
     await boardCli(config.stateDir, ['pair', member, 'navigation-fixture-creator', '--credential-file', creatorKey])
@@ -38,16 +38,16 @@ export async function verifyForumChannelGroups(
       join(config.stateDir, 'replacement-agent.key')
     ]);
   await assert.rejects(reviewWorkerInfo(), /unavailable/);
-  const spaces = board.spaces!,
-    viewer = { member };
+  const spaces = board.spaces!;
+    const viewer = { member };
   const grant = await spaces.grant(viewer, name, '*', 'agent:' + creator.agent, 'manager', 'group-fixture-manager');
-  const path = 'zz/private-' + task.slice(0, 8),
-    title = 'Patch review ' + task.slice(0, 8);
+  const path = 'zz/private-' + task.slice(0, 8);
+    const title = 'Patch review ' + task.slice(0, 8);
   // Give the scripted owner a withdrawable grant. The private subtree belongs to the worker that creates it.
   await worker('channel', name, path, 'private', '--request-id', 'group-private');
   const reader = await worker('grant', name, path, 'discord:' + member, 'reader', '--request-id', 'group-reader');
   for (let i = 0; i < 13; i++)
-    await spaces.channel(viewer, name, 'navigation/ch-' + String(i).padStart(2, '0'), false, 'group-seed-' + i);
+    {await spaces.channel(viewer, name, 'navigation/ch-' + String(i).padStart(2, '0'), false, 'group-seed-' + i);}
   const flat = await first({ command: 'space', strings: { board: name } });
   const more = await first({ button: flat.control('More channels') });
   type Reply = Awaited<ReturnType<typeof first>>;

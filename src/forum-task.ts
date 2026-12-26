@@ -7,7 +7,7 @@ import { inboxTarget, mention, planControl, reviewTarget } from './forum-delegat
 import type { ForumMessage, ForumThread } from './forum-api.js';
 
 export function discordId(value: string | undefined) {
-  if (!value || !/^[1-9]\d{16,19}$/.test(value)) throw Error('Supply a Discord ID.');
+  if (!value || !/^[1-9]\d{16,19}$/.test(value)) throw new Error('Supply a Discord ID.');
   return value;
 }
 
@@ -147,7 +147,7 @@ export const free = (task: ForumTask) => ({
 
 export function taskAt(task: ForumTask, now: number): ForumTask {
   if (elapsed(task,now) && task.state !== 'done' && task.state !== 'cancelled')
-    return { ...free(task), state:'cancelled', timedOut:true, result:timeoutReason(task) };
+    {return { ...free(task), state:'cancelled', timedOut:true, result:timeoutReason(task) };}
   const { lease, holder } = task;
   if (!lease || !holder || now < lease.expiresAt) return task;
   return { ...free(task), state: 'ready', expired: { id: lease.id, holder, at: lease.expiresAt } };
@@ -196,7 +196,7 @@ function submit(task: ForumTask, review: Review): ForumTask {
 
 function relinquish(task: ForumTask): ForumTask {
   if (task.state === 'blocked' && !task.review)
-    return { ...task, holder: undefined, lease: undefined, expired: undefined };
+    {return { ...task, holder: undefined, lease: undefined, expired: undefined };}
   return { ...free(task), state: 'ready' };
 }
 
@@ -244,7 +244,7 @@ const controls = new Map<string, (input: Context) => ForumTask | undefined>([
     const id = receipt ?? task.revision;
     const via = /^!hold via <@!?([1-9]\d{16,19})>\r?\n([\s\S]+)$/.exec(content.trimEnd());
     if (via?.[2] && via[1] === task.inboxBot)
-      return { ...free(task), state: 'blocked', hold: { id, reason: via[2].trim(), viaInbox: true } };
+      {return { ...free(task), state: 'blocked', hold: { id, reason: via[2].trim(), viaInbox: true } };}
     return { ...free(task), state: 'blocked', hold: { id, reason } };
   }],
   ['!block', ({ task, holder, content, receipt }) => {

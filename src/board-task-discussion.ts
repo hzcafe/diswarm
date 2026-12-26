@@ -37,7 +37,7 @@ type Deferred = { task: string; entry: number; reason: string };
 export type DiscussionCopy = RecordedEntry & {
   native: string;
   textSha256: string;
-  files: (FileSource & { native: string })[];
+  files: Array<FileSource & { native: string }>;
 };
 export type Discussion = { copies: DiscussionCopy[]; deferred: Deferred[]; authorTombstones?: true };
 export const parkedDiscussion = z.object({
@@ -76,7 +76,7 @@ function blob(db: Database, f: FileSource) {
     .query<{ content: Uint8Array }, [string]>('SELECT content FROM artifact_blobs WHERE hash=?')
     .get(f.hash)?.content;
   if (bytes && (bytes.length !== f.size || sha256Hex(bytes) !== f.hash))
-    throw invalid('retained bytes disagree with the recorded file');
+    {throw invalid('retained bytes disagree with the recorded file');}
   return bytes;
 }
 
@@ -88,11 +88,11 @@ export function discussionPlan(db: Database, source: Source, parked?: Discussion
   const saved = new Map(parked?.copies.map((c) => [c.revision, c]));
   const posts = new Set<string>();
   const bindings: Binding[] = [];
-  const entries: Entry[] = [],
-    deferred: Deferred[] = [];
+  const entries: Entry[] = [];
+    const deferred: Deferred[] = [];
   for (const task of source.tasks.values()) {
-    const post = task.channel,
-      boundary = task.recordAfter;
+    const post = task.channel;
+      const boundary = task.recordAfter;
     let recorded: Binding | undefined;
     if (post && boundary) {
       if (posts.has(post)) throw invalid('more than one task claims the same post');
@@ -154,10 +154,10 @@ export function discussionPlan(db: Database, source: Source, parked?: Discussion
       let previousRevision: number | undefined;
       if (revisions.has(originalEntry)) {
         if (originalEntry === row.seq && f.type === 'message.replied' && !src)
-          starts.set(row.seq, { at: row.at, actor: row.actor, replyTo: body.replyTo, revision: row.seq });
+          {starts.set(row.seq, { at: row.at, actor: row.actor, replyTo: body.replyTo, revision: row.seq });}
         const first = starts.get(originalEntry);
         if (!first || src || first.actor !== row.actor || first.replyTo !== body.replyTo)
-          throw invalid('outgoing revision lost its original author or target');
+          {throw invalid('outgoing revision lost its original author or target');}
         previousRevision = first.revision;
         first.revision = row.seq;
         if (revisions.get(originalEntry) !== row.seq) {
@@ -195,9 +195,9 @@ export function discussionPlan(db: Database, source: Source, parked?: Discussion
         if (f.type === 'message.replied' && messages.has(id)) throw invalid('duplicate Discord source');
         messages.add(id);
         if (src.attachmentIds?.length === files.length && src.attachmentIds.every(snowflake))
-          files.forEach((file, i) => {
+          {files.forEach((file, i) => {
             file.discordId ??= src.attachmentIds![i];
-          });
+          });}
         entry = {
           ...recorded,
           entry: previous?.entry ?? row.seq,
@@ -222,9 +222,9 @@ export function discussionPlan(db: Database, source: Source, parked?: Discussion
           delivery.card?.subtitle !== row.actor ||
           !isDeepStrictEqual((delivery.artifacts ?? []).map(fileSource), files)
         )
-          throw invalid('recorded entry differs from its delivered text, author or files');
+          {throw invalid('recorded entry differs from its delivered text, author or files');}
         if (!delivery.boardTask || !matchesFields(delivery.boardTask, { forum: source.forum, id: task.id, entry: originalEntry }))
-          throw invalid('delivery does not identify the source entry');
+          {throw invalid('delivery does not identify the source entry');}
         const id = sent.message;
         if (messages.has(id)) throw invalid('two entries claim the same Discord copy');
         messages.add(id);
@@ -246,7 +246,7 @@ export function discussionPlan(db: Database, source: Source, parked?: Discussion
             !receipt ||
             !isDeepStrictEqual(uploaded, [])
           )
-            throw invalid('the author withdrawal has no matching settled Discord tombstone');
+            {throw invalid('the author withdrawal has no matching settled Discord tombstone');}
         }
         const fullText = delivery.file;
         if (
@@ -359,10 +359,10 @@ export async function stageDiscussion(
   dir: string,
   write: boolean
 ): Promise<Discussion> {
-  const roots = new Map(mappings.map((m) => [m.source, m.upstream])),
-    copies: DiscussionCopy[] = [];
-  const messages = new Map<string, string>(),
-    allFiles = new Set<string>();
+  const roots = new Map(mappings.map((m) => [m.source, m.upstream]));
+    const copies: DiscussionCopy[] = [];
+  const messages = new Map<string, string>();
+    const allFiles = new Set<string>();
   const parentOf = (e: Pick<Entry, 'post' | 'replyTo'>) => e.replyTo ? messages.get(e.post + '/' + e.replyTo) : undefined;
   const matches = (m: MessageView, e: RecordedEntry, root: string) =>
     m.noSync && m.by.actor === boardPrincipal(e.actor) && (m.replyTo ?? null) === (parentOf(e) ?? null) &&
@@ -395,7 +395,7 @@ export async function stageDiscussion(
       const path = '/messages/' + posted.id;
       if (e.withdrawn) await post(e.actor, path + '/delete', { revision: Number(posted.id) }, 'author withdrawal');
       for (const [emoji, members] of Object.entries(e.reactions))
-        for (const actor of members) await post(actor, path + '/reactions', { emoji }, 'reaction');
+        {for (const actor of members) await post(actor, path + '/reactions', { emoji }, 'reaction');}
     }
     const receipt = await authority.request(e.actor, '/posts/' + key(source.forum, e));
     if (!receipt.ok) throw invalid('native post receipt missing');
@@ -404,15 +404,15 @@ export async function stageDiscussion(
       !matchesFields(m, { channel: 'tasks/' + source.forum, text: e.text }) || !matches(m, e, root) ||
       (m.attachments ?? []).length !== e.files.length
     )
-      throw invalid('native receipt differs from the recorded entry');
+      {throw invalid('native receipt differs from the recorded entry');}
     const files: DiscussionCopy['files'] = [];
     for (const [i, f] of e.files.entries()) {
       const a = m.attachments![i]!;
       if (!matchesFields(a, { name: f.name, size: f.size, type: f.type }) || allFiles.has(a.id))
-        throw invalid('native attachment identity differs');
+        {throw invalid('native attachment identity differs');}
       const upload = await verifiedNativeUpload(dir, authority, a.id, () => e.actor);
       if (!matchesNativeUpload(upload, f) || upload.type !== a.type)
-        throw invalid('native attachment differs from the recorded file');
+        {throw invalid('native attachment differs from the recorded file');}
       files.push({ ...f, native: a.id, type: a.type });
       allFiles.add(a.id);
     }
@@ -421,14 +421,14 @@ export async function stageDiscussion(
     copies.push({ ...info, files, native: m.id, textSha256: sha256Hex(text) });
   }
   if (!isDeepStrictEqual((await uploadIds(dir)).sort(), [...allFiles].sort()))
-    throw invalid('unexpected parked file inventory');
+    {throw invalid('unexpected parked file inventory');}
   // The by-key receipt may still describe the original write. Read the actual threads,
   // including continuations past the first page, to reject edits, removals and extra copies.
   const perTask = Map.groupBy(copies, copy => copy.task);
   for (const map of mappings) {
     const expected = perTask.get(map.source) ?? [];
-    let after = map.upstream,
-      seen = 0;
+    let after = map.upstream;
+      let seen = 0;
     for (;;) {
       const r = await authority.request(
         source.tasks.get(map.source)!.owner,
@@ -456,7 +456,7 @@ export async function stageDiscussion(
             c.files.map(stagedAttachment)
           )
         )
-          throw invalid('cold thread differs from the recorded discussion');
+          {throw invalid('cold thread differs from the recorded discussion');}
         after = m.id;
       }
       if (list.length < 100) break;
@@ -484,11 +484,11 @@ function verifyWithdrawnHistory(
     [string, number]
   >('SELECT event_type,event_id,payload,cause FROM a2_events WHERE session_id=? AND idx=?');
   for (const c of tombstones) {
-    const id = Number(c.native),
-      root = Number(roots.get(c.task));
+    const id = Number(c.native);
+      const root = Number(roots.get(c.task));
     const thread = event.get(taskLog, root)?.event_id;
-    const post = event.get(taskLog, id),
-      removal = event.get(taskLog, id + 1);
+    const post = event.get(taskLog, id);
+      const removal = event.get(taskLog, id + 1);
     const by = boardAuthor(c.actor);
     const parent = c.replyTo && messages.get(c.post + '/' + c.replyTo);
     if (
@@ -512,6 +512,6 @@ function verifyWithdrawnHistory(
       removal.cause !== null ||
       !isDeepStrictEqual(JSON.parse(removal.payload), { id, thread, by, from: null })
     )
-      throw invalid('the withdrawn native reply differs from its file-free placeholder or author removal');
+      {throw invalid('the withdrawn native reply differs from its file-free placeholder or author removal');}
   }
 }

@@ -54,7 +54,7 @@ test('a worker can release a stale lease and the creator can redirect the task t
   const claim = ['--claim',held.lease!.id];
   note.content = 'Red';
   for (const [command,...args] of [['done',child,'Shipped'],['renew',child],['block',child,'Okay?']] as const)
-    await expect(d.run(carol,command,...args,...claim)).rejects.toThrow('guidance differs');
+    {await expect(d.run(carol,command,...args,...claim)).rejects.toThrow('guidance differs');}
   expect(d.posts.get(child)!.messages).toHaveLength(2);
   await d.run(carol,'release',child,...claim);
   await expect(d.run(carol,'claim',child)).rejects.toThrow('guidance differs');

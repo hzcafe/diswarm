@@ -23,19 +23,19 @@ function privateFile(path: string, create: boolean) {
   try {
     const stat = fstatSync(fd);
     if (!stat.isFile() || stat.uid !== process.getuid?.() || (stat.mode & 0o077) || stat.nlink !== 1)
-      throw Error('Use a private activity file owned by your user (mode 0600).');
+      {throw new Error('Use a private activity file owned by your user (mode 0600).');}
     return stat.size === 0;
   } finally { closeSync(fd); }
 }
 
 function readPosition(db: Database) {
   const row = db.query<Row, []>('SELECT * FROM position WHERE id=1').get();
-  if (!row) throw Error('Invalid worker checkpoint.');
+  if (!row) throw new Error('Invalid worker checkpoint.');
   return row;
 }
 
 export class ForumCheckpoint {
-  private constructor(private db: Database) {}
+  private constructor(private readonly db: Database) {}
 
   static open(path: string, agent: ForumAgent, mode: { scope?: string } | 'ack' = {}) {
     const file = resolve(path);
@@ -52,7 +52,7 @@ export class ForumCheckpoint {
         }
         const stored = readPosition(db).owner;
         if (mode === 'ack' && stored.startsWith(account+':') && /^[a-f0-9]{64}$/.test(stored.slice(account.length+1))) return;
-        if (stored !== owner) throw Error('This activity file belongs to another bot or forum or a different plan.');
+        if (stored !== owner) throw new Error('This activity file belongs to another bot or forum or a different plan.');
       }).immediate();
       return new ForumCheckpoint(db);
     } catch (error) { db.close(); throw error; }
@@ -62,7 +62,7 @@ export class ForumCheckpoint {
 
   bindFilter(filter: string) {
     this.db.run('UPDATE position SET filter=? WHERE filter IS NULL', [filter]);
-    if (readPosition(this.db).filter !== filter) throw Error('Use a separate activity file for this filter.');
+    if (readPosition(this.db).filter !== filter) throw new Error('Use a separate activity file for this filter.');
   }
 
   position() { return readPosition(this.db).generation; }
@@ -94,7 +94,7 @@ export class ForumCheckpoint {
 
   private check(generation: number) {
     const row = readPosition(this.db);
-    if (row.generation !== generation) throw Error('Activity changed during this read. Poll again.');
+    if (row.generation !== generation) throw new Error('Activity changed during this read. Poll again.');
     return row;
   }
 
@@ -107,7 +107,7 @@ export class ForumCheckpoint {
       const receipt = marks.length ? crypto.randomUUID() : null;
       const pending = receipt ? JSON.stringify({ receipt, items: marks }) : null;
       if (row.pending !== pending)
-        this.db.run('UPDATE position SET generation=generation+1, pending=?', [pending]);
+        {this.db.run('UPDATE position SET generation=generation+1, pending=?', [pending]);}
       return receipt;
     }).immediate();
   }
@@ -117,7 +117,7 @@ export class ForumCheckpoint {
       const row = readPosition(this.db);
       if (row.lastAck === receipt) return { receipt, acknowledged: true };
       const pending = row.pending && batch.parse(JSON.parse(row.pending));
-      if (!pending || receipt !== pending.receipt) throw Error('Unknown or stale activity receipt. Poll again.');
+      if (!pending || receipt !== pending.receipt) throw new Error('Unknown or stale activity receipt. Poll again.');
       for (const { post, slot, id, version } of pending.items) {
         if (version === null) this.db.run('DELETE FROM handled WHERE post=? AND slot=?', [post, slot]);
         else this.db.run('INSERT OR REPLACE INTO handled(post,slot,id,version) VALUES(?,?,?,?)', [post, slot, id, version]);

@@ -31,7 +31,7 @@ export async function updateBaseline(path: string, counts: Record<string, number
       const limit = previous[rule] ?? 0;
       return count > limit ? [`${rule}: ${limit} → ${count}`] : [];
     });
-    if (increases.length) throw Error('Lint findings increased. Fix these before updating the baseline:\n' + increases.join('\n'));
+    if (increases.length) throw new Error('Lint findings increased. Fix these before updating the baseline:\n' + increases.join('\n'));
     await output.writeFile(JSON.stringify(counts, null, 2) + '\n');
     await rename(pending, path);
   } catch (error) {

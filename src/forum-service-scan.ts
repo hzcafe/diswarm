@@ -8,7 +8,7 @@ type Scope = { post?:string; signal?:AbortSignal };
 type Discover<T> = (skip:(id:string)=>boolean, fail:(post:string,error:unknown)=>void)=>AsyncIterable<T>;
 
 export function serviceScope(values:Options):{from:string;post?:string;after?:string} {
-  if (values.from?.length!==1 || (values.post===undefined)===(values.after===undefined)) throw Error(agentUsage);
+  if (values.from?.length!==1 || (values.post===undefined)===(values.after===undefined)) throw new Error(agentUsage);
   const position = values.post!==undefined ? {post:discordId(values.post)} : {after:discordId(values.after)};
   return {from:discordId(values.from[0]),...position};
 }
@@ -24,7 +24,7 @@ export function watchPosts<T extends {source:string}, R extends {action:string}>
   return async () => {
     const events = [];
     const unavailable:string[] = [];
-    const retrying:{post:string;retryMs:number}[] = [];
+    const retrying:Array<{post:string;retryMs:number}> = [];
     const fail = (post:string,error:unknown) => {
       unavailable.push(post);
       const retryMs = failures.record(post,error);

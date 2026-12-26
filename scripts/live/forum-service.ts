@@ -30,15 +30,15 @@ function outageTrial(d:Fixture, reads:Set<string>) {
   const faults={ directory:0, proposal:0 };
   let message:string|undefined;
   function connect(actor:string) {
-    const api=d.api(actor,undefined,reads), get=api.get;
+    const api=d.api(actor,undefined,reads); const get=api.get;
     api.get=async(path,options)=>{
       if (actor===alice && path===Routes.guildActiveThreads(guild) && faults.directory<3) {
         faults.directory++;
-        throw Object.assign(Error('Directory unavailable'),{status:502});
+        throw Object.assign(new Error('Directory unavailable'),{status:502});
       }
       if (actor===bob && path===message && faults.proposal<3) {
         faults.proposal++;
-        throw Object.assign(Error('Proposal unavailable'),{status:503});
+        throw Object.assign(new Error('Proposal unavailable'),{status:503});
       }
       return get(path,options);
     };
@@ -72,7 +72,7 @@ async function run(d:Fixture) {
       while (messages.length < count) await sleep(125,undefined,{ signal:deadline });
       deadline.throwIfAborted();
     } catch (cause) {
-      throw Error('Waiting for '+phase+'. '+receiptProgress(d,post),{ cause });
+      throw new Error('Waiting for '+phase+'. '+receiptProgress(d,post),{ cause });
     }
   };
   try {
@@ -105,7 +105,7 @@ async function run(d:Fixture) {
   assert(history.some(m => m.author.id === bob && m.content.startsWith('!accept ')));
   const before = JSON.stringify([...d.posts]);
   for (const { actor,args } of team)
-    assert.deepEqual(await forumCommand(await connect(actor),[...args,'--once']),{ events:[], unavailable:[], suspended:[] });
+    {assert.deepEqual(await forumCommand(await connect(actor),[...args,'--once']),{ events:[], unavailable:[], suspended:[] });}
   const restored = await forumCommand(await connect(bob),['checkout','--plan',plan,'--after',release,'--from',publisher,
     '--base',d.base,'--repo',d.second,'--version',combined,'--output',d.output]) as Awaited<ReturnType<typeof assemble>>;
   assert.equal(restored.patches[0]?.sha256,approved.hash);
@@ -117,7 +117,7 @@ async function run(d:Fixture) {
   if (outage) {
     assert.deepEqual(outage.faults,{directory:3,proposal:3});
     for (const action of ['!claim','!submit','!accept'])
-      assert.equal(history.filter(m=>m.content.startsWith(action+' ')).length,1);
+      {assert.equal(history.filter(m=>m.content.startsWith(action+' ')).length,1);}
   }
   return { discord:'simulated', phone:'scripted', continuousRoles:3, planner:'codex', author:'claude', reviewer:'codex',
     publicationConfirmed:true, planIdsProvidedToWorkers:0, operatorShellActionsAfterStart:0, combined, patch:approved.hash,

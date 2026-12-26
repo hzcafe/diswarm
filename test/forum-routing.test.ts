@@ -11,7 +11,7 @@ import { alice, bob, discord, forum, other, owner } from './fixtures/forum.js';
 const tag = { name: 'Diswarm chat', id: '700000000000000001' };
 const listen = ['listen', 'codex', '--from', owner];
 const idle = { me: alice, harness: 'codex', receipts: [] };
-const unexpected = async () => { throw Error('Unexpected model call'); };
+const unexpected = async () => { throw new Error('Unexpected model call'); };
 
 function connection() {
   const card = sessionCard({ label: 'Mobile', cwd: '/private', threadId: 'claude-sdk/root', channelId: 'topic',
@@ -80,7 +80,7 @@ test('direct commands, activity, evidence and task replay respect shared routing
       const input = d.send(id, owner, 'Private question');
       const before = d.posts.get(id)!.messages.length;
       for (const command of ['show', 'claim', 'history'])
-        await expect(d.run(alice, command, id)).rejects.toThrow('outside the worker board');
+        {await expect(d.run(alice, command, id)).rejects.toThrow('outside the worker board');}
       await expect(d.run(alice, 'post', id, 'New text')).rejects.toThrow('outside the worker board');
       await expect(d.run(alice, 'answer', id, input.id, 'Answer')).rejects.toThrow('outside the worker board');
       await expect(d.run(alice, 'file', id, input.id, other, '--output', join(path, 'out'))).rejects.toThrow('outside the worker board');
@@ -130,9 +130,9 @@ test('a member post reserved for pickup is filtered before loading the rest of i
   const d = shared();
   const personal = d.create('Sensitive', 'Only the starter');
   d.send(personal, bob, '', { components: connection() });
-  const api = d.api(alice), get = api.get;
+  const api = d.api(alice); const get = api.get;
   api.get = async (route, options) => {
-    if (route === Routes.channelMessages(personal)) throw Error('Unnecessary read of a session timeline');
+    if (route === Routes.channelMessages(personal)) throw new Error('Unnecessary read of a session timeline');
     return get(route, options);
   };
   const { ForumAgent } = await import('../src/forum-agent.js');

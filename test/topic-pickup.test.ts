@@ -16,7 +16,7 @@ import { fakeSdk, until } from './claude-sdk-fixture.js';
 
 const cleanup: Array<() => Promise<void>> = [];
 afterEach(async () => { for (const close of cleanup.splice(0).toReversed()) await close(); });
-const sid = '0b4f3c2a-9d1e-4f6a-8b7c-5d4e3f2a1b0c', forum = 'forum';
+const sid = '0b4f3c2a-9d1e-4f6a-8b7c-5d4e3f2a1b0c'; const forum = 'forum';
 
 function reply(q: ReturnType<typeof fakeSdk>['queries'][number], post: string, result: string) {
   q.emit({ type: 'result', subtype: 'success', is_error: false, result, user_message_uuid: messageUuid(post),
@@ -35,7 +35,7 @@ async function host(previous?: { dir: string; sdk: ReturnType<typeof fakeSdk> })
   const chat: ChatPort = { createThread: async t => 'post-' + t.id.slice(-4), checkThread: async () => {}, hasUserInputAfter: async () => false,
     send: async () => ({ id: crypto.randomUUID() }), edit: async () => ({}) };
   const codex = Object.assign(new EventEmitter(), { epoch: 'codex', connected: false,
-    request: async () => { throw Error('Codex was contacted.'); }, respond: async () => { throw Error('Codex was contacted.'); } }) as CodexPort;
+    request: async () => { throw new Error('Codex was contacted.'); }, respond: async () => { throw new Error('Codex was contacted.'); } }) as CodexPort;
   const store = new Store(join(dir, 'state.sqlite'));
   const bridge = new Bridge(config, codex, store, chat, () => {});
   const sdk = previous?.sdk ?? fakeSdk();
@@ -120,7 +120,7 @@ test('a new topic is claimed on the board, answered by a fork of the pickup sess
 test('a failed fork ends the claim and never sends the starter to the base session', async () => {
   const h = await host();
   const topic = starter('failed-fork');
-  h.sdk.port.fork = async () => { throw Error('private SDK failure'); };
+  h.sdk.port.fork = async () => { throw new Error('private SDK failure'); };
   await expect(h.pickup.pick(topic)).rejects.toThrow('private SDK failure');
   h.tick(6 * 60_000);
   await h.pickup.settle();
@@ -150,14 +150,14 @@ for (const cut of ['create', 'claim', 'offer', 'saved']) {
   test('restart after a lost ' + cut + ' acknowledgement uses one child, prompt and task', async () => {
     const h = await host();
     const topic = starter('lost-' + cut);
-    const create = h.board.createTask.bind(h.board), control = h.board.workerControl.bind(h.board);
+    const create = h.board.createTask.bind(h.board); const control = h.board.workerControl.bind(h.board);
     const submit = h.bridge.submit.bind(h.bridge);
-    if (cut === 'create') h.board.createTask = async (...args) => { await create(...args); throw Error('offline'); };
-    if (cut === 'claim') h.board.workerControl = async (...args) => { await control(...args); throw Error('offline'); };
-    if (cut === 'offer' || cut === 'saved') h.bridge.submit = async (...args) => {
+    if (cut === 'create') h.board.createTask = async (...args) => { await create(...args); throw new Error('offline'); };
+    if (cut === 'claim') h.board.workerControl = async (...args) => { await control(...args); throw new Error('offline'); };
+    if (cut === 'offer' || cut === 'saved') {h.bridge.submit = async (...args) => {
       if (cut === 'saved') await submit(...args);
-      throw Error('offline');
-    };
+      throw new Error('offline');
+    };}
     await expect(h.pickup.pick(topic)).rejects.toThrow('offline');
     if (cut === 'saved') {
       await until(() => !!h.sdk.queries[0]?.received.length);
@@ -190,7 +190,7 @@ for (const change of ['edit', 'revocation', 'wrong base', 'timeout', 'later chat
   test('recovery refuses an unsubmitted starter after ' + change, async () => {
     const h = await host();
     const topic = starter('pending');
-    h.bridge.submit = async () => { throw Error('offline'); };
+    h.bridge.submit = async () => { throw new Error('offline'); };
     await expect(h.pickup.pick(topic)).rejects.toThrow('offline');
     await h.close();
     const next = await host(h);
@@ -212,10 +212,10 @@ for (const change of ['edit', 'revocation', 'wrong base', 'timeout', 'later chat
 test('a fork with an uncertain outcome is reported once, even after a second outage', async () => {
   const h = await host();
   const topic = starter('ambiguous');
-  const fork = h.sessions.fork, control = h.board.workerControl.bind(h.board);
-  h.sessions.fork = async (...args) => { await fork(...args); throw Error('connection lost'); };
+  const fork = h.sessions.fork; const control = h.board.workerControl.bind(h.board);
+  h.sessions.fork = async (...args) => { await fork(...args); throw new Error('connection lost'); };
   h.board.workerControl = async (...args) => {
-    if (args[2] === 'fail') throw Error('board offline');
+    if (args[2] === 'fail') throw new Error('board offline');
     return control(...args);
   };
   await expect(h.pickup.pick(topic)).rejects.toThrow('board offline');
@@ -270,7 +270,7 @@ test('a saved but unsent starter resumes once, while an unacknowledged turn neve
   const h = await host();
   const topic = starter('unsent');
   const query = h.sdk.port.query.bind(h.sdk.port);
-  h.sdk.port.query = async () => { throw Error('offline'); };
+  h.sdk.port.query = async () => { throw new Error('offline'); };
   await h.pickup.pick(topic);
   expect(h.store.input(topic.post)?.state).toBe('new');
   await h.close();
@@ -297,7 +297,7 @@ test('a failed renewal leaves other posts live and retries only the affected pos
   h.board.workerControl = async (...args) => {
     if (args[2] === 'renew') {
       renewals.push(args[0]);
-      if (args[0] === topicPrincipal('blocked') && renewals.length === 1) throw Error('temporary');
+      if (args[0] === topicPrincipal('blocked') && renewals.length === 1) throw new Error('temporary');
     }
     return control(...args);
   };
@@ -319,7 +319,7 @@ test('a legacy pickup settles from the final receipt even with older progress an
   const next = await host(h);
   const control = next.board.workerControl.bind(next.board);
   let calls = 0;
-  next.board.workerControl = async (...args) => { calls++; await control(...args); throw Error('reply lost'); };
+  next.board.workerControl = async (...args) => { calls++; await control(...args); throw new Error('reply lost'); };
   await expect(next.pickup.settle()).rejects.toThrow('reconcile');
   await next.pickup.settle();
   expect(next.board.inThread(topic.post)).toMatchObject({ state: 'completed', result: 'Done once' });
@@ -331,7 +331,7 @@ test('losing access before an unsent starter drains keeps it out of subsequent c
   const h = await host();
   const topic = starter('revoked');
   const query = h.sdk.port.query.bind(h.sdk.port);
-  h.sdk.port.query = async () => { throw Error('start failed'); };
+  h.sdk.port.query = async () => { throw new Error('start failed'); };
   await h.pickup.pick(topic);
   expect(h.store.input(topic.post)?.state).toBe('new');
   h.sdk.port.query = query;

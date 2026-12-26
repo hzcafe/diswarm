@@ -10,7 +10,7 @@ const pageToken = (token:string,page:number)=>sha256Json(['plan-preview',token,p
 export function previewStep(token:string, control?:PublicationControl) {
   if (!control) return 0;
   const expected = control.page===undefined ? token : pageToken(token,control.page);
-  if (control.token!==expected) throw Error('The proposal changed. Reopen the plan.');
+  if (control.token!==expected) throw new Error('The proposal changed. Reopen the plan.');
   return control.page;
 }
 
@@ -18,7 +18,7 @@ function split(block:string, limit:number) {
   const parts=[];
   while (block.length>limit) {
     const at=block.lastIndexOf(' ',limit);
-    if (at<=0) throw Error('The plan contains an oversized field.');
+    if (at<=0) throw new Error('The plan contains an oversized field.');
     parts.push(block.slice(0,at));
     block=block.slice(at+1);
   }
@@ -48,7 +48,7 @@ function previewPages({title,details,grants,decision}:Preview) {
 export function proposalPage(prefix:string, token:string, page:number, preview:Preview) {
   const all=previewPages(preview);
   const content=all[page];
-  if (!content || content.length>2000) throw Error('Reopen the plan.');
+  if (!content || content.length>2000) throw new Error('Reopen the plan.');
   const more=page+1<all.length;
   const buttons=pageButtons(page,more,(label,index)=>
     discordButton(prefix+'publish:'+pageToken(token,index)+':'+index,label));

@@ -59,12 +59,12 @@ function inspectLog(baseline: Database, changed: Database, verifyClock?: (db:Dat
   // pinned local backend journal lets recovery detect such writes before publishing a candidate.
   for (const db of [baseline, changed]) {
     if (db.query<{ quick_check: string }, []>('PRAGMA quick_check').get()?.quick_check !== 'ok')
-      throw incompatible('native database integrity check failed');
+      {throw incompatible('native database integrity check failed');}
   }
   const parked = journalCheckpoints(baseline)();
   const advance = journalCheckpoints(changed, verifyClock);
   if (!isDeepStrictEqual(advance(parked.cursor), parked))
-    throw incompatible('native history diverges from the parked stage');
+    {throw incompatible('native history diverges from the parked stage');}
   const head = advance();
   return { boundary: parked.cursor, nativeOrigin: parked.sha256, head: head.cursor, digest: head.sha256 };
 }
@@ -184,10 +184,10 @@ class ReverseProjection {
   readonly edits: ReturnType<typeof publicationEditSteps>;
   readonly actor: (native: string) => string;
   constructor(
-    private store: Store,
+    private readonly store: Store,
     readonly source: Source,
     readonly nativeOrigin: string,
-    private journal: Database,
+    private readonly journal: Database,
     mappings: Mapping[],
     discussion: Discussion | undefined,
     readonly publications: Map<string, PublishedCopy>,
@@ -248,7 +248,7 @@ class ReverseProjection {
     const [command, response] = decoded.data;
     const prior = this.board.get(taskId ?? command.id);
     if (receipt.actor !== prior.owner || sha256Hex(receipt.command) !== receipt.digest)
-      throw invalid('the assignment has no verified owner request');
+      {throw invalid('the assignment has no verified owner request');}
     const fact = this.board.assignment(prior, command.assignee);
     if (
       command.id !== prior.id ||
@@ -256,7 +256,7 @@ class ReverseProjection {
       response.id !== prior.id || (response.assignee ?? null) !== fact.assignee ||
       !isDeepStrictEqual(response.assignmentScope, fact.scope)
     )
-      throw invalid('the assignment receipt differs from its delegation');
+      {throw invalid('the assignment receipt differs from its delegation');}
     return { prior, fact, seq: response.assignmentRevision };
   }
   private restore(row: NativeRow, partition: string | undefined, root: string, actor: string, fact: BoardFact, ordinal = 0) {
@@ -270,9 +270,9 @@ class ReverseProjection {
       !this.history?.replies ||
       !['thread.synced', 'message.synced', 'message.deleted'].includes(row.event_type)
     )
-      return;
-    const db = this.store.db,
-      forum = this.source.forum;
+      {return;}
+    const db = this.store.db;
+      const forum = this.source.forum;
     const receipt = db
       .query<
         RemovalReceipt & { event: string; native_cursor: number; response: string },
@@ -288,7 +288,7 @@ class ReverseProjection {
     const prior = this.board.source(c.source.channel, c.source.message);
     checkRemoval(c, receipt, task, prior);
     if (!this.copies.matchesIncoming(task.id, c.target, c))
-      throw incompatible('the removal lost its original Discord delivery');
+      {throw incompatible('the removal lost its original Discord delivery');}
     const progress = removalProgress(this.journal, forum, c, receipt.boundary, receipt.native_cursor);
     const final = progress.rows.at(-1);
     if (
@@ -297,7 +297,7 @@ class ReverseProjection {
       final.idx !== receipt.native_cursor ||
       (row.event_type === 'thread.synced' ? !!e : !e)
     )
-      throw incompatible('the removal lost its native journal or public receipt');
+      {throw incompatible('the removal lost its native journal or public receipt');}
     verifyRemovalEvent(forum, c, row, e);
     if (row.event_type !== 'message.deleted') return { root: task.id, first: null, last: null };
     const fact = removalFact(c);
@@ -321,7 +321,7 @@ class ReverseProjection {
     );
   }
   private projectEvent(row: NativeRow, e: BoardEventView | undefined, payload: Record<string, unknown>) {
-    let first: number | null = null, last: number | null = null, ordinal = 0;
+    let first: number | null = null; let last: number | null = null; let ordinal = 0;
     const m = e?.message;
     if (
       !e ||
@@ -330,11 +330,11 @@ class ReverseProjection {
       !m ||
       m.channel !== 'tasks/' + this.source.forum
     )
-      throw incompatible('an event cannot be read in the original task channel at ' + row.idx);
+      {throw incompatible('an event cannot be read in the original task channel at ' + row.idx);}
     const actor = e.actor ? this.actor(e.actor.id) : 'board';
     const at = Date.parse(e.createdAt);
     if (!Number.isSafeInteger(at) || at !== row.created_at)
-      throw incompatible('event time disagrees with its journal');
+      {throw incompatible('event time disagrees with its journal');}
     const id = m.re ?? m.id;
     if (e.type === 'message.posted' && !m.re) {
       if (this.mappings.has(id)) throw incompatible('duplicate native task root');
@@ -359,7 +359,7 @@ class ReverseProjection {
         .get(replyTicket, actor.slice(6)) &&
       !workerLauncher(this.store.db, this.source.forum, replyTicket, actor, local())
     )
-      throw incompatible('the supervised worker is outside its registered task post');
+      {throw incompatible('the supervised worker is outside its registered task post');}
     const reviewed = () => {
       if (!replyTicket || !actor.startsWith('swarm:')) return;
       const request = this.store.db
@@ -388,7 +388,7 @@ class ReverseProjection {
         m.re && !publicReaction && !managed ? { ...fact, hostOnly: true as const } : fact;
       const seq = this.restore(row, projected?.partition, root, author, saved, ordinal++);
       if (publicReaction && fact.type === 'message.reacted')
-        this.board.activity.reaction(local(), fact.entry, seq, fact.change);
+        {this.board.activity.reaction(local(), fact.entry, seq, fact.change);}
       first ??= seq;
       last = seq;
       return seq;
@@ -414,15 +414,15 @@ class ReverseProjection {
         m.deleted ||
         !m.noSync
       )
-        throw incompatible('forum-bound message recovery requires the original delivery audience');
+        {throw incompatible('forum-bound message recovery requires the original delivery audience');}
       this.board.checkDiscussionEntry(audience, copy.entry);
     }
     if (e.type.startsWith('task.') && e.type !== 'task.created' && local().review) {
       if (!ticket || (e.type === 'task.completed' && !isDeepStrictEqual(reviewed(), local().review)))
-        throw incompatible('pending review requires a matching independent review receipt');
+        {throw incompatible('pending review requires a matching independent review receipt');}
     }
     if (m.links.length || m.schedule || (!publicReaction && m.blocks.length) || m.origin || m.from)
-      throw incompatible('message evidence needs its original schema, schedule or external copy');
+      {throw incompatible('message evidence needs its original schema, schedule or external copy');}
     switch (e.type) {
       case 'message.posted': {
         if (!m.noSync) throw incompatible('a message is eligible for external sync');
@@ -445,13 +445,13 @@ class ReverseProjection {
             !m.re ||
             (parent && !matchesFields(parent, { task: root, post: publication.post, adoption: publication.adoption }))
           )
-            throw incompatible('native publication reply target differs');
+            {throw incompatible('native publication reply target differs');}
           entry = recoverPublishedReply(replyReplay(), publication, parent?.message);
           first = last = entry;
           published = { ...publication, entry, textSha256: sha256Hex(m.text) };
           this.publications.delete(m.id);
         } else
-          entry = add(
+          {entry = add(
             m.re
               ? {
                   type: 'message.replied',
@@ -459,14 +459,14 @@ class ReverseProjection {
                   source: { ...origin, ...(m.replyTo ? { replyTo: 'native:' + m.replyTo } : {}) }
                 }
               : { type: 'message.posted', text: m.text }
-          );
+          );}
         const attachments = e.payload.attachments ?? [];
         if (!isDeepStrictEqual(attachments, m.attachments))
-          throw incompatible('the journal and message disagree on attachments');
+          {throw incompatible('the journal and message disagree on attachments');}
         this.copies.linkFiles(root, m.id, entry, attachments);
         this.messages.set(m.id, published ?? { entry, task: root });
         if (managed?.command.action !== 'post' && Object.keys(e.payload.labels).length)
-          add({ type: 'message.labeled', entry, changes: planLabels(e.payload.labels) });
+          {add({ type: 'message.labeled', entry, changes: planLabels(e.payload.labels) });}
         break;
       }
       case 'message.edited':
@@ -482,7 +482,7 @@ class ReverseProjection {
           break;
         }
         if ('discordObservation' in payload || 'attachments' in payload)
-          throw incompatible('an attachment revision requires its recorded Discord observation');
+          {throw incompatible('an attachment revision requires its recorded Discord observation');}
         if (edit) {
           if (!copy) throw incompatible('missing original recipient of a correction');
           first = last = recoverPublishedEdit(replyReplay(), edit, original);
@@ -491,11 +491,11 @@ class ReverseProjection {
           break;
         }
         if (e.type === 'message.edited')
-          add({
+          {add({
             type: e.type,
             text: m.text,
             source: { ...origin, editedAt: at, ...(m.replyTo ? { replyTo: 'native:' + m.replyTo } : {}) }
-          });
+          });}
         else {
           add({ type: e.type, source: origin });
           this.copies.unlinkFiles(m.id);
@@ -527,13 +527,13 @@ class ReverseProjection {
         break;
       case 'task.created': {
         if (!m.task || m.by.actor !== e.actor?.id) throw incompatible('new task creation lacks its author or owner');
-        const binding = this.newCards.get(root),
-          owner = this.actor(m.task.owner);
+        const binding = this.newCards.get(root);
+          const owner = this.actor(m.task.owner);
         if (
           binding &&
           (binding.owner !== owner || binding.event !== m.thread || this.board.inThread(binding.channel))
         )
-          throw incompatible('the created task post has another owner or binding');
+          {throw incompatible('the created task post has another owner or binding');}
         add(
           {
             type: 'task.created',
@@ -544,12 +544,12 @@ class ReverseProjection {
           owner
         );
         if (e.payload.for) {
-          const assignee = this.actor(e.payload.for), task = local();
+          const assignee = this.actor(e.payload.for); const task = local();
           if (
             (assignee.startsWith('agent:') && !binding) ||
             this.board.resolveAssignee(task.owner, assignee) !== assignee
           )
-            throw incompatible('a new assignment needs a verified delegation');
+            {throw incompatible('a new assignment needs a verified delegation');}
           add(assignmentFact(assignee, task));
         }
         if (m.task.state === 'ready') add({ type: 'task.ready' });
@@ -580,9 +580,9 @@ class ReverseProjection {
         }
         const prior = local();
         if (assignee && this.board.resolveAssignee(prior.owner, assignee) !== assignee)
-          throw incompatible('assignee ownership cannot be verified');
+          {throw incompatible('assignee ownership cannot be verified');}
         if ((prior.assignmentScope || assignee?.startsWith('agent:')) && assignee !== prior.assignee)
-          throw incompatible('changing a scoped assignment requires its delegation record');
+          {throw incompatible('changing a scoped assignment requires its delegation record');}
         add({ type: e.type, assignee, scope: prior.assignmentScope });
         break;
       }
@@ -592,7 +592,7 @@ class ReverseProjection {
         const state = m.task?.state;
         const readyOrWaiting = state === 'ready' || state === 'waiting';
         if (e.type === 'task.needs_changed' && (readyOrWaiting || state === 'blocked'))
-          add({ type: e.type, needs: refs(e.payload.needs), state });
+          {add({ type: e.type, needs: refs(e.payload.needs), state });}
         else if (e.type !== 'task.needs_changed' && readyOrWaiting) add({ type: e.type, state });
         else throw incompatible('unexpected native dependency state');
         break;
@@ -623,11 +623,11 @@ class ReverseProjection {
     return { root, first, last };
   }
   verify(m: MessageView) {
-    const map = this.ref(m.id),
-      task = this.board.get(map.source),
-      t = m.task;
+    const map = this.ref(m.id);
+      const task = this.board.get(map.source);
+      const t = m.task;
     if (!t || m.deleted || m.channel !== 'tasks/' + this.source.forum || m.re || !m.noSync)
-      throw incompatible('a native root is missing or has an unsupported audience');
+      {throw incompatible('a native root is missing or has an unsupported audience');}
     if (t.claim || task.state === 'claimed') throw incompatible('drain active native claims before recovery');
     if (
       !matchesTaskContent(m, task) ||
@@ -637,7 +637,7 @@ class ReverseProjection {
       !isDeepStrictEqual([...task.needs].sort(), t.needs.map((n) => this.ref(n).source).sort()) ||
       (t.result ?? (t.state === 'completed' ? '' : null)) !== task.result
     )
-      throw incompatible('cold native read-back differs from recovered task ' + task.id);
+      {throw incompatible('cold native read-back differs from recovered task ' + task.id);}
   }
   restoreGrantsAt(position: number) {
     const history = this.history;
@@ -658,7 +658,7 @@ class ReverseProjection {
         isDeepStrictEqual(prior.assignmentScope, fact.scope) ||
         !isDeepStrictEqual(JSON.parse(row.fact), fact)
       )
-        throw incompatible(scopeMismatch);
+        {throw incompatible(scopeMismatch);}
       this.store.db
         .query('UPDATE board_events SET forum=? WHERE forum=? AND seq=?')
         .run(this.source.forum, history.partition, seq);
@@ -671,13 +671,13 @@ class ReverseProjection {
     if (this.history?.grants.length) throw incompatible('a Discord assignment scope has no journal boundary');
     if (this.newCards.size) throw incompatible('a confirmed Discord creation is absent from the native journal');
     if (this.history && this.store.db.query('SELECT 1 FROM board_events WHERE forum=? LIMIT 1').get(this.history.partition))
-      throw incompatible('a projected native history position was not recovered');
+      {throw incompatible('a projected native history position was not recovered');}
     if (this.publications.size || this.edits.size)
-      throw incompatible('a confirmed native publication is missing from this writer');
+      {throw incompatible('a confirmed native publication is missing from this writer');}
     for (const map of this.mappings.values())
-      this.store.db
+      {this.store.db
         .query('INSERT INTO board_native_task_ids VALUES(?,?,?,?,?,?)')
-        .run(this.source.forum, this.nativeOrigin, map.upstream, map.source, map.sourceEpoch, map.upstreamEpoch);
+        .run(this.source.forum, this.nativeOrigin, map.upstream, map.source, map.sourceEpoch, map.upstreamEpoch);}
   }
 }
 
@@ -691,7 +691,7 @@ async function replay(
 ) {
   using parked = openBoardLog(anchor);
   if (!discussion && (await uploadIds(anchor)).length)
-    throw incompatible('the parked format-2 stage contained unexpected uploads');
+    {throw incompatible('the parked format-2 stage contained unexpected uploads');}
   using raw = openBoardLog(fork);
   const history = managedHistory(store.db, source.forum);
   const verifyClock = history && auxiliaryVerifier(store.db, source.forum, history.ticket);
@@ -740,7 +740,7 @@ async function replay(
       );
       const end = Number(page.cursor);
       if (!Number.isSafeInteger(end) || end <= after || end > range.head)
-        throw incompatible('native event cursor moved during recovery');
+        {throw incompatible('native event cursor moved during recovery');}
       const events = new Map(page.events.map((e) => [Number(e.cursor), e]));
       store.db
         .transaction(() => {
@@ -764,13 +764,13 @@ async function replay(
   }
   const { projection, uploads, confirmedPublications, confirmedEdits, publicationDigest } = await readFork();
   if (!isDeepStrictEqual(inspectLog(parked, raw,verifyClock), range))
-    throw incompatible('native state changed while the recovery copy was open');
+    {throw incompatible('native state changed while the recovery copy was open');}
   store.db
     .transaction(() => {
       projection.finish();
       if (history && hasTable(store.db, 'board_managed_views')) {
         for (const row of store.db.query<{id:string},[string,string]>("SELECT id FROM board_managed_views WHERE forum=? AND ticket=? AND json_extract(view,'$.channel') IS NOT NULL").iterate(source.forum, history.ticket))
-          projection.changedCards.add(row.id);
+          {projection.changedCards.add(row.id);}
       }
       const linked = [...projection.changedCards];
       for (const id of linked) {
@@ -782,7 +782,7 @@ async function replay(
             )
             .get('board:' + source.forum + ':' + id + ':' + channel, channel)
         )
-          throw incompatible('settle the original task card before recovering linked changes');
+          {throw incompatible('settle the original task card before recovering linked changes');}
       }
       if (linked.length) store.setMeta('board-recovered-cards:' + source.forum, JSON.stringify(linked));
     })
@@ -815,21 +815,21 @@ export async function recoverBoardTasks(
   const inputs = await Promise.all([realpath(backup), realpath(stage), realpath(changed)]);
   const [sourceDir, stageDir, changedDir] = inputs;
   const original = await realpath(join(stageDir, 'upstream'));
-  if (original === changedDir) throw Error('Supply the separate native writer snapshot and its parked original stage.');
+  if (original === changedDir) throw new Error('Supply the separate native writer snapshot and its parked original stage.');
   const parent = await outputDirectory(output, inputs, 'Put recovery output outside the input snapshots.');
   await using build = await temporaryDirectory(join(parent, '.task-recovery-'));
   const work = join(build.path, 'scratch');
   await mkdir(work, { mode: 0o700 });
   const manifestPath = join(stageDir, 'manifest.json');
-  if (!(await lstat(manifestPath)).isFile()) throw Error('Invalid parked stage manifest.');
+  if (!(await lstat(manifestPath)).isFile()) throw new Error('Invalid parked stage manifest.');
   const savedManifest: unknown = JSON.parse(await readFile(manifestPath, 'utf8'));
   const manifest = checked(parkedStage, savedManifest, 'Use a sealed task stage created by board stage-tasks before native writes.');
   await copyBoardDatabase(sourceDir, build.path);
-  const dbPath = registryPath(build.path),
-    wal = dbPath + '-wal';
+  const dbPath = registryPath(build.path);
+    const wal = dbPath + '-wal';
   const baseDigest = sha256Json([await fileDigest(dbPath), (await present(wal)) ? await fileDigest(wal) : null]);
-  const anchor = join(work, 'anchor'),
-    fork = join(work, 'writer');
+  const anchor = join(work, 'anchor');
+    const fork = join(work, 'writer');
   await copyRegular(original, anchor);
   await copyRegular(changedDir, fork);
   const store = new Store(dbPath);
@@ -837,14 +837,14 @@ export async function recoverBoardTasks(
   try {
     const source = sourceState(store.db, manifest.forum);
     if (source.sourceDigest !== manifest.sourceDigest)
-      throw incompatible('the task journal, grants, requests or delivery checkpoints differ from the parked stage');
+      {throw incompatible('the task journal, grants, requests or delivery checkpoints differ from the parked stage');}
     const expectedStage = await buildStageReport(anchor, store.db, source, { kind: 'recover', parked: manifest.discussion });
     if (!isDeepStrictEqual(savedManifest, expectedStage)) throw incompatible('the parked mappings or checkpoint changed');
     const handoff = writerHandoff(store.db, manifest.forum);
     if (handoff?.state === 'native') throw incompatible('seal the managed task writer before reverse migration');
     if (handoff?.state === 'parked' || handoff?.state === 'sealed') {
       if (!matchesStage(handoff, expectedStage))
-        throw incompatible('the parked task writer identifies a different checkpoint');
+        {throw incompatible('the parked task writer identifies a different checkpoint');}
       // Only the disposable destination opens for replay. The original source keeps its ticket.
       releaseWriter(store.db, manifest.forum, handoff.ticket, handoff.state === 'sealed' ? nativeCheckpoint(fork,undefined,auxiliaryVerifier(store.db,manifest.forum,handoff.ticket)) : undefined);
       if (handoff.state === 'sealed') {
@@ -872,16 +872,16 @@ export async function recoverBoardTasks(
     flag: 'wx'
   });
   if (!(await present(directory)) && await build.publish(directory))
-    return { ...report, directory, registrySha256, reused: false };
+    {return { ...report, directory, registrySha256, reused: false };}
   if (
     !(await lstat(directory)).isDirectory() ||
     !(await lstat(join(directory, 'recovery.json'))).isFile() ||
     !(await lstat(registryPath(directory))).isFile() ||
     (await present(registryPath(directory) + '-wal'))
   )
-    throw incompatible('the previously published recovery is open or changed');
+    {throw incompatible('the previously published recovery is open or changed');}
   const saved: unknown = JSON.parse(await readFile(join(directory, 'recovery.json'), 'utf8'));
   if (!isDeepStrictEqual(saved, receipt) || registrySha256 !== await fileDigest(registryPath(directory)))
-    throw incompatible('the previously published recovery was modified');
+    {throw incompatible('the previously published recovery was modified');}
   return { ...report, directory, registrySha256, reused: true };
 }

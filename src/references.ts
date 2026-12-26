@@ -29,7 +29,7 @@ export function displayReferences(text: string, attachments: Artifact[] = []): s
   const definitions = new Map<string, Extract<Nodes, { type: 'definition' }>>();
   visit(root, node => { if (node.type === 'definition') definitions.set(node.identifier.toLowerCase(), node); });
   const usedDefinitions = new Set<string>();
-  const patches: { start: number; end: number; value: string }[] = [];
+  const patches: Array<{ start: number; end: number; value: string }> = [];
   const replace = (node: Nodes, value: string) => {
     const start = node.position?.start.offset; const end = node.position?.end.offset;
     if (start !== undefined && end !== undefined && value !== text.slice(start, end)) patches.push({ start, end, value });

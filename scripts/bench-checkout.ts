@@ -19,7 +19,7 @@ async function rebuild(d: Fixture, inputs: Input[]) {
 
 async function chain(d: Fixture, count: number) {
   const inputs: Input[] = [];
-  const author = await d.open(alice), reviewer = await d.open(bob);
+  const author = await d.open(alice); const reviewer = await d.open(bob);
   let post = await d.code();
   for (let i = 1; i <= count; i++) {
     const { cwd, base } = await rebuild(d, inputs);
@@ -69,13 +69,13 @@ async function measure(d: Fixture, count: number, pairs: number) {
     return ms;
   };
   await checkout();
-  const before: number[] = [], after: number[] = [];
+  const before: number[] = []; const after: number[] = [];
   for (let i = 0; i < pairs; i++) {
     if (i % 2 === 0) before.push(await replay());
     after.push(await checkout());
     if (i % 2 !== 0) before.push(await replay());
   }
-  const rebuildGitMs = median(before), forumCheckoutMs = median(after);
+  const rebuildGitMs = median(before); const forumCheckoutMs = median(after);
   console.log(JSON.stringify({ count, pairs, rebuildGitMs, forumCheckoutMs, speedup: rebuildGitMs / forumCheckoutMs,
     referenceBase: reference.base, discord: 'in memory for checkout only' }));
 }

@@ -30,7 +30,7 @@ async function check(agent: ForumAgent, post: string) {
   for (const [message, body] of [[initial, first], [final, second]] as const) {
     const [file] = message.attachments;
     assert(file && file.size === Buffer.byteLength(body));
-    const version = message.id, digest = sha256Hex(body);
+    const version = message.id; const digest = sha256Hex(body);
     const note = await forumCommand(agent, ['notes', post, '--version', version]);
     assert.deepEqual(note, { version, author: agent.me, base: version === initial.id ? '0' : initial.id, digest, body, bytes: file.size });
     revisions.push({ version, attachment: file.id, digest, bytes: file.size });

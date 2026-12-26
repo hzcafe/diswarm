@@ -47,15 +47,15 @@ function children(part: unknown) {
 }
 
 // Components V2 can carry the only copy of a file receipt. Most cards contain just text.
-function includeFiles<T extends { components: unknown[]; attachments: z.infer<typeof attachment>[] }>(message: T) {
+function includeFiles<T extends { components: unknown[]; attachments: Array<z.infer<typeof attachment>> }>(message: T) {
   for (const part of message.components) {
     for (const child of children(part)) {
       if (componentType(child) !== ComponentType.File) continue;
       const entry = fileComponent.safeParse(child).data;
       if (!entry || message.attachments.some(a => a.id === entry.file.attachment_id)) continue;
       const url = entry.file.url ?? entry.file.proxy_url;
-      if (url) message.attachments.push({ id: entry.file.attachment_id, filename: entry.name,
-        size: entry.size, url, content_type: entry.file.content_type });
+      if (url) {message.attachments.push({ id: entry.file.attachment_id, filename: entry.name,
+        size: entry.size, url, content_type: entry.file.content_type });}
     }
   }
   return message;
@@ -74,7 +74,7 @@ export type ForumMessage = z.infer<typeof messageSchema>;
 function mediaKey(key: string, value: unknown) {
   if (typeof value === 'string' && (key === 'url' || key === 'proxy_url') &&
       /^https:\/\/(cdn\.discordapp\.com|media\.discordapp\.net)\/attachments\//.test(value))
-    return value.split('?', 1)[0];
+    {return value.split('?', 1)[0];}
   return value;
 }
 
@@ -99,12 +99,12 @@ export async function previousMessages(rest: Transport, post: string, before?: s
   if (before) query.set('before', before);
   const page = messagePage.parse(await rest.get(Routes.channelMessages(post), { query }));
   if (page.some(m => m.channel_id !== post || (before && compareIds(m.id, before) >= 0)))
-    throw Error('Discord returned an inconsistent message page.');
+    {throw new Error('Discord returned an inconsistent message page.');}
   return page.toSorted((a, b) => compareIds(b.id, a.id));
 }
 
 export function messageBody(content: string) {
-  if (!content.trim() || content.length > 2000) throw Error('Use 1–2000 characters per Discord message.');
+  if (!content.trim() || content.length > 2000) throw new Error('Use 1–2000 characters per Discord message.');
   return { content, allowed_mentions: { parse: [], replied_user: false } };
 }
 
@@ -112,11 +112,11 @@ export async function connectForum(rest: Transport, id: string) {
   const [channel, identity, application] = await Promise.all([
     rest.get(Routes.channel(discordId(id))), rest.get(Routes.user('@me')), rest.get(Routes.currentApplication())
   ]);
-  const forum = boardForum.parse(channel), me = user.parse(identity), client = app.parse(application);
-  if (forum.id !== id || forum.type !== ChannelType.GuildForum) throw Error('Select a Discord forum.');
-  if (!me.bot || (client.bot?.id ?? client.id) !== me.id) throw Error('Use a Discord bot token.');
+  const forum = boardForum.parse(channel); const me = user.parse(identity); const client = app.parse(application);
+  if (forum.id !== id || forum.type !== ChannelType.GuildForum) throw new Error('Select a Discord forum.');
+  if (!me.bot || (client.bot?.id ?? client.id) !== me.id) throw new Error('Use a Discord bot token.');
   if (!(client.flags & (ApplicationFlags.GatewayMessageContent | ApplicationFlags.GatewayMessageContentLimited)))
-    throw Error('Enable Message Content Intent for the worker bot to read the full discussion.');
+    {throw new Error('Enable Message Content Intent for the worker bot to read the full discussion.');}
   return { guild: forum.guild_id, forum: id, me: me.id, chatTags: chatTagIds(forum.available_tags) };
 }
 
@@ -128,7 +128,7 @@ export async function getPost(rest: Transport, id: string) {
 export async function getMessage(rest: Transport, post: string, id: string) {
   const route = Routes.channelMessage(discordId(post), discordId(id));
   const message = messageSchema.parse(await rest.get(route));
-  if (message.channel_id !== post || message.id !== id) throw Error('Discord returned a different message.');
+  if (message.channel_id !== post || message.id !== id) throw new Error('Discord returned a different message.');
   return message;
 }
 
@@ -144,7 +144,7 @@ export async function* forumThreads(rest: Transport, site: { guild: string; foru
     yield* page.threads;
     if (!page.has_more) return;
     const last = page.threads.at(-1)?.thread_metadata?.archive_timestamp;
-    if (!last || last === before) throw Error('Discord returned an incomplete archive page.');
+    if (!last || last === before) throw new Error('Discord returned an incomplete archive page.');
     before = last;
   }
 }
@@ -155,10 +155,10 @@ export async function attachmentBytes(file: ForumMessage['attachments'][number],
   const url = discordMediaURL(file.url);
   if (!url || !new URL(url).pathname.startsWith('/attachments/' + channel + '/' + discordId(file.id) + '/') ||
       !Number.isSafeInteger(file.size) || file.size < 0 || file.size > limit)
-    throw Error('Attachment outside the download policy.');
+    {throw new Error('Attachment outside the download policy.');}
   const data = await downloadBoardAttachment({
     name: file.filename, url: file.url, size: file.size, contentType: file.content_type ?? null
   }, file.size);
-  if (data.length !== file.size) throw Error('Incomplete Discord download.');
+  if (data.length !== file.size) throw new Error('Incomplete Discord download.');
   return data;
 }

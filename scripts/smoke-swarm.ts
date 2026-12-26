@@ -118,7 +118,7 @@ const automaticPipeline=selectedModel || process.argv[2]==='--forum-run-plan';
 const reviewScenario=process.argv[2]==='--forum-run-review';
 const budgetPilot=process.argv[2]==='--forum-run-budget';
 const joinedPosts=new Set<string>();
-let firstPlannedPost:string|undefined, recoveredPlannedPost:string|undefined;
+let firstPlannedPost:string|undefined; let recoveredPlannedPost:string|undefined;
 const steeredPipeline=process.argv[2]==='--forum-run-steer';
 const guidedPipeline=process.argv[2]==='--forum-run-guidance' || steeredPipeline;
 const managedPair=process.argv[2]==='--forum-native-review' || guidedPipeline || joinedPipeline || automaticPipeline || reviewScenario || budgetPilot;
@@ -134,7 +134,7 @@ const discord = useForum ? await PilotForum.connect(live.guildId, live.boardForu
 const cache = resolve(import.meta.dir, '../.cache/swarm-poc');
 mkdirSync(cache, { recursive: true, mode: 0o700 });
 const root = mkdtempSync(join(cache, 'auto-'));
-const repo = join(root, 'seed'), workspaceRoot = join(root, 'workers');
+const repo = join(root, 'seed'); const workspaceRoot = join(root, 'workers');
 const sample = Buffer.from(randomUUID() + '\n');
 mkdirSync(repo); mkdirSync(workspaceRoot, { mode: 0o700 });
 if (!useForum) writeFileSync(join(repo, 'sample.txt'), sample);
@@ -144,7 +144,7 @@ git(repo, 'init', '--quiet', '--template=');
 git(repo, 'add', '--all');
 git(repo, '-c', 'commit.gpgSign=false', '-c', 'user.name=Pilot', '-c', 'user.email=pilot@localhost', 'commit', '-qm', 'Automated receipt fixture');
 const revision = git(repo, 'rev-parse', 'HEAD').trim();
-const actor = discord?.bot ?? 'smoke-launcher', forum = discord?.forum ?? 'smoke-forum';
+const actor = discord?.bot ?? 'smoke-launcher'; const forum = discord?.forum ?? 'smoke-forum';
 let channel = 'smoke-post';
 const swarm = { ...live.swarm, repository: repo, revision, workspaceRoot, launcherUserIds: [actor], maxWorkers: 1, timeoutMinutes: 8 };
 const fixtureActor = 'fixture-approver';
@@ -157,7 +157,7 @@ const recoveredDecision = Promise.withResolvers<string>();
 const publishedPlan = Promise.withResolvers<string>();
 const planSummary = (delivery: Delivery) => planFixture && Boolean(delivery.boardTask?.plan);
 let missingDecisionAcknowledgement: string | undefined;
-let decisionHttpPosts = 0, planHttpPosts = 0;
+let decisionHttpPosts = 0; let planHttpPosts = 0;
 let droppedPlan: string | undefined;
 let droppedEvidence: string | undefined;
 let evidencePosts = 0;
@@ -228,7 +228,7 @@ function openPilot() {
         assert(unconfirmed && typeof receipt !== 'string' && receipt.needsEdit && receipt.id === droppedEvidence);
       }
       if (!delivery.boardTask.assigned && delivery.artifacts?.length && (typeof receipt === 'string' || (!receipt.needsEdit && !receipt.retryAttachments)))
-        candidateDelivery.resolve({ entry: delivery.boardTask.entry, message: typeof receipt === 'string' ? receipt : receipt.id });
+        {candidateDelivery.resolve({ entry: delivery.boardTask.entry, message: typeof receipt === 'string' ? receipt : receipt.id });}
       return receipt;
     },
     edit: async (id, message, delivery) => {
@@ -248,7 +248,7 @@ function openPilot() {
     if (codex instanceof FixtureImplementer && packet.id === codex.fixtureRequest && packet.params?.threadId === codex.fixtureThread) return;
     approvals.push(packet.method!);
     if (!probe || packet.method !== 'item/commandExecution/requestApproval' || approvals.length > 1)
-      control.abort(new Error('Unexpected human decision during the unattended fixture: ' + packet.method));
+      {control.abort(new Error('Unexpected human decision during the unattended fixture: ' + packet.method));}
   });
   return { codex, store, bridge, board, adapter };
 }
@@ -293,7 +293,7 @@ async function restartDuringTurn(signal: AbortSignal) {
     if (packet.method !== 'turn/started' || packet.params?.turn.status !== 'inProgress') continue;
     const first = workerRows()[0];
     if (!first?.thread || first.thread !== packet.params.threadId) continue;
-    const thread = first.thread, turn = String(packet.params.turn.id), originalConnection = codex.epoch;
+    const thread = first.thread; const turn = String(packet.params.turn.id); const originalConnection = codex.epoch;
     await supervisor.close();
     assert.equal(workerRows()[0]?.turn, turn);
     await disconnectPilot();
@@ -346,7 +346,7 @@ async function checkPair(signal: AbortSignal) {
   let privateDecisionMarkers: string[] = [];
   let assignedEvidence;
   let queueReceipt;
-  let reactionReceipt,notesReceipt,searchReceipt;
+  let reactionReceipt; let notesReceipt; let searchReceipt;
   const chat:{receipt?:Awaited<ReturnType<typeof verifyForumChat>>}={};
   const activity:{receipt?:Awaited<ReturnType<typeof verifyForumActivity>>}={};
   let planReceipt: { httpPosts:number; key:string; source:string; summary:string; dependent:string; successor:string } | undefined;
@@ -382,8 +382,8 @@ async function checkPair(signal: AbortSignal) {
           const original=await discord!.candidate(channel,message,file,bytes.length);
           assert(original.bytes.equals(bytes)); assert.equal(message,droppedEvidence); assert.equal(evidencePosts,1);
           assert.equal(message,store.messageId(`board-entry:${forum}:${seq}`));
-          if (reactionsFixture) reactionReceipt=await verifyForumReactions(board,store,config,adapter!.client.rest,actor,
-            decisionReceipt!.rotatedAgent,channel,task.id,seq,message);
+          if (reactionsFixture) {reactionReceipt=await verifyForumReactions(board,store,config,adapter!.client.rest,actor,
+            decisionReceipt!.rotatedAgent,channel,task.id,seq,message);}
           if (notesFixture) notesReceipt=await verifyForumNotes(board,root,post,actor,task.id,message,bytes,original.source);
           if (searchFixture) {
             const query='"assigned worker" has:file by:agent';
@@ -409,8 +409,8 @@ async function checkPair(signal: AbortSignal) {
             assert(destinations.includes('https://discord.com/channels/'+discord.guild+'/'+channel));
             searchReceipt={entry:seq,message,member:actor,agent:found.hits[0].actor,workerAndMobileAgreed:true,foundAgentByName:true,foundPostByName:true};
           }
-          if(activityFixture) activity.receipt=await verifyForumActivity(board,root,discord!,post,actor,task.id,decisionReceipt!.rotatedAgent,
-            seq,message,Promise.race([publishedActivity.promise,once(signal,'abort').then(():never=>{throw signal.reason;})]),process.argv[2] === '--forum-activity-fixture' ? config : undefined,process.argv[2] === '--forum-activity-fixture' ? Promise.race([publishedAnalyticsReply.promise,once(signal,'abort').then(():never=>{throw signal.reason;})]) : undefined);
+          if(activityFixture) {activity.receipt=await verifyForumActivity(board,root,discord!,post,actor,task.id,decisionReceipt!.rotatedAgent,
+            seq,message,Promise.race([publishedActivity.promise,once(signal,'abort').then(():never=>{throw signal.reason;})]),process.argv[2] === '--forum-activity-fixture' ? config : undefined,process.argv[2] === '--forum-activity-fixture' ? Promise.race([publishedAnalyticsReply.promise,once(signal,'abort').then(():never=>{throw signal.reason;})]) : undefined);}
           if (process.argv[2] === '--forum-activity-fixture') {
             board.presence.flush();
             const snapshot=join(root,'assigned-presence.sqlite');
@@ -442,7 +442,7 @@ async function checkPair(signal: AbortSignal) {
       } as unknown as Parameters<typeof interactPlan>[0],board,discord.guild,forum);
       return response;
     };
-    const preview = await interact(), apply = preview.components[0].toJSON().components[0];
+    const preview = await interact(); const apply = preview.components[0].toJSON().components[0];
     assert.equal(apply.label,'Apply plan');
     assert.match(preview.content,/2 tasks owned by/);
     const receipts = await Promise.all([interact(apply.custom_id),interact(apply.custom_id)]);
@@ -459,7 +459,7 @@ async function checkPair(signal: AbortSignal) {
     planReceipt = {httpPosts:planHttpPosts,key:original.message,source:original.message,summary,dependent:verify.id,successor:archive.id};
   }
   if (fixtureApproval) writeFileSync(join(root, 'fixture-receipt.txt'), expected, { flag: 'wx', mode: 0o600 });
-  let runId:string|undefined, runGuidance:Awaited<ReturnType<typeof guidePilotReviewer>>|undefined;
+  let runId:string|undefined; let runGuidance:Awaited<ReturnType<typeof guidePilotReviewer>>|undefined;
   if(managedPair && adapter && inputs && discord){
     store.db.exec("CREATE TRIGGER dx_interrupt_handoff BEFORE INSERT ON board_workers WHEN NEW.request LIKE '%-review' BEGIN SELECT RAISE(ABORT,'pilot interrupted reviewer reservation'); END");
     if(guidedPipeline) runId=await startPilotPipeline({adapter,store,forum:discord,task});
@@ -748,7 +748,7 @@ async function checkPair(signal: AbortSignal) {
     } finally {copy.close();}
   }
   if (decisionReceipt?.richEvidence)
-    decisionReceipt.richEvidence.checkedForumMessages = await verifyPrivateForumBodies(adapter!.client.rest,channel,privateDecisionMarkers);
+    {decisionReceipt.richEvidence.checkedForumMessages = await verifyPrivateForumBodies(adapter!.client.rest,channel,privateDecisionMarkers);}
   let publishedAnalytics;
   if(activityReceipt?.analytics && published && discord){
     const bounds=[activityReceipt.analytics.bounds[0]!,new Date(Date.now()+1).toISOString()];
@@ -791,7 +791,7 @@ async function checkDependent(first: Awaited<ReturnType<typeof checkPair>>, sign
     assert.deepEqual(history.data.map(t => [t.id, t.status]), [[w.turn, 'completed']]);
     assert.equal(history.data[0]!.items!.filter(i => i.type === 'userMessage' && i.clientId === w.id).length, 1);
   }
-  const patch = join(root, 'dependent.patch.txt'), evaluator = join(root, 'dependent-evaluator');
+  const patch = join(root, 'dependent.patch.txt'); const evaluator = join(root, 'dependent-evaluator');
   await boardCli(root, ['file', task.id, String(output.entry), output.hash, '--output', patch], signal);
   assert.equal(sha256(readFileSync(patch)), output.hash);
   git(root, 'clone', '-q', '--template=', '--no-local', '--', repo, evaluator);
@@ -821,7 +821,7 @@ async function checkApproval(signal: AbortSignal) {
   })]);
   await bridge.flush();
   const token = delivery.approvalReview!.token;
-  const approval = store.approval(token), jobs = workerRows();
+  const approval = store.approval(token); const jobs = workerRows();
   assert.equal(jobs.length, 1);
   const [job] = jobs;
   assert(job?.thread && job.turn && approval?.threadId === job.thread);
@@ -907,7 +907,7 @@ try {
   try {
     for (const job of supervisor ? workerRows() : []) {
       if (job.stage === 'sent' && job.thread && job.turn && codex.connected)
-        await codex.request('turn/interrupt', { threadId: job.thread, turnId: job.turn });
+        {await codex.request('turn/interrupt', { threadId: job.thread, turnId: job.turn });}
     }
   } finally {
     await disconnectPilot();

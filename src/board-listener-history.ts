@@ -3,8 +3,8 @@ import type { BoardService } from './board-service.js';
 import { recentPollMs, type Listener } from './board-presence.js';
 import type { Store } from './store.js';
 
-const minute = 60_000,
-  day = 24 * 60 * minute;
+const minute = 60_000;
+  const day = 24 * 60 * minute;
 type ListenerRow = Omit<Listener, 'scope'> & { scope: string };
 const overlaps = 'forum=? AND since<? AND (until IS NULL OR until>?)';
 const listenerKey = (row: ListenerRow) => JSON.stringify([row.agent, row.owner, row.scope]);
@@ -21,9 +21,9 @@ export class BoardListenerHistory {
   private timer?: ReturnType<typeof setInterval>;
   private lastCleanupDay?: number;
   constructor(
-    private store: Store,
-    private board: BoardService,
-    private operators: readonly string[]
+    private readonly store: Store,
+    private readonly board: BoardService,
+    private readonly operators: readonly string[]
   ) {
     store.db.exec(`CREATE TABLE IF NOT EXISTS board_listener_minutes(
       forum TEXT NOT NULL,minute INTEGER NOT NULL,observed INTEGER NOT NULL,PRIMARY KEY(forum,minute));
@@ -53,10 +53,10 @@ export class BoardListenerHistory {
   // Capture only observed minutes. Downtime stays a gap in the record.
   sample() {
     if (!this.operators.length) return;
-    const db = this.store.db,
-      forum = this.board.tasks.forum,
-      now = Date.now(),
-      at = Math.floor(now / minute) * minute;
+    const db = this.store.db;
+      const forum = this.board.tasks.forum;
+      const now = Date.now();
+      const at = Math.floor(now / minute) * minute;
     this.board.presence.flush();
     const cleanupDay = Math.floor(now / day);
     const sampled = db
@@ -117,10 +117,10 @@ export class BoardListenerHistory {
   }
 
   async report(member: string, from: number, to: number) {
-    const db = this.store.db,
-      forum = this.board.tasks.forum;
+    const db = this.store.db;
+      const forum = this.board.tasks.forum;
     if (!this.operators.includes(member) || !(await this.board.postAccess(member, forum, 'read')))
-      throw Error('Listener history is available to a configured operator with Board access.');
+      {throw new Error('Listener history is available to a configured operator with Board access.');}
     checkAnalyticsWindow(from,to);
     this.board.checkOpen();
     const width = Math.max(1, Math.ceil((to - from) / 1500 / minute)) * minute;
@@ -162,8 +162,8 @@ export class BoardListenerHistory {
       const expectedSamples = Math.ceil(Math.min(to, at + width) / minute) - Math.floor(Math.max(from, at) / minute);
       series.push({ at, count: null, min: null, max: null, samples: 0, expectedSamples });
     }
-    let index = 0,
-      count = 0;
+    let index = 0;
+      let count = 0;
     const minutes = db.query<{ minute: number }, [string, number, number, number, number]>(`
       SELECT minute FROM board_listener_minutes WHERE forum=? AND minute>=? AND minute<? AND observed>=? AND observed<? ORDER BY minute`);
     for (const sample of minutes.iterate(forum, first, end, from, to)) {

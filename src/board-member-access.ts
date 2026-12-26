@@ -11,7 +11,7 @@ export type MemberChange = {
   suspend: boolean;
   reason: string;
 };
-const unavailable = () => Error('Board member access is unavailable.');
+const unavailable = () => new Error('Board member access is unavailable.');
 const initial: State = { version: 0, suspended: 0, at: 0, reason: '' };
 function createdAt(id: string) {
   if (!/^\d{1,20}$/.test(id)) return undefined;
@@ -20,12 +20,12 @@ function createdAt(id: string) {
 
 export class BoardMemberAccess {
   constructor(
-    private store: Store,
-    private forum: string,
-    private board: BoardService,
-    private members: readonly string[],
-    private operators: readonly string[],
-    private changed: (member: string, agents: string[], suspended: boolean) => void
+    private readonly store: Store,
+    private readonly forum: string,
+    private readonly board: BoardService,
+    private readonly members: readonly string[],
+    private readonly operators: readonly string[],
+    private readonly changed: (member: string, agents: string[], suspended: boolean) => void
   ) {
     store.db.exec(`CREATE TABLE IF NOT EXISTS board_member_access (
       forum TEXT NOT NULL,member TEXT NOT NULL,version INTEGER NOT NULL,suspended INTEGER NOT NULL,at INTEGER NOT NULL,reason TEXT NOT NULL,
@@ -61,7 +61,7 @@ export class BoardMemberAccess {
       blocked.get(this.forum, member, created, created)?.suspended ||
       (editedAt !== undefined && blocked.get(this.forum, member, editedAt, editedAt)?.suspended)
     )
-      return 'discard';
+      {return 'discard';}
     return state.suspended ? 'hold' : 'record';
   }
   allowsSnapshotAdd(member: string, message: string) {
@@ -77,7 +77,7 @@ export class BoardMemberAccess {
   private async authorize(member: string, mode: 'read' | 'write') {
     const version = this.checkModerator(member);
     if (!(await this.board.postAccess(member, this.forum, mode)) || this.checkModerator(member) !== version)
-      throw unavailable();
+      {throw unavailable();}
     return version;
   }
   private inspectTarget(target: string) {
@@ -103,12 +103,12 @@ export class BoardMemberAccess {
     return { items: rows.slice(0, 10), next: rows.length > 10 ? rows[9] : undefined };
   }
   async preview(member: string, target: string, suspend: boolean, reason = '') {
-    const moderatorVersion = await this.authorize(member, 'write'),
-      view = this.inspectTarget(target);
+    const moderatorVersion = await this.authorize(member, 'write');
+      const view = this.inspectTarget(target);
     reason = reason.trim();
     if (member === target || view.suspended === suspend) throw unavailable();
     if ([...reason].length > 500 || (!suspend && reason))
-      throw Error('A suspension can include a reason of up to 500 characters.');
+      {throw new Error('A suspension can include a reason of up to 500 characters.');}
     const panel: MemberChange = {
       kind: 'memberAccess',
       target,
@@ -128,7 +128,7 @@ export class BoardMemberAccess {
           p.moderatorVersion !== moderatorVersion ||
           p.target === member
         )
-          throw unavailable();
+          {throw unavailable();}
         const view = this.inspectTarget(p.target);
         const change = { member: p.target, moderator: member, version: p.version + 1, reason: p.reason };
         const prior = this.store.db.query<typeof change & { suspended: number }, [string, string]>(
@@ -140,9 +140,9 @@ export class BoardMemberAccess {
           return { view, agents: null };
         }
         if (view.version !== p.version || view.suspended === p.suspend)
-          throw Error('Member access changed. Open the current status again.');
-        const at = Math.max(Date.now(), this.status(p.target).at),
-          version = view.version + 1;
+          {throw new Error('Member access changed. Open the current status again.');}
+        const at = Math.max(Date.now(), this.status(p.target).at);
+          const version = view.version + 1;
         this.store.db
           .query(
             `INSERT INTO board_member_access VALUES(?,?,?,?,?,?) ON CONFLICT(forum,member) DO UPDATE SET

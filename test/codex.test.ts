@@ -51,10 +51,10 @@ test.each(['null', 'missing result', 'mixed reply', 'mixed request', 'invalid ID
       message(ws, raw) {
         const { id, method } = JSON.parse(String(raw));
         if (method === 'initialize') ws.send(JSON.stringify({ id, result: null }));
-        if (method === 'bad') ws.send(JSON.stringify({
+        if (method === 'bad') {ws.send(JSON.stringify({
           'null': null, 'missing result': { id }, 'mixed reply': { id, result: true, error: { code: 1, message: 'bad' } },
           'mixed request': { id, method: 'approval', result: true }, 'invalid ID': { id: false, method: 'approval' },
-        }[shape]));
+        }[shape]));}
       },
     },
   });
@@ -119,7 +119,7 @@ test('immediate stop/start retires the old socket and rejects its pending RPCs',
     while (!requests) await Bun.sleep(1);
     const again = new Promise<void>(resolve => client.once('ready', resolve));
     client.stop(); client.start();
-    expect(await pending).toEqual(Error('Codex disconnected; request outcome may be unknown'));
+    expect(await pending).toEqual(new Error('Codex disconnected; request outcome may be unknown'));
     await again;
     expect(client.epoch).not.toBe(oldEpoch);
     // The former socket's close would otherwise schedule a third connection in 500–750 ms.
@@ -131,7 +131,7 @@ test('immediate stop/start retires the old socket and rejects its pending RPCs',
     expect(await client.request('echo')).toBe('replacement');
     const finalPending = client.request('pending').catch(error => error);
     client.stop();
-    expect(await finalPending).toEqual(Error('Codex disconnected; request outcome may be unknown'));
+    expect(await finalPending).toEqual(new Error('Codex disconnected; request outcome may be unknown'));
     expect(client.connected).toBe(false);
     expect(disconnections).toBe(2);
     const deadline = Date.now() + 1000;

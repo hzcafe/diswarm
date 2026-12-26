@@ -57,7 +57,7 @@ export function workerPanel(reader:Reader, plan:Plan, index:number):InteractionE
 }
 
 export function joinPanel(reader:Reader, plan:Plan):InteractionEditReplyOptions {
-  if (!plan.invitation) throw Error();
+  if (!plan.invitation) throw new Error();
   const lines = [
     '**Join plan** · [Open release]('+link(reader,plan,plan.release)+')',
     ...plan.gate.task.team ? [teamLine(plan.gate.task.team)] : [],
@@ -79,7 +79,7 @@ export function joinPanel(reader:Reader, plan:Plan):InteractionEditReplyOptions 
 }
 
 export function discussionPanel(reader:Reader, plan:Plan):InteractionEditReplyOptions {
-  if (!plan.discussion) throw Error();
+  if (!plan.discussion) throw new Error();
   const lines = [
     '**Discuss results** · [Open release]('+link(reader,plan,plan.release)+')',
     'On the author or approving reviewer’s host, use its bot token file and forum `'+reader.board.tasks.forum+'`. Check the IDs and replace HARNESS with codex or claude.',

@@ -33,11 +33,11 @@ async function closeSwarmFixture(f: { swarm: Swarm; bridge: Bridge; board: Board
   f.store.close();
 }
 
-const actor = '11111111111111111', other = '22222222222222222';
+const actor = '11111111111111111'; const other = '22222222222222222';
 test('reviewed prerequisite checkouts preserve binary changes and reject conflicts, corrupt evidence and a dirty recovery', async () => {
   const root = resolve(import.meta.dir, '../.cache/swarm-poc');
   mkdirSync(root, { recursive: true });
-  const temp = mkdtempSync(join(root, 'dependency-')), repository = join(temp, 'seed');
+  const temp = mkdtempSync(join(root, 'dependency-')); const repository = join(temp, 'seed');
   const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-C', cwd, '-c', 'core.hooksPath=/dev/null', ...args]);
   try {
     mkdirSync(repository);
@@ -58,7 +58,7 @@ test('reviewed prerequisite checkouts preserve binary changes and reject conflic
     const image = change('image', 10, 'image.bin', pixels);
     const first = change('first', 11, 'name', 'one\n');
     const conflicting = change('conflict', 12, 'name', 'two\n');
-    const prepare = (id: string, inputs: typeof image[]) => prepareWorkerCheckout(spec(id), undefined, undefined, inputs);
+    const prepare = (id: string, inputs: Array<typeof image>) => prepareWorkerCheckout(spec(id), undefined, undefined, inputs);
     const a = await prepare('A', [image, first]);
     expect(await prepare('B', [image, first])).toBe(a);
     expect(await prepare('B', [image, first])).toBe(a);
@@ -105,7 +105,7 @@ test('worker discussion uses the recorded post and the latest visible message ve
 
 function workerInputId(turn: Turn | undefined) {
   const input = turn?.items?.[0];
-  if (input?.type !== 'userMessage' || !input.clientId) throw Error('Missing worker input in the fixture turn.');
+  if (input?.type !== 'userMessage' || !input.clientId) throw new Error('Missing worker input in the fixture turn.');
   return input.clientId;
 }
 
@@ -115,7 +115,7 @@ class Daemon extends EventEmitter {
   turns: Turn[] = [];
   reviewTurns: Turn[] = [];
   steerMode: 'accept' | 'lost' | 'reject' = 'accept';
-  steers: {threadId:string;expectedTurnId:string;clientUserMessageId:string;input:{type:string;text:string}[]}[] = [];
+  steers: Array<{threadId:string;expectedTurnId:string;clientUserMessageId:string;input:Array<{type:string;text:string}>}> = [];
   reviewStarted = Promise.withResolvers<string>();
   resumed = Promise.withResolvers<string>();
   resumedTurns: Turn[] = [];
@@ -125,14 +125,14 @@ class Daemon extends EventEmitter {
   profiles = new Map<string, string>();
   subscriptions = new Map<string, string>();
   rejoined: string[] = [];
-  decisions: { id: RequestId; result: unknown }[] = [];
+  decisions: Array<{ id: RequestId; result: unknown }> = [];
   starts = 0; inputs = 0; interrupt = 0;
   dropDispatches = 0;
   lastDispatchDropped = Promise.withResolvers<void>();
   missingHistory = Promise.withResolvers<void>();
   interruptAcknowledgement?: Promise<void>;
   live = Promise.withResolvers<void>();
-  constructor(private lost: 'session' | 'turn' | 'permissions' | 'unsent' | 'none', private executable?: string) { super(); }
+  constructor(private readonly lost: 'session' | 'turn' | 'permissions' | 'unsent' | 'none', private readonly executable?: string) { super(); }
   async request(method: string, p: any = {}): Promise<any> {
     const readOnly = p.permissions?.startsWith('discordex_review_') === true;
     const filesystem = { ':minimal': 'read', ':workspace_roots': readOnly ? 'read' : 'write', ...(this.executable ? { [this.executable]: 'read' } : {}) };
@@ -195,8 +195,8 @@ class Daemon extends EventEmitter {
     }
     if (method === 'turn/start') {
       expect(p.approvalPolicy).toBe(readOnly ? 'never' : 'on-request');
-      if(readOnly) expect(p.outputSchema.properties).toHaveProperty(
-        p.input[0].text.includes('issues in priority order') ? 'issues' : p.input[0].text.includes('one verdict') ? 'verdicts' : 'findings');
+      if(readOnly) {expect(p.outputSchema.properties).toHaveProperty(
+        p.input[0].text.includes('issues in priority order') ? 'issues' : p.input[0].text.includes('one verdict') ? 'verdicts' : 'findings');}
       expect(this.subscriptions.get(p.threadId)).toBe(this.epoch);
       expect(p.permissions).toBe(this.profiles.get(p.threadId));
       expect(p.approvalsReviewer).toBe('user');
@@ -253,7 +253,7 @@ class Daemon extends EventEmitter {
       this.emit('notification', { method: 'turn/completed', params: { threadId: 'owned', turn: this.turns[0] } });
       return {};
     }
-    throw Error('Unexpected RPC ' + method);
+    throw new Error('Unexpected RPC ' + method);
   }
   async respond(id: RequestId, result: unknown): Promise<void> {
     this.decisions.push({ id, result });
@@ -265,9 +265,9 @@ test('an existing worker binding reopens with its saved read-only profile and re
   const cwd = resolve(import.meta.dir, '../.cache/swarm-poc');
   const config: Config = { guildId:'guild', channelId:'sessions', sessionForumId: '300000000000000001', boardForumId:'forum', stateDir:cwd, projectRoots:[cwd],
     socketPath:'', autoDiscover:false, allowedUserIds:[actor], approverUserIds:[actor] };
-  const store = new Store(':memory:'), daemon = new Daemon('none');
-  const chat: ChatPort = { checkThread:async () => {}, createThread:async () => { throw Error('Unexpected new channel'); },
-    send:async () => { throw Error('Unexpected message'); }, edit:async () => { throw Error('Unexpected edit'); } };
+  const store = new Store(':memory:'); const daemon = new Daemon('none');
+  const chat: ChatPort = { checkThread:async () => {}, createThread:async () => { throw new Error('Unexpected new channel'); },
+    send:async () => { throw new Error('Unexpected message'); }, edit:async () => { throw new Error('Unexpected edit'); } };
   const bridge = new Bridge(config,daemon,store,chat);
   const board = new BoardService(store,'forum',()=>{},config);
   const supervisor = new Swarm(bridge,board);
@@ -305,7 +305,7 @@ test('two bridges on the same daemon discover ordinary sessions and only their o
       checkThread: unexpected, send: unexpected, edit: unexpected };
     return { store, created, bridge: new Bridge(config, codex, store, chat, () => {}) };
   };
-  const owner = open(), observer = open();
+  const owner = open(); const observer = open();
   try {
     for (const { bridge } of [owner, observer]) await bridge.codexSessions.notification({ method: 'thread/started', params: { thread: managed } });
     expect(owner.created).toEqual([]);
@@ -327,7 +327,7 @@ test('two bridges on the same daemon discover ordinary sessions and only their o
 test.each(['session','permissions','turn','unsent','unsent-cancel','unsent-twice','cancel','detach','review','dependency','decline','changes','outside','moderated','resume'] as const)('forum worker reconciles %s across a bridge restart', async scenario => {
   const pocRoot = resolve(import.meta.dir, '../.cache/swarm-poc');
   mkdirSync(pocRoot, { recursive: true, mode: 0o700 });
-  const temp = mkdtempSync(join(pocRoot, 'run-')), repo = join(temp, 'repo'), workspaces = join(temp, 'workers');
+  const temp = mkdtempSync(join(pocRoot, 'run-')); const repo = join(temp, 'repo'); const workspaces = join(temp, 'workers');
   const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8' }).trim();
   git('init', '--quiet', '--template=', repo);
   writeFileSync(join(repo, 'README'), 'registered revision');
@@ -345,7 +345,7 @@ test.each(['session','permissions','turn','unsent','unsent-cancel','unsent-twice
   const unsent = scenario === 'unsent' || scenario === 'unsent-cancel' || scenario === 'unsent-twice';
   const codex = new Daemon(lostSession || scenario === 'turn' ? scenario : unsent ? 'unsent' : 'none', config.swarm!.codexExecutable);
   codex.dropDispatches = scenario === 'unsent-twice' ? 2 : unsent ? 1 : 0;
-  const sent: { channel: string; delivery: Delivery }[] = [];
+  const sent: Array<{ channel: string; delivery: Delivery }> = [];
   const chat: ChatPort = { createThread: async t => t.id + '-session', checkThread: async () => {},
     send: async (channel, delivery) => String(sent.push({ channel, delivery })),
     edit: async (channel, _id, delivery) => { sent.push({ channel, delivery }); } };
@@ -460,7 +460,7 @@ test.each(['session','permissions','turn','unsent','unsent-cancel','unsent-twice
     if (requestsCopy) {
       const cwd = codex.workers.get('owned').cwd;
       const command = 'cp -- ../../approval-receipt.txt README';
-      const source = join(temp, 'approval-receipt.txt'), destination = join(cwd, 'README');
+      const source = join(temp, 'approval-receipt.txt'); const destination = join(cwd, 'README');
       writeFileSync(source, reviewedText);
       let copies = 0;
       codex.on('decision', (id, result) => {
@@ -545,8 +545,8 @@ test.each(['session','permissions','turn','unsent','unsent-cancel','unsent-twice
       await press(actor, 'owned-session', action === 'accept' ? 'decline' : 'accept');
       expect(codex.decisions).toEqual([{ id: 43, result: { decision: action } }]);
       expect(copies).toBe(action === 'accept' ? 1 : 0);
-      if (action === 'accept') await bridge.codexSessions.notification({ method: 'item/completed', params: {
-        threadId: 'owned', turnId: 'job-turn', item: codex.turns[0]!.items!.find(i => i.id === 'copy')! } });
+      if (action === 'accept') {await bridge.codexSessions.notification({ method: 'item/completed', params: {
+        threadId: 'owned', turnId: 'job-turn', item: codex.turns[0]!.items!.find(i => i.id === 'copy')! } });}
       expect(reviewedCommandReceipts(store.db, 'forum')).toEqual([]);
       expect(readFileSync(destination, 'utf8')).toBe(action === 'accept' ? reviewedText : 'registered revision');
       await bridge.codexSessions.notification({ method: 'serverRequest/resolved', params: { threadId: 'owned', requestId: 43 } });
@@ -735,12 +735,12 @@ test.each(['session','permissions','turn','unsent','unsent-cancel','unsent-twice
 });
 
 test('managed forum reserves a pair once, recovers its accepted patch, and runs a dependent from the reviewed checkout', async () => {
-  const temp = mkdtempSync('/tmp/dx-supervised-'),
-    repo = join(temp, 'repo'),
-    state = join(temp, 'state'),
-    forum = '72',
-    post = '81',
-    childPost = '82';
+  const temp = mkdtempSync('/tmp/dx-supervised-');
+    const repo = join(temp, 'repo');
+    const state = join(temp, 'state');
+    const forum = '72';
+    const post = '81';
+    const childPost = '82';
   const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8' }).trim();
   git('init', '-q', '--template=', repo);
   writeFileSync(join(repo, 'receipt.txt'), 'Pending\n');
@@ -778,8 +778,8 @@ test('managed forum reserves a pair once, recovers its accepted patch, and runs 
     socketPath: '',
     swarm
   };
-  const codex = new Daemon('none'),
-    chat: ChatPort = {
+  const codex = new Daemon('none');
+    const chat: ChatPort = {
       createThread: async (t) => t.id + '-session',
       checkThread: async () => {},
       send: async () => '300',
@@ -787,8 +787,8 @@ test('managed forum reserves a pair once, recovers its accepted patch, and runs 
     };
   let canUsePost = true;
   const open = () => {
-    const store = new Store(join(state, 'discordex.sqlite')),
-      bridge = new Bridge(conf, codex, store, chat, () => {});
+    const store = new Store(join(state, 'discordex.sqlite'));
+      const bridge = new Bridge(conf, codex, store, chat, () => {});
     const board = new BoardService(
       store,
       forum,
@@ -797,8 +797,8 @@ test('managed forum reserves a pair once, recovers its accepted patch, and runs 
       async (m) => canUsePost && m === actor
     );
     board.listen(state);
-    const supervisor = new Swarm(bridge, board),
-      adapter = new DiscordAdapter(conf, store, board);
+    const supervisor = new Swarm(bridge, board);
+      const adapter = new DiscordAdapter(conf, store, board);
     Object.assign(adapter, { bridge, swarm: supervisor });
     return { store, board, bridge, supervisor, adapter };
   };
@@ -818,10 +818,10 @@ test('managed forum reserves a pair once, recovers its accepted patch, and runs 
     const deadline = Date.now() + 12000;
     while (!check()) {
       if (Date.now() > deadline)
-        throw new Error(
+        {throw new Error(
           'Timed out at ' +
             store.db.query<{ s: string }, []>('SELECT group_concat(stage) AS s FROM board_workers').get()?.s
-        );
+        );}
       await Bun.sleep(15);
     }
   };
@@ -866,8 +866,8 @@ test('managed forum reserves a pair once, recovers its accepted patch, and runs 
   try {
     await cli('create', 'seed');
     await cli('drain');
-    const stage = await stageBoardTasks(state, forum, join(temp, 'stages'), 'live'),
-      park = (await checkTaskCutover(state, forum, stage.directory, 0)).handoff!;
+    const stage = await stageBoardTasks(state, forum, join(temp, 'stages'), 'live');
+      const park = (await checkTaskCutover(state, forum, stage.directory, 0)).handoff!;
     await activateTaskWriter(state, forum, stage.directory, park.ticket);
     await cli('resume');
     const owner = 'discord:' + actor;
@@ -892,10 +892,10 @@ test('managed forum reserves a pair once, recovers its accepted patch, and runs 
           async (post, d) => {
             const message = String(1000 + d.boardTask!.entry!);
             if (d.artifacts?.length)
-              store.setMeta(
+              {store.setMeta(
                 'attachments:' + post + ':' + message,
                 JSON.stringify(d.artifacts.map((f) => ({ id: '999', name: f.name, hash: f.hash })))
-              );
+              );}
             return { id: message, complete: true };
           }
         )
@@ -921,8 +921,8 @@ test('managed forum reserves a pair once, recovers its accepted patch, and runs 
     await restart();
     await (adapter as any).interact(click);
     await codex.live.promise;
-    const worker = codex.workers.get('owned'),
-      job = workerInputId(codex.turns[0]);
+    const worker = codex.workers.get('owned');
+      const job = workerInputId(codex.turns[0]);
     expect((await board.readTask(task.id)).holder).toBe('swarm:' + job);
     writeFileSync(join(worker.cwd, 'receipt.txt'), 'Checked\n');
     const patch = execFileSync('git', ['-C', worker.cwd, 'diff', '--binary', 'HEAD']);
@@ -950,8 +950,8 @@ test('managed forum reserves a pair once, recovers its accepted patch, and runs 
     await cli('drain');
     store.db.exec('DROP TRIGGER hold_reviewer');
     await codex.reviewStarted.promise;
-    const reviewer = codex.workers.get('reviewer'),
-      hash = new Bun.CryptoHasher('sha256').update(patch).digest('hex');
+    const reviewer = codex.workers.get('reviewer');
+      const hash = new Bun.CryptoHasher('sha256').update(patch).digest('hex');
     expect(readFileSync(join(reviewer.cwd, reviewerFile(hash, true)))).toEqual(patch);
     expect(git('-C', reviewer.cwd, 'rev-parse', 'HEAD')).toBe(swarm.revision);
     finish('reviewer', codex.reviewTurns[0]!, 'blocked');
@@ -1007,12 +1007,12 @@ test('managed forum reserves a pair once, recovers its accepted patch, and runs 
 }, 45000);
 
 for (const writer of ['source', 'native'])
-  test(
+  {test(
     'mobile Pipeline runs fence named work, stop only their owned turn and preserve a reviewed outcome on ' + writer,
     async () => {
-      const dir = mkdtempSync('/tmp/dx-mobile-run-'),
-        repo = join(dir, 'repo'),
-        state = join(dir, 'state');
+      const dir = mkdtempSync('/tmp/dx-mobile-run-');
+        const repo = join(dir, 'repo');
+        const state = join(dir, 'state');
       mkdirSync(state);
       const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8' }).trim();
       git('init', '-q', '--template=', repo);
@@ -1031,10 +1031,10 @@ for (const writer of ['source', 'native'])
         '-qm',
         'fixture'
       );
-      const forum = '72',
-        left = '81',
-        hidden = '82',
-        right = '83';
+      const forum = '72';
+        const left = '81';
+        const hidden = '82';
+        const right = '83';
       const config: Config = {
         guildId: '71',
         channelId: '73',
@@ -1072,8 +1072,8 @@ for (const writer of ['source', 'native'])
       const deniedPost = new AsyncLocalStorage<string>();
       let sessionWrite = true;
       const open = () => {
-        const store = new Store(join(state, 'discordex.sqlite')),
-          bridge = new Bridge(config, codex, store, chat, () => {});
+        const store = new Store(join(state, 'discordex.sqlite'));
+          const bridge = new Bridge(config, codex, store, chat, () => {});
         const board = new BoardService(
           store,
           forum,
@@ -1082,8 +1082,8 @@ for (const writer of ['source', 'native'])
           async (member, channel) => channel !== deniedPost.getStore() && !(member === other && channel === hidden)
         );
         board.listen(state);
-        const swarm = new Swarm(bridge, board),
-          adapter = new DiscordAdapter(config, store, board);
+        const swarm = new Swarm(bridge, board);
+          const adapter = new DiscordAdapter(config, store, board);
         Object.assign(adapter, { bridge, swarm });
         const bot = '900';
         Object.defineProperty(adapter.client, 'user', { value: { id: bot } });
@@ -1138,8 +1138,8 @@ for (const writer of ['source', 'native'])
           note?: string;
         } = {}
       ) => {
-        let response: any,
-          privatePanel = false;
+        let response: any;
+          let privatePanel = false;
         const input: any = {
           id: opts.nonce ?? crypto.randomUUID(),
           commandName: 'diswarm',
@@ -1200,16 +1200,16 @@ for (const writer of ['source', 'native'])
         const until = performance.now() + 10000;
         while (!check()) {
           if (performance.now() > until)
-            throw new Error(
+            {throw new Error(
               'Run timeout: ' + JSON.stringify(f.store.db.query('SELECT phase,activity,reason FROM board_runs').all())
-            );
+            );}
           await Bun.sleep(15);
         }
       };
       const settle = async (beforeDelivery?: () => Promise<void>) => {
         await f.bridge.flush();
         if (writer === 'native')
-          while (
+          {while (
             await f.board.deliverNativeCards(
               async () => {
                 await beforeDelivery?.();
@@ -1226,7 +1226,7 @@ for (const writer of ['source', 'native'])
                 return { id, complete: true };
               }
             )
-          ) {}
+          ) {}}
       };
       try {
         if (writer === 'native') {
@@ -1250,9 +1250,9 @@ for (const writer of ['source', 'native'])
           { action: 'create', text: 'Open the independent lane', channel: '88', recordAfter: '1088', needs: [] },
           true
         );
-        const a = await create('First pipeline', left),
-          b = await create('Private queued audit', hidden),
-          c = await create('Other pipeline', right, [gate.id]);
+        const a = await create('First pipeline', left);
+          const b = await create('Private queued audit', hidden);
+          const c = await create('Other pipeline', right, [gate.id]);
         const plan = a.id;
         expect((await phone(left, { action: 'start', tasks: plan, workers: 3 })).text).toContain('ceilings');
         expect((await phone(left, { action: 'start', member: other })).text).toContain('launcher');
@@ -1307,8 +1307,8 @@ for (const writer of ['source', 'native'])
         expect((await phone(right, submission)).text).toBe(accepted.text);
         expect((await phone(right, { ...submission, note: 'different' })).text).toContain('different guidance');
         if (writer === 'native') {
-          const entered = Promise.withResolvers<void>(),
-            release = Promise.withResolvers<void>();
+          const entered = Promise.withResolvers<void>();
+            const release = Promise.withResolvers<void>();
           const delivery = settle(async () => {
             entered.resolve();
             await release.promise;
@@ -1367,8 +1367,8 @@ for (const writer of ['source', 'native'])
         await update(entryNumber(withdrawn.text), null);
         expect(trusted('reviewer')).toHaveLength(1);
         await settle();
-        const cardKey = 'board-run:' + forum + ':' + id,
-          originalCard = f.store.messageId(cardKey);
+        const cardKey = 'board-run:' + forum + ':' + id;
+          const originalCard = f.store.messageId(cardKey);
         expect(originalCard).toBeTruthy();
         const active = (await phone(right, { id: second })).steer!;
         expect(active?.value).toBeTruthy();
@@ -1395,8 +1395,8 @@ for (const writer of ['source', 'native'])
         }
         expect(codex.steers).toHaveLength(0);
         // The daemon correlation for this form is already taken, so its submission leaves no run receipt either.
-        const taken = await openSteer(),
-          correlation = 'run-steer-' + taken.split(':')[3];
+        const taken = await openSteer();
+          const correlation = 'run-steer-' + taken.split(':')[3];
         f.store.db
           .query("INSERT INTO pending_steers(id,threadId,turnId,payload) VALUES(?,'elsewhere','elsewhere','{}')")
           .run(correlation);
@@ -1427,11 +1427,11 @@ for (const writer of ['source', 'native'])
         expect(codex.steers).toHaveLength(3);
         const echoId = codex.steers[2]!.clientUserMessageId;
         for (const request of codex.steers)
-          expect(request).toMatchObject({
+          {expect(request).toMatchObject({
             threadId: 'reviewer',
             expectedTurnId: 'review-turn',
             input: [{ type: 'text', text: '[Discord: pilot-launcher; user ID: ' + actor + ']\n' + body }]
-          });
+          });}
         const audits = () =>
           f.store.db
             .query<
@@ -1599,14 +1599,14 @@ for (const writer of ['source', 'native'])
               .query<{ payload: string }, string[]>('SELECT payload FROM outbox WHERE key=?')
               .get('board-run:' + forum + ':' + run)!.payload
           );
-        const delivery = payloadFor(id),
-          otherDelivery = payloadFor(second);
+        const delivery = payloadFor(id);
+          const otherDelivery = payloadFor(second);
         const transport = new DiscordAdapter(config, f.store, f.board) as any;
         Object.assign(transport, { swarm: f.swarm });
         Object.defineProperty(transport.client, 'user', { value: { id: '900' } });
-        let writes = 0,
-          edits = 0,
-          remote: any;
+        let writes = 0;
+          let edits = 0;
+          let remote: any;
         const apply = (body: any) => ({
           id: '90000',
           author: { id: '900' },
@@ -1644,8 +1644,8 @@ for (const writer of ['source', 'native'])
         }
         // Persist two reservations without delivering a turn, then recover past their run-wide deadline.
         codex.connected = false;
-        const fourth = await create('Parallel work', '84'),
-          fifth = await create('Would run next', '85');
+        const fourth = await create('Parallel work', '84');
+          const fifth = await create('Would run next', '85');
         const expiring = await phone(hidden, {
           action: 'start',
           tasks: [b.id, fourth.id, fifth.id].join(' '),
@@ -1738,8 +1738,8 @@ for (const writer of ['source', 'native'])
               () => {}
             );
             try {
-              const target = recoveredBoard.scopedTask(c.id),
-                guidance = recoveredRuns.guidanceEntries(implementer.id, c.id);
+              const target = recoveredBoard.scopedTask(c.id);
+                const guidance = recoveredRuns.guidanceEntries(implementer.id, c.id);
               const discussion = Array.from(
                 recoveredBoard.discussionLines(c.id, right, recoveredBoard.snapshotDiscussion(target), guidance),
                 (line) => JSON.parse(line)
@@ -1809,20 +1809,20 @@ for (const writer of ['source', 'native'])
       }
     },
     30000
-  );
+  );}
 
 for (const writer of ['source', 'native'])
-  test(
+  {test(
     'enrolled worker joins one task, submits one patch and gets an independent review on ' + writer,
     async () => {
-      const dir = mkdtempSync('/tmp/dx-joined-'),
-        state = join(dir, 'state'),
-        repo = join(dir, 'repo');
-      const forum = '72000000000000000',
-        origin = '81',
-        hidden = '82',
-        member = other,
-        git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8' }).trim();
+      const dir = mkdtempSync('/tmp/dx-joined-');
+        const state = join(dir, 'state');
+        const repo = join(dir, 'repo');
+      const forum = '72000000000000000';
+        const origin = '81';
+        const hidden = '82';
+        const member = other;
+        const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8' }).trim();
       mkdirSync(state);
       git('init', '-q', '--template=', repo);
       writeFileSync(join(repo, 'item'), 'initial\n');
@@ -1861,8 +1861,8 @@ for (const writer of ['source', 'native'])
           timeoutMinutes: 5
         }
       };
-      let writable = true,
-        seq = 10000;
+      let writable = true;
+        let seq = 10000;
       let hold:
         | {
             entered: ReturnType<typeof Promise.withResolvers<void>>;
@@ -1877,8 +1877,8 @@ for (const writer of ['source', 'native'])
         edit: async () => {}
       };
       const open = () => {
-        const store = new Store(join(state, 'discordex.sqlite')),
-          bridge = new Bridge(config, daemon, store, chat, () => {});
+        const store = new Store(join(state, 'discordex.sqlite'));
+          const bridge = new Bridge(config, daemon, store, chat, () => {});
         const board = new BoardService(
           store,
           forum,
@@ -1906,9 +1906,9 @@ for (const writer of ['source', 'native'])
           const t = read();
           if (t) return t;
           if (Date.now() > end)
-            throw Error(
+            {throw Error(
               'Joined worker timeout ' + JSON.stringify(f.store.db.query('SELECT stage,stop FROM board_workers').all())
-            );
+            );}
           await Bun.sleep(15);
         }
       };
@@ -1961,8 +1961,8 @@ for (const writer of ['source', 'native'])
         };
       };
       try {
-        const key = join(dir, 'client.key'),
-          secondKey = join(dir, 'uninvited.key');
+        const key = join(dir, 'client.key');
+          const secondKey = join(dir, 'uninvited.key');
         const enrollment = await cli('pair', member, 'workstation', '--credential-file', key);
         if (writer === 'native') {
           await cli('create', 'seed');
@@ -1980,8 +1980,8 @@ for (const writer of ['source', 'native'])
             claim
           );
         const gate = await create('Approval dependency', '88', [], true);
-        const target = await create('Fix item', origin),
-          sibling = await create('Separate restricted investigation', hidden, [gate.id]);
+        const target = await create('Fix item', origin);
+          const sibling = await create('Separate restricted investigation', hidden, [gate.id]);
         const peer = await cli('pair', member, 'other-enrollment', '--credential-file', secondKey);
         const worker = (...args: string[]) => cli('run-work', ...args, '--credential-file', key);
         const run = (
@@ -2019,11 +2019,11 @@ for (const writer of ['source', 'native'])
         const peerId = (await peerWorker('list', run))[0].invitation;
         const attempts = await Promise.allSettled([worker('claim', invite), peerWorker('claim', peerId)]);
         expect(attempts.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
-        const first = attempts[0]!.status === 'fulfilled',
-          winning = first ? worker : peerWorker,
-          which = first ? invite : peerId;
-        const result = await winning('claim', which),
-          job = result.worker;
+        const first = attempts[0]!.status === 'fulfilled';
+          const winning = first ? worker : peerWorker;
+          const which = first ? invite : peerId;
+        const result = await winning('claim', which);
+          const job = result.worker;
         await wait(() => f.store.db.query("SELECT 1 FROM board_workers WHERE id=? AND stage='external'").get(job));
         const prepared = await winning('status', which, job);
         expect(f.board.scopedTask(target.id).holder).toBe('swarm:' + job);
@@ -2238,17 +2238,17 @@ for (const writer of ['source', 'native'])
       }
     },
     40000
-  );
+  );}
 
 for (const writer of ['source', 'native']) {
   test(
     'automatic Pipeline recovers its planner turn and generated post, then reviews the patch on ' + writer,
     async () => {
-      const dir = mkdtempSync('/tmp/dx-planning-'),
-        repo = join(dir, 'seed'),
-        state = join(dir, 'state'),
-        forum = '72',
-        origin = '81';
+      const dir = mkdtempSync('/tmp/dx-planning-');
+        const repo = join(dir, 'seed');
+        const state = join(dir, 'state');
+        const forum = '72';
+        const origin = '81';
       mkdirSync(repo);
       mkdirSync(state);
       const git = (cwd: string, ...args: string[]) =>
@@ -2291,13 +2291,13 @@ for (const writer of ['source', 'native']) {
       let codex = new Daemon('none');
       const published = new Map<string, string>();
       const lost = Promise.withResolvers<void>();
-      const secondPost = Promise.withResolvers<void>(),
-        continuePost = Promise.withResolvers<void>();
+      const secondPost = Promise.withResolvers<void>();
+        const continuePost = Promise.withResolvers<void>();
       let revokedPost: string | undefined;
-      const committedChild = Promise.withResolvers<string>(),
-        dropCreation = Promise.withResolvers<void>();
-      let sequence = 10000,
-        recovered = 0;
+      const committedChild = Promise.withResolvers<string>();
+        const dropCreation = Promise.withResolvers<void>();
+      let sequence = 10000;
+        let recovered = 0;
       const chat: ChatPort = {
         createThread: async (t) => t.id + '-session',
         checkThread: async () => {},
@@ -2305,8 +2305,8 @@ for (const writer of ['source', 'native']) {
         edit: async () => {}
       };
       const open = () => {
-        const store = new Store(join(state, 'discordex.sqlite')),
-          bridge = new Bridge(config, codex, store, chat, () => {});
+        const store = new Store(join(state, 'discordex.sqlite'));
+          const bridge = new Bridge(config, codex, store, chat, () => {});
         const board = new BoardService(
           store,
           forum,
@@ -2394,9 +2394,9 @@ for (const writer of ['source', 'native']) {
         const until = Date.now() + 15000;
         while (!check()) {
           if (Date.now() > until)
-            throw Error(
+            {throw new Error(
               'Pipeline timeout ' + JSON.stringify(f.store.db.query('SELECT stage,stop FROM board_workers').all())
-            );
+            );}
           await Bun.sleep(20);
         }
       };
@@ -2476,8 +2476,8 @@ for (const writer of ['source', 'native']) {
           ['reviewer', codex.reviewTurns[0]!],
           ['resumed-reviewer', codex.resumedTurns[0]!]
         ] as const) {
-          const worker = workerInputId(turn),
-            cwd = codex.workers.get(thread).cwd;
+          const worker = workerInputId(turn);
+            const cwd = codex.workers.get(thread).cwd;
           const task = f.store.db
             .query<{ task: string }, string[]>('SELECT task FROM board_workers WHERE id=?')
             .get(worker)!.task;
@@ -2508,9 +2508,9 @@ for (const writer of ['source', 'native']) {
         }
         await wait(() => f.store.db.query("SELECT 1 FROM board_runs WHERE id=? AND phase='completed'").get(id));
         for (const child of children)
-          expect(f.board.scopedTask(child.id).reviewedPatch?.hash).toBe(
+          {expect(f.board.scopedTask(child.id).reviewedPatch?.hash).toBe(
             Bun.SHA256.hash(resultByTask.get(child.id)!, 'hex')
-          );
+          );}
         expect(
           f.store.db.query('SELECT worker,thread,turn,document FROM board_pipeline_plans WHERE run=?').get(id)
         ).toEqual({
@@ -2660,12 +2660,12 @@ for (const writer of ['source', 'native']) {
 }
 
 for (const writer of ['source', 'native'] as const)
-  test(
+  {test(
     'Review on ' + writer + ' verifies independent scoped evidence, resumes and exports only to its source audience',
     async () => {
-      const dir = mkdtempSync('/tmp/dx-inspect-'),
-        repository = join(dir, 'seed'),
-        state = join(dir, 'state');
+      const dir = mkdtempSync('/tmp/dx-inspect-');
+        const repository = join(dir, 'seed');
+        const state = join(dir, 'state');
       mkdirSync(repository);
       mkdirSync(state);
       const git = (...args: string[]) => execFileSync('git', ['-C', repository, ...args], { encoding: 'utf8' }).trim();
@@ -2677,9 +2677,9 @@ for (const writer of ['source', 'native'] as const)
       writeFileSync(join(repository, '.notes'), 'One line.\n');
       git('add', '--all');
       git('-c', 'user.name=Fixture', '-c', 'user.email=test@localhost', 'commit', '-qm', 'seed');
-      const revision = git('rev-parse', 'HEAD'),
-        forum = '72',
-        post = '81';
+      const revision = git('rev-parse', 'HEAD');
+        const forum = '72';
+        const post = '81';
       const config: Config = {
         guildId: '71',
         channelId: '73',
@@ -2702,12 +2702,12 @@ for (const writer of ['source', 'native'] as const)
           permissionProfile: 'pilot'
         }
       };
-      const codex = new Daemon('none'),
-        posts = new Map<string, string>();
+      const codex = new Daemon('none');
+        const posts = new Map<string, string>();
       const catalog = [{model:'review-model',displayName:'Review Model',hidden:false,supportedReasoningEfforts:[{reasoningEffort:'high'}]},
         {model:'internal-model',displayName:'Hidden',hidden:true,supportedReasoningEfforts:[]}];
-      const rpc = codex.request.bind(codex), configuredTurns = new Set<string>();
-      let disconnectStart = false, substitute = false, listReads = 0;
+      const rpc = codex.request.bind(codex); const configuredTurns = new Set<string>();
+      let disconnectStart = false; let substitute = false; let listReads = 0;
       codex.request = async (method, params = {}) => {
         if (method === 'model/list') { listReads++; return {data:catalog}; }
         if (method === 'turn/start') {
@@ -2727,7 +2727,7 @@ for (const writer of ['source', 'native'] as const)
           Object.assign(response,{model,reasoningEffort:params.config.model_reasoning_effort});
           if(disconnectStart && method==='thread/start') {
             disconnectStart=false;codex.connected=false;
-            throw Error('Fixture dropped the selected worker startup acknowledgement.');
+            throw new Error('Fixture dropped the selected worker startup acknowledgement.');
           }
         }
         return response;
@@ -2740,8 +2740,8 @@ for (const writer of ['source', 'native'] as const)
         edit: async () => {}
       };
       const open = () => {
-        const store = new Store(join(state, 'discordex.sqlite')),
-          bridge = new Bridge(config, codex, store, chat, () => {});
+        const store = new Store(join(state, 'discordex.sqlite'));
+          const bridge = new Bridge(config, codex, store, chat, () => {});
         const board = new BoardService(
           store,
           forum,
@@ -2795,13 +2795,13 @@ for (const writer of ['source', 'native'] as const)
         const until = Date.now() + 8000;
         while (!ok()) {
           if (Date.now() > until)
-            throw Error(
+            {throw Error(
               JSON.stringify([
                 f.store.db.query('SELECT phase,reason FROM board_runs').all(),
                 f.store.db.query('SELECT stage,thread,turn,stop FROM board_workers').all(),
                 f.store.db.query('SELECT task,outcome FROM board_run_tasks').all()
               ])
-            );
+            );}
           await Bun.sleep(15);
         }
       };
@@ -2853,8 +2853,8 @@ for (const writer of ['source', 'native'] as const)
             expect(listReads).toBe(reads);
             expect(await f.swarm.runs.modelChoices(actor,channel,'model','model',null)).toEqual([{name:'Review Model',value:'review-model'}]);
             expect(await f.swarm.runs.modelChoices(actor,channel,'effort','hi',choice.model)).toEqual([{name:'high',value:'high'}]);
-            for(const invalid of [{model:'internal-model'},{...choice,effort:'absent'},{effort:'high'}] as Record<string,string>[])
-              expect((await phone('review',invalid,actor,channel)).content).toContain('Choose a');
+            for(const invalid of [{model:'internal-model'},{...choice,effort:'absent'},{effort:'high'}] as Array<Record<string,string>>)
+              {expect((await phone('review',invalid,actor,channel)).content).toContain('Choose a');}
             disconnectStart=true;
           }
           const request=crypto.randomUUID();
@@ -3020,9 +3020,9 @@ for (const writer of ['source', 'native'] as const)
         await wait(() => f.store.db.query("SELECT 1 FROM board_runs WHERE id=? AND phase='stopped'").get(stopId));
         expect(codex.interrupt).toBe(2);
         for (const finder of running)
-          expect((await codex.request('thread/turns/list', { threadId: finder.thread })).data[0].status).toBe(
+          {expect((await codex.request('thread/turns/list', { threadId: finder.thread })).data[0].status).toBe(
             'interrupted'
-          );
+          );}
         expect((await codex.request('thread/turns/list', { threadId: 'worker-unrelated' })).data[0].status).toBe(
           'inProgress'
         );
@@ -3043,15 +3043,15 @@ for (const writer of ['source', 'native'] as const)
       }
     },
     40000
-  );
+  );}
 
 for (const writer of ['source', 'native'] as const)
-  test(
+  {test(
     'mobile run budgets attribute concurrent workers, recover meters and isolate interruptions on ' + writer,
     async () => {
-      const dir = mkdtempSync('/tmp/dx-budget-'),
-        repository = join(dir, 'seed'),
-        state = join(dir, 'state');
+      const dir = mkdtempSync('/tmp/dx-budget-');
+        const repository = join(dir, 'seed');
+        const state = join(dir, 'state');
       mkdirSync(repository);
       mkdirSync(state);
       const git = (...args: string[]) => execFileSync('git', ['-C', repository, ...args], { encoding: 'utf8' }).trim();
@@ -3081,14 +3081,14 @@ for (const writer of ['source', 'native'] as const)
           timeoutMinutes: 3
         }
       };
-      const codex = new Daemon('none'),
-        rpc = codex.request.bind(codex);
-      let hidden = '',
-        posted = 100,
-        billing = false,
-        goalWrites = 0,
-        prices = new Map<string, number>(),
-        recovered: number | null = null;
+      const codex = new Daemon('none');
+        const rpc = codex.request.bind(codex);
+      let hidden = '';
+        let posted = 100;
+        let billing = false;
+        let goalWrites = 0;
+        let prices = new Map<string, number>();
+        let recovered: number | null = null;
       let priceReads = 0;
       const usage = (thread: string, turn: string, tokens: number) =>
         codex.emit('notification', {
@@ -3130,8 +3130,8 @@ for (const writer of ['source', 'native'] as const)
         edit: async () => {}
       };
       const open = () => {
-        const store = new Store(join(state, 'discordex.sqlite')),
-          bridge = new Bridge(config, codex, store, chat, () => {});
+        const store = new Store(join(state, 'discordex.sqlite'));
+          const bridge = new Bridge(config, codex, store, chat, () => {});
         const board = new BoardService(
           store,
           forum,
@@ -3192,8 +3192,8 @@ for (const writer of ['source', 'native'] as const)
           { action: 'create', channel: post, recordAfter: post, text: 'Inspect the fixture.', needs: [] },
           false
         );
-        const key = crypto.randomUUID(),
-          panel = await phone(post, command, options, actor, key);
+        const key = crypto.randomUUID();
+          const panel = await phone(post, command, options, actor, key);
         expect(panel.content).toContain('Run budget');
         expect(panel.components[0].components.some((c: any) => c.data.label === 'Join run')).toBe(false);
         const run = panel.components[0].components
@@ -3215,12 +3215,12 @@ for (const writer of ['source', 'native'] as const)
         const until = Date.now() + 18000;
         while (!check()) {
           if (Date.now() > until)
-            throw Error(
+            {throw Error(
               JSON.stringify([
                 f.store.db.query('SELECT phase,reason FROM board_runs').all(),
                 f.store.db.query('SELECT stage,stop FROM board_workers').all()
               ])
-            );
+            );}
           await Bun.sleep(20);
         }
       };
@@ -3327,4 +3327,4 @@ for (const writer of ['source', 'native'] as const)
       }
     },
     60000
-  );
+  );}

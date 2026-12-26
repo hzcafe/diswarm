@@ -16,12 +16,12 @@ import { Swarm } from '../src/swarm.js';
 import { workerSpec } from '../src/swarm-provider.js';
 import type { ChatPort, CodexPort, Delivery } from '../src/types.js';
 
-const actor = '11111111111111111', other = '22222222222222222';
+const actor = '11111111111111111'; const other = '22222222222222222';
 
 class FakeQuery {
   received: SDKUserMessage[] = [];
   calls: string[] = [];
-  private queue: SDKMessage[] = [];
+  private readonly queue: SDKMessage[] = [];
   private wake?: () => void;
   private ended = false;
   constructor(readonly options: Options, prompt: AsyncIterable<SDKUserMessage>) {
@@ -69,10 +69,10 @@ function fakeSdk() {
   return { port, queries, saved };
 }
 const offline = () => Object.assign(new EventEmitter(), { epoch: 'codex', connected: false,
-  request: async () => { throw Error('Codex was contacted.'); }, respond: async () => { throw Error('Codex was contacted.'); } }) as CodexPort;
+  request: async () => { throw new Error('Codex was contacted.'); }, respond: async () => { throw new Error('Codex was contacted.'); } }) as CodexPort;
 const until = async (check: () => unknown, ms = 8000) => {
   const end = Date.now() + ms;
-  while (!check()) { if (Date.now() > end) throw Error('Timed out'); await Bun.sleep(10); }
+  while (!check()) { if (Date.now() > end) throw new Error('Timed out'); await Bun.sleep(10); }
 };
 
 test('the Review provider is opt-in, needs the SDK harness, and leaves Codex specs and launch versions unchanged', async () => {
@@ -95,7 +95,7 @@ test('the Review provider is opt-in, needs the SDK harness, and leaves Codex spe
 
   const dir = mkdtempSync('/tmp/dx-claude-config-');
   try {
-    const repository = join(dir, 'repo'), work = join(dir, 'work');
+    const repository = join(dir, 'repo'); const work = join(dir, 'work');
     mkdirSync(repository); mkdirSync(work);
     const file = join(dir, 'config.json');
     const write = (extra: object) => writeFileSync(file, JSON.stringify({ guildId: '100000000000000071', channelId: '100000000000000073', sessionForumId: '100000000000000074', allowedUserIds: [actor], approverUserIds: [actor], boardForumId: '100000000000000072', stateDir: join(dir, 's'), socketPath: join(dir, 'b.sock'),
@@ -120,23 +120,23 @@ test('the Review provider is opt-in, needs the SDK harness, and leaves Codex spe
 });
 
 test('a Review run on Claude uses only read-only tools, confirms them, and completes from structured results', async () => {
-  const dir = mkdtempSync('/tmp/dx-claude-review-'), repository = join(dir, 'seed'), state = join(dir, 'state');
+  const dir = mkdtempSync('/tmp/dx-claude-review-'); const repository = join(dir, 'seed'); const state = join(dir, 'state');
   mkdirSync(repository); mkdirSync(state);
   const git = (...args: string[]) => execFileSync('git', ['-C', repository, ...args], { encoding: 'utf8' }).trim();
   git('init', '-q', '--template=');
   writeFileSync(join(repository, 'calculator.ts'), '// Exclusive end minus start.\nexport const length = (start, end) => end - start + 1;\n');
   git('add', '--all');
   git('-c', 'user.name=Fixture', '-c', 'user.email=test@localhost', 'commit', '-qm', 'seed');
-  const revision = git('rev-parse', 'HEAD'), forum = '72', post = '81';
+  const revision = git('rev-parse', 'HEAD'); const forum = '72'; const post = '81';
   const config: Config = { guildId: '71', channelId: '73', sessionForumId: '300000000000000001', boardForumId: forum, stateDir: state, socketPath: '', projectRoots: [dir], autoDiscover: false,
     allowedUserIds: [actor, other], artifacts: { ...defaultArtifacts, enabled: false }, approverUserIds: [actor],
     harnesses: { claudeSdk: { ownerUserId: actor } },
     swarm: { repository, revision, workspaceRoot: join(dir, 'work'), launcherUserIds: [actor], maxWorkers: 1, timeoutMinutes: 5, permissionProfile: 'pilot', reviewProvider: 'claude' } };
-  const sdk = fakeSdk(), posts = new Map<string, string>();
+  const sdk = fakeSdk(); const posts = new Map<string, string>();
   const sent: Delivery[] = [];
   const chat: ChatPort = { createThread: async t => 'session-' + t.id, checkThread: async () => {},
     send: async (_c, d) => { sent.push(d); return crypto.randomUUID(); }, edit: async (_c, _id, d) => { sent.push(d); } };
-  const store = new Store(join(state, 'discordex.sqlite')), bridge = new Bridge(config, offline(), store, chat, () => {});
+  const store = new Store(join(state, 'discordex.sqlite')); const bridge = new Bridge(config, offline(), store, chat, () => {});
   const board = new BoardService(store, forum, () => {}, config, async () => true);
   board.listen(state);
   const swarm = new Swarm(bridge, board, { check: async () => {}, publish: async (step, begin, authorize) => {
@@ -162,7 +162,7 @@ test('a Review run on Claude uses only read-only tools, confirms them, and compl
     const seen = new Set<string>();
     for (let i = 0; i < 3; i++) {
       await until(() => live() && !seen.has(live()!.thread) && sdk.queries[i]?.received.length);
-      const j = live()!, q = sdk.queries[i]!;
+      const j = live()!; const q = sdk.queries[i]!;
       seen.add(j.thread);
       expect(j.thread).toBe('claude-swarm/' + workerSession(j.id));
       // The worker sees only read-only tools, no settings or MCP servers, and every prompt is denied.
@@ -203,7 +203,7 @@ test('a Review run on Claude uses only read-only tools, confirms them, and compl
     const second = await phone('review', {}, stopPost);
     const stopId = second.components[0].components.find((b: any) => b.data.label === 'Refresh').data.custom_id.split(':')[3];
     await until(() => sdk.queries[3]?.received.length && live());
-    const finder = live()!, q = sdk.queries[3]!;
+    const finder = live()!; const q = sdk.queries[3]!;
     q.init();
     await swarm.runs.stop(actor, stopPost, stopId);
     await until(() => q.calls.includes('interrupt'));
@@ -219,7 +219,7 @@ test('a Review run on Claude uses only read-only tools, confirms them, and compl
 
 test('reopening a partially upgraded worker keeps its model and token count and fills missing columns', () => {
   const store = new Store(':memory:');
-  const host = { store, bindSession: async () => { throw Error('unused'); }, eligible: () => true, flush: async () => {} };
+  const host = { store, bindSession: async () => { throw new Error('unused'); }, eligible: () => true, flush: async () => {} };
   const sdk = fakeSdk();
   try {
     const install = () => new ClaudeWorkers(host, sdk.port).close();
@@ -242,7 +242,7 @@ test('a Claude worker that loads extra tools fails its turn, and a turn cut off 
   const store = new Store(join(dir, 'state.sqlite'));
   try {
     const sdk = fakeSdk();
-    const host = { store, bindSession: async () => { throw Error('unused'); }, eligible: () => true, flush: async () => {} } as never;
+    const host = { store, bindSession: async () => { throw new Error('unused'); }, eligible: () => true, flush: async () => {} } as never;
     const workers = new ClaudeWorkers(host, sdk.port, undefined, () => {});
     const spec = { id: 'w1', cwd: join(dir, 'w1'), repository: '/r', revision: 'x', readOnly: true as const, provider: 'claude' as const };
     await expect(workers.open({ ...spec, provider: undefined })).rejects.toThrow('not configured for Claude');
@@ -339,23 +339,23 @@ const ask = (q: FakeQuery, command: string, signal = new AbortController().signa
   (q.options.canUseTool as CanUseTool)('Bash', { command }, { signal, toolUseID: 'tool-' + command.length, title: 'Run ' + command } as never);
 
 test('a Claude implementer edits its checkout, asks Discord for other commands, and hands in its result', async () => {
-  const dir = mkdtempSync('/tmp/dx-claude-implement-'), repository = join(dir, 'seed'), state = join(dir, 'state');
+  const dir = mkdtempSync('/tmp/dx-claude-implement-'); const repository = join(dir, 'seed'); const state = join(dir, 'state');
   mkdirSync(repository); mkdirSync(state);
   const git = (...args: string[]) => execFileSync('git', ['-C', repository, ...args], { encoding: 'utf8' }).trim();
   git('init', '-q', '--template=');
   writeFileSync(join(repository, 'calc.py'), 'def add(a, b):\n    return a - b\n');
   git('add', '--all');
   git('-c', 'user.name=Fixture', '-c', 'user.email=test@localhost', 'commit', '-qm', 'seed');
-  const revision = git('rev-parse', 'HEAD'), forum = '72', post = '81';
+  const revision = git('rev-parse', 'HEAD'); const forum = '72'; const post = '81';
   const config: Config = { guildId: '71', channelId: '73', sessionForumId: '300000000000000001', boardForumId: forum, stateDir: state, socketPath: '', projectRoots: [dir], autoDiscover: false,
     allowedUserIds: [actor, other], artifacts: { ...defaultArtifacts, enabled: false }, approverUserIds: [actor],
     harnesses: { claudeSdk: { ownerUserId: actor } },
     swarm: { repository, revision, workspaceRoot: join(dir, 'work'), launcherUserIds: [actor], maxWorkers: 1, timeoutMinutes: 5, implementerProvider: 'claude' } };
-  const sdk = fakeSdk(), sent: { channel: string; delivery: Delivery }[] = [];
+  const sdk = fakeSdk(); const sent: Array<{ channel: string; delivery: Delivery }> = [];
   const chat: ChatPort = { createThread: async t => 'session-' + t.id, checkThread: async () => {},
     send: async (channel, delivery) => { sent.push({ channel, delivery }); return crypto.randomUUID(); },
     edit: async (channel, _id, delivery) => { sent.push({ channel, delivery }); } };
-  const store = new Store(join(state, 'discordex.sqlite')), bridge = new Bridge(config, offline(), store, chat, () => {});
+  const store = new Store(join(state, 'discordex.sqlite')); const bridge = new Bridge(config, offline(), store, chat, () => {});
   const board = new BoardService(store, forum, () => {}, config, async () => true);
   board.listen(state);
   const swarm = new Swarm(bridge, board, undefined, sdk.port);
@@ -368,7 +368,7 @@ test('a Claude implementer edits its checkout, asks Discord for other commands, 
     const task = board.inThread(post)!;
     await swarm.launch(actor, 'launch-1', post, task.id, task.epoch, swarmLaunchVersion(config.swarm!), 'launch');
     await until(() => sdk.queries[0]?.received.length && job()?.turn);
-    const j = job()!, q = sdk.queries[0]!;
+    const j = job()!; const q = sdk.queries[0]!;
     expect(j.thread).toBe('claude-swarm/' + workerSession(j.id));
     // Writable tools, edits accepted in the checkout, and flag settings that keep file tools inside it.
     expect(q.options).toMatchObject({ cwd: j.cwd, tools: ['Read', 'Grep', 'Glob', 'Edit', 'Write', 'Bash'], permissionMode: 'acceptEdits', allowedTools: [],
@@ -423,7 +423,7 @@ test('a stopped Claude implementer task ends its open approvals, and init must c
   const store = new Store(join(dir, 'state.sqlite'));
   let stopped = false;
   try {
-    const sdk = fakeSdk(), bound: string[] = [];
+    const sdk = fakeSdk(); const bound: string[] = [];
     const host = { store, eligible: () => true, flush: async () => {},
       bindSession: async (harness: string, s: { id: string; cwd: string; name: string }) => {
         const binding = { threadId: harness + '/' + s.id, channelId: 'session-1', cwd: s.cwd, label: s.name, harness: { id: harness, nativeId: s.id } } as never;
@@ -589,7 +589,7 @@ test('a run model reaches a Claude worker, Claude must confirm it, and usage is 
     expect(events.filter(e => e.method === 'thread/tokenUsage/updated').map(e => e.tokens)).toEqual([200, 200, 500]);
     // Without the SDK's running-cost request, or when it fails, the cost stays at what earlier turns reported.
     expect(await workers.meter.usage(thread.id)).toMatchObject({ estimatedUsageUsdMicros: 0, groups: [{ totalTokens: 500 }] });
-    q.cost = Error('not available');
+    q.cost = new Error('not available');
     expect(await workers.meter.usage(thread.id)).toMatchObject({ estimatedUsageUsdMicros: 0 });
     // With it, the meter reads what the running turn has cost so far; a lower later reading leaves it where it was.
     q.cost = 0.004;
@@ -673,11 +673,11 @@ test('a Claude worker’s card reads like a Codex worker’s: the remark stays a
 }, 30000);
 
 test('Cancel turn on a Claude worker’s request declines it and ends the turn, as on a Codex worker’s request', () => {
-  let cancelled = 0, verdict: unknown;
+  let cancelled = 0; let verdict: unknown;
   const review = toolPermissionReview('Bash', { command: 'curl https://example.com' }, { signal: new AbortController().signal, toolUseID: 't1' } as never,
     { turnId: 'turn-1', cancelled: () => { cancelled++; } });
   expect(review.params).toMatchObject({ turnId: 'turn-1', cancellable: true });
-  if (review.method !== 'harness/permission') throw Error('unexpected request kind');
+  if (review.method !== 'harness/permission') throw new Error('unexpected request kind');
   void review.actions.cancel(v => { verdict = v; }, undefined);
   // The worker marks its turn as interrupting, so the result that follows ends the turn as interrupted.
   expect(cancelled).toBe(1);

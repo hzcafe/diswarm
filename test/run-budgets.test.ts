@@ -21,8 +21,8 @@ function fixture(dollars = true) {
       return (await result(method)) as T;
     }
   } satisfies Pick<CodexPort, 'connected' | 'epoch' | 'request'>;
-  const meter = new RunBudgets(db, codexMeter(client), 'forum'),
-    job = { id: 'worker', thread: 'thread', turn: 'owned' };
+  const meter = new RunBudgets(db, codexMeter(client), 'forum');
+    const job = { id: 'worker', thread: 'thread', turn: 'owned' };
   meter.register('run', dollars ? { usdMicros: 1000 } : { tokens: 100 });
   const history = { data: [{ id: 'owned', items: [{ type: 'userMessage', clientId: 'worker' }] }] };
   return {
@@ -46,9 +46,9 @@ test('run limit inputs preserve exact USD micros and reject unsupported amounts'
   expect(usd(21)).toBe('$0.000021');
   expect(usd(200000)).toBe('$0.20');
   for (const value of [0, -1, 1.2, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1])
-    expect(() => runLimits(value)).toThrow();
+    {expect(() => runLimits(value)).toThrow();}
   for (const value of ['', '0.000000', '0.1000001', '1e5', '-1', 'Infinity', '9007199255'])
-    expect(() => runLimits(null, value)).toThrow();
+    {expect(() => runLimits(null, value)).toThrow();}
 });
 
 test('admission reads the original empty thread on both sides of its dollar baseline', async () => {
@@ -95,13 +95,13 @@ test('final dollar sample rejects other activity, a missing price basis and a sa
     await expect(f.meter.sample(f.job, true)).rejects.toThrow('original dollar meter');
     f.respond((method) => {
       if (method === 'thread/turns/list') return f.history;
-      throw Error('timed out');
+      throw new Error('timed out');
     });
     await expect(f.meter.sample(f.job, true)).rejects.toBeInstanceOf(UnmeteredRun);
     f.respond((method) => {
       if (method === 'thread/turns/list') return f.history;
       f.client.connected = false;
-      throw Error('disconnected');
+      throw new Error('disconnected');
     });
     await expect(f.meter.sample(f.job, true)).rejects.toThrow('connection changed');
     expect(f.meter.reading('worker', 'owned')).toBeNull();
@@ -162,8 +162,8 @@ test('a late periodic failure cannot reopen or reject a settled receipt', async 
     await f.meter.prepare('worker', 'thread');
     f.bind();
     f.db.exec('UPDATE board_run_meter_workers SET checked=0');
-    const gate = Promise.withResolvers<unknown>(),
-      started = Promise.withResolvers<void>();
+    const gate = Promise.withResolvers<unknown>();
+      const started = Promise.withResolvers<void>();
     let first = true;
     f.respond((method) => {
       if (method === 'thread/turns/list') return f.history;
@@ -177,7 +177,7 @@ test('a late periodic failure cannot reopen or reject a settled receipt', async 
     const polling = f.meter.sample(f.job, false);
     await started.promise;
     await f.meter.sample(f.job, true);
-    gate.reject(Error('late timeout'));
+    gate.reject(new Error('late timeout'));
     await polling;
     expect(f.meter.visible('worker', 'owned')).toEqual({ tokens: 5, usdMicros: 20, basis: 'native', settled: 1 });
   } finally {
@@ -220,7 +220,7 @@ test('a run with workers on two providers meters each worker through its own pro
       async usage(asked: string) { expect(asked).toBe(thread); meter.calls++; return { threadId: thread, ...usage() }; } };
     return meter;
   };
-  let codexSpend = 100, claudeSpend = 0, claudeTokens = 0;
+  let codexSpend = 100; let claudeSpend = 0; let claudeTokens = 0;
   const codex = provider('codex-worker', 't1', () => ({ nativeUsageUsdMicros: codexSpend, groups: [{ totalTokens: 300 }] }));
   const claude = provider('claude-worker', 'claude-swarm/s1', () => ({ estimatedUsageUsdMicros: claudeSpend, groups: claudeTokens ? [{ totalTokens: claudeTokens }] : [] }));
   const budgets = new RunBudgets(db, (thread) => (thread.startsWith('claude-swarm/') ? claude : codex), 'forum');

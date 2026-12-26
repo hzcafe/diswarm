@@ -18,23 +18,23 @@ type Idle = { head:string; until:number } | 'limit';
 
 function delegation(values:Options):Lead|undefined {
   if (values['from-bot']===undefined) {
-    if (values.inbox!==undefined || values.via!==undefined) throw Error(agentUsage);
+    if (values.inbox!==undefined || values.via!==undefined) throw new Error(agentUsage);
     return undefined;
   }
-  if (values.from!==undefined || !values.tag) throw Error(agentUsage);
-  const bot = discordId(values['from-bot']), member = discordId(values.inbox), bridge = discordId(values.via);
-  if (new Set([bot,member,bridge]).size!==3) throw Error('Use distinct lead, member and bridge identities.');
+  if (values.from!==undefined || !values.tag) throw new Error(agentUsage);
+  const bot = discordId(values['from-bot']); const member = discordId(values.inbox); const bridge = discordId(values.via);
+  if (new Set([bot,member,bridge]).size!==3) throw new Error('Use distinct lead, member and bridge identities.');
   return {bot,member,bridge};
 }
 
 function route(input:Input) {
   const {agent,values} = input;
-  if (values.join!==undefined || values.publisher!==undefined) throw Error(agentUsage);
+  if (values.join!==undefined || values.publisher!==undefined) throw new Error(agentUsage);
   const lead = delegation(values);
   const scope = serviceScope(lead ? {...values,from:[lead.bot]} : values);
   const reserved = lead ? [lead.member,lead.bridge,lead.bot] : [scope.from];
   const peers = values.by ?? [values.reviewer];
-  if (reserved.some(id=>id===agent.me || peers.includes(id))) throw Error('Use separate member and worker identities.');
+  if (reserved.some(id=>id===agent.me || peers.includes(id))) throw new Error('Use separate member and worker identities.');
   const tag = values.tag && discordId(values.tag[0]);
   return {...scope,tag,lead};
 }

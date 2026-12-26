@@ -24,13 +24,13 @@ for (const count of [1, 8, 64]) {
   await original.seed(count);
   await optimized.seed(count);
   assert.deepEqual(await original.page(), await optimized.page());
-  const before: Sample[] = [], after: Sample[] = [];
+  const before: Sample[] = []; const after: Sample[] = [];
   for (let i = 0; i < 5; i++) {
     if (i % 2 === 0) before.push(await measure(original));
     after.push(await measure(optimized));
     if (i % 2 !== 0) before.push(await measure(original));
   }
-  const serial = median(before), batched = median(after);
+  const serial = median(before); const batched = median(after);
   for (const result of [...before, ...after]) assert.equal(result.digest, serial.digest);
   assert.equal(serial.reads, count * 5);
   assert.equal(batched.reads, count + 4);

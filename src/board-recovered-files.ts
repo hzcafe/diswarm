@@ -59,12 +59,12 @@ function ensureDiscordFileIds(db: Database) {
 export async function uploadIds(dir: string) {
   const root = await readdir(dir);
   if (root.some((n) => !['local.db', 'local.db-wal', 'local.db-shm', 'local'].includes(n)))
-    throw invalid('unexpected native storage');
+    {throw invalid('unexpected native storage');}
   if (!root.includes('local')) return [];
-  const local = join(dir, 'local'),
-    board = join(local, 'board');
+  const local = join(dir, 'local');
+    const board = join(local, 'board');
   if ((await readdir(local)).join() !== 'board' || (await readdir(board)).join() !== 'attachments')
-    throw invalid('unexpected blob storage');
+    {throw invalid('unexpected blob storage');}
   const entries = await readdir(join(board, 'attachments'), { withFileTypes: true });
   const names = new Set(entries.map((entry) => entry.name));
   const ids = entries
@@ -76,7 +76,7 @@ export async function uploadIds(dir: string) {
     ids.length * 4 !== entries.length ||
     ids.some((id) => !['.type', '.json', '.json.type'].every((suffix) => names.has(id + suffix)))
   )
-    throw invalid('incomplete or unexpected blob inventory');
+    {throw invalid('incomplete or unexpected blob inventory');}
   return ids;
 }
 
@@ -116,7 +116,7 @@ export async function verifiedNativeUpload(dir: string, native: BoardAuthority, 
     (await bounded(path + '.type', 255)).toString() !== meta.type ||
     (await bounded(path + '.json.type', 255)).toString() !== 'application/json'
   )
-    throw invalid('file metadata differs from the local blob');
+    {throw invalid('file metadata differs from the local blob');}
   const owner = actor(meta.uploadedBy);
   if (boardPrincipal(owner) !== meta.uploadedBy) throw invalid('the original uploader is not a principal');
   const response = await native.request(owner, '/attachments/' + id);
@@ -128,7 +128,7 @@ export async function verifiedNativeUpload(dir: string, native: BoardAuthority, 
     !response.headers.get('content-disposition')?.endsWith("filename*=UTF-8''" + encodeURIComponent(meta.name)) ||
     sha256Hex(new Uint8Array(await response.arrayBuffer())) !== digest
   )
-    throw invalid('uploader read-back differs from the local blob');
+    {throw invalid('uploader read-back differs from the local blob');}
   return { owner, name: meta.name, type: meta.type, bytes, digest };
 }
 export function matchesNativeUpload(file: Awaited<ReturnType<typeof verifiedNativeUpload>>, expected: Pick<Artifact, 'name' | 'hash' | 'size'>) {
@@ -143,8 +143,8 @@ export async function recoverUploads(
   origin: string,
   actor: (id: string) => string
 ) {
-  const ids = await uploadIds(dir),
-    sum = createHash('sha256');
+  const ids = await uploadIds(dir);
+    const sum = createHash('sha256');
   let total = 0;
   const put = db.query(
     'INSERT INTO board_native_files(forum,authority,id,owner,name,type,size,sha256,bytes) VALUES(?,?,?,?,?,?,?,?,?)'
@@ -205,7 +205,7 @@ export class RecoveredDiscussion {
     message: string,
     entry: number,
     attachments: readonly Attachment[],
-    discordIds?: readonly (string | undefined)[]
+    discordIds?: ReadonlyArray<string | undefined>
   ) {
     if (!attachments.length) return;
     const row = this.db
@@ -243,7 +243,7 @@ export function refreshRecoveredCopy(
   sourceIds?: string[]
 ) {
   if (!hasTable(db, 'board_native_discussion_copies'))
-    return;
+    {return;}
   ensureDiscordFileIds(db);
   const files = remaining.map((f, i) => ({
     name: f.name,
@@ -281,7 +281,7 @@ export function readRecoveredFile(
     !fileId.test(id) ||
     !hasTable(db, 'board_native_files')
   )
-    throw unavailable();
+    {throw unavailable();}
   const file = db
     .query<FileRow, [string, string, string, string, number]>(
       `SELECT f.id,f.owner,f.name,f.type,f.size,f.sha256,f.bytes FROM board_native_files f
@@ -291,6 +291,6 @@ export function readRecoveredFile(
     .get(forum, origin, id, actor, Number(host));
   if (!file) throw unavailable();
   if (file.bytes.length !== file.size || sha256Hex(file.bytes) !== file.sha256)
-    throw invalid('restored file checksum differs');
+    {throw invalid('restored file checksum differs');}
   return { name: file.name, bytes: Buffer.from(file.bytes), sha256: file.sha256 };
 }

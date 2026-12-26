@@ -6,8 +6,8 @@ import type { acknowledge, activity, watch } from '../../src/forum-activity.js';
 import { ForumAgent } from '../../src/forum-agent.js';
 import { forumCommand } from '../../src/forum-cli.js';
 
-export const guild = '100000000000000001', forum = '100000000000000002', other = '100000000000000003';
-export const owner = '100000000000000004', alice = '100000000000000005', bob = '100000000000000006';
+export const guild = '100000000000000001'; export const forum = '100000000000000002'; export const other = '100000000000000003';
+export const owner = '100000000000000004'; export const alice = '100000000000000005'; export const bob = '100000000000000006';
 export const carol = '100000000000000008';
 export const publisher = '100000000000000023';
 export const inboxBot = '100000000000000007';
@@ -33,14 +33,14 @@ type Post = { thread: ForumThread & { thread_metadata: NonNullable<ForumThread['
 type Body = { embeds?:unknown[]; content: string; allowed_mentions: { parse: string[]; replied_user: boolean }; message_reference?: ForumMessage['message_reference'] };
 
 export function discord(step = 1n) {
-  let seq = 0n, time = Date.now();
+  let seq = 0n; let time = Date.now();
   const now = () => time;
   const advance = (ms: number) => { time += ms; };
   const next = () => String((BigInt(time - 1420070400000) << 22n) + ++seq * step);
   const posts = new Map<string, Post>();
   const files = new Map<string,Buffer>();
   const reads = new Set<string>();
-  const tags: { id: string; name: string }[] = [];
+  const tags: Array<{ id: string; name: string }> = [];
   const beforeRead = new Map<string, () => void>();
   const send = (id:string, by:string, content:string, extra: Partial<ForumMessage> = {}) => {
     const {thread,messages} = posts.get(id)!;
@@ -83,10 +83,10 @@ export function discord(step = 1n) {
             observed.add(post);
             const message = messages.find(m => path === Routes.channelMessage(post, m.id));
             if (message) return message;
-            throw Object.assign(Error('Unknown message'), { status: 404 });
+            throw Object.assign(new Error('Unknown message'), { status: 404 });
           }
         }
-        throw Object.assign(Error('Unknown channel'),{status:404});
+        throw Object.assign(new Error('Unknown channel'),{status:404});
       },
       async post(path,opts) {
         if (path===Routes.threads(forum)) {
@@ -97,7 +97,7 @@ export function discord(step = 1n) {
           if (body.applied_tags?.length) thread.applied_tags = body.applied_tags;
           return thread;
         }
-        for (const [post] of posts) if (path===Routes.channelMessages(post)) {
+        for (const [post] of posts) {if (path===Routes.channelMessages(post)) {
           const body = opts?.body as Body;
           assert.deepEqual(body.allowed_mentions, {parse:[],replied_user:false});
           const attachments = opts?.files?.map(f=>{
@@ -107,8 +107,8 @@ export function discord(step = 1n) {
             return {id:file,filename:f.name,size:data.length,url:'https://cdn.discordapp.com/attachments/'+post+'/'+file+'/'+f.name};
           }) ?? [];
           return send(post,id,body.content,{message_reference:body.message_reference,attachments,embeds:body.embeds ?? []});
-        }
-        throw Error('Unexpected Discord write '+path);
+        }}
+        throw new Error('Unexpected Discord write '+path);
       }
     };
     return rest;

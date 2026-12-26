@@ -34,7 +34,7 @@ export function acceptWorkerCandidate(
   request: string,
   task: Task,
   entry: number,
-  files: { artifact: { hash: string } }[]
+  files: Array<{ artifact: { hash: string } }>
 ) {
   if (!actor.startsWith('swarm:')) return;
   const id = actor.slice(6);
@@ -47,7 +47,7 @@ export function acceptWorkerCandidate(
     >("SELECT spec,stage FROM board_workers WHERE forum=? AND ticket=? AND id=? AND stage IN ('sent','external')")
     .get(forum, ticket, id);
   if (!job || task.holder !== actor || files.length !== 1)
-    throw new Error('The candidate does not belong to the active implementer.');
+    {throw new Error('The candidate does not belong to the active implementer.');}
   if (
     job.stage === 'external' &&
     !db
@@ -58,7 +58,7 @@ export function acceptWorkerCandidate(
       )
       .get(id, files[0]!.artifact.hash, Date.now(), Date.now())
   )
-    throw new Error('The enrolled implementer no longer has this candidate or invitation.');
+    {throw new Error('The enrolled implementer no longer has this candidate or invitation.');}
   const spec = JSON.parse(job.spec);
   const hash = files[0]!.artifact.hash;
   const candidate = {
@@ -74,7 +74,7 @@ export function acceptWorkerCandidate(
       )
       .run(JSON.stringify(candidate), hash, id).changes
   )
-    throw new Error('The worker already has an accepted candidate or reviewer.');
+    {throw new Error('The worker already has an accepted candidate or reviewer.');}
 }
 
 export function verifiedReview(
@@ -86,7 +86,7 @@ export function verifiedReview(
   review: ReviewCandidate
 ) {
   if (!workerLauncher(db, forum, ticket, actor, task) || task.holder !== actor)
-    throw new Error('The review has no matching worker claim.');
+    {throw new Error('The review has no matching worker claim.');}
   const job = db
     .query<
       { candidate: string },
@@ -94,7 +94,7 @@ export function verifiedReview(
     >("SELECT json_extract(spec,'$.candidate') AS candidate FROM board_workers WHERE forum=? AND ticket=? AND id=? AND epoch=?")
     .get(forum, ticket, actor.slice(6), task.epoch);
   if (!job?.candidate || !isDeepStrictEqual(JSON.parse(job.candidate), review))
-    throw new Error('The result has a different candidate from its reviewer checkout.');
+    {throw new Error('The result has a different candidate from its reviewer checkout.');}
   if (task.review && isDeepStrictEqual(task.review, review)) return review;
   const pair = db
     .query<{ candidate: string; author: string; digest: string }, [string, string, string, number, string]>(
@@ -106,6 +106,6 @@ export function verifiedReview(
     )
     .get(forum, ticket, task.id, review.entry, actor.slice(6));
   if (!pair?.candidate || pair.digest !== review.hash || !isDeepStrictEqual(JSON.parse(pair.candidate), review))
-    throw new Error('The result has no independent reviewer for the accepted patch.');
+    {throw new Error('The result has no independent reviewer for the accepted patch.');}
   return review;
 }

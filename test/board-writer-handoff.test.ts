@@ -19,9 +19,9 @@ import { Store } from '../src/store.js';
 import type { Config } from '../src/config.js';
 
 test('a live checkpoint parks only its source, survives restart, and catches up a Discord deletion on release', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'dx-cutover-')),
-    state = join(root, 'state'),
-    path = join(state, 'discordex.sqlite');
+  const root = await mkdtemp(join(tmpdir(), 'dx-cutover-'));
+    const state = join(root, 'state');
+    const path = join(state, 'discordex.sqlite');
   const config = {
     guildId: '3',
     channelId: '4',
@@ -30,8 +30,8 @@ test('a live checkpoint parks only its source, survives restart, and catches up 
     approverUserIds: ['8'],
     stateDir: state
   } as Config;
-  let store = new Store(path, 'test'),
-    board = new BoardService(store, '7', () => {});
+  let store = new Store(path, 'test');
+    let board = new BoardService(store, '7', () => {});
   const seen: string[] = [];
   const connect = () =>
     new BoardInbox(
@@ -143,10 +143,10 @@ test('a live checkpoint parks only its source, survives restart, and catches up 
 }, 30000);
 
 test('cutover refuses an unsigned target, unresolved Discord copies, and changes outside the event cursor', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'dx-check-')),
-    state = join(root, 'state');
-  const store = new Store(join(state, 'discordex.sqlite')),
-    board = new BoardService(store, '7', () => {});
+  const root = await mkdtemp(join(tmpdir(), 'dx-check-'));
+    const state = join(root, 'state');
+  const store = new Store(join(state, 'discordex.sqlite'));
+    const board = new BoardService(store, '7', () => {});
   try {
     const task = board.act('local:11+owner', 'root', {
       action: 'create',
@@ -167,8 +167,8 @@ test('cutover refuses an unsigned target, unresolved Discord copies, and changes
       blockers: ['unverified-discussion']
     });
     expect(report.unresolved).toHaveLength(1);
-    const signature = join(stage.directory, 'publication.json'),
-      original = await readFile(signature, 'utf8');
+    const signature = join(stage.directory, 'publication.json');
+      const original = await readFile(signature, 'utf8');
     await writeFile(signature, JSON.stringify({ ...JSON.parse(original), signature: '0'.repeat(64) }));
     await expect(checkTaskCutover(state, '7', stage.directory, 0)).rejects.toThrow('audience');
     await writeFile(signature, original);
@@ -185,10 +185,10 @@ test('cutover refuses an unsigned target, unresolved Discord copies, and changes
 }, 15000);
 
 test('a native change recovers into a detached registry while the parked source stays fenced', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'dx-park-recover-')),
-    state = join(root, 'state');
-  const store = new Store(join(state, 'discordex.sqlite')),
-    board = new BoardService(store, '7', () => {});
+  const root = await mkdtemp(join(tmpdir(), 'dx-park-recover-'));
+    const state = join(root, 'state');
+  const store = new Store(join(state, 'discordex.sqlite'));
+    const board = new BoardService(store, '7', () => {});
   let closed = false;
   try {
     board.act('local:11+owner', 'base', { action: 'create', text: 'Original', needs: [] });
@@ -219,8 +219,8 @@ test('a native change recovers into a detached registry while the parked source 
     closed = true;
     const result = await recoverBoardTasks(state, stage.directory, writer, join(root, 'recover'));
     expect((await recoverBoardTasks(state, stage.directory, writer, join(root, 'recover'))).reused).toBe(true);
-    const detached = new Store(join(result.directory, 'discordex.sqlite')),
-      restored = new BoardService(detached, '7', () => {});
+    const detached = new Store(join(result.directory, 'discordex.sqlite'));
+      const restored = new BoardService(detached, '7', () => {});
     try {
       expect(restored.tasks.list().map((t) => t.text)).toContain('Only in the native journal');
       expect(restored.writerHandoff()?.state).toBe('released');
@@ -231,8 +231,8 @@ test('a native change recovers into a detached registry while the parked source 
       await restored.close();
       detached.close();
     }
-    const original = new Store(join(state, 'discordex.sqlite')),
-      old = new BoardService(original, '7', () => {});
+    const original = new Store(join(state, 'discordex.sqlite'));
+      const old = new BoardService(original, '7', () => {});
     try {
       expect(old.writerHandoff()).toEqual(checked.handoff!);
       expect(old.tasks.list()).toHaveLength(1);
@@ -253,15 +253,15 @@ test('a native change recovers into a detached registry while the parked source 
 }, 20000);
 
 test('a source change committed while the native stage is being read prevents the CLI from parking the source', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'dx-check-overlap-')),
-    state = join(root, 'state'),
-    scratch = join(root, 'scratch');
-  const store = new Store(join(state, 'discordex.sqlite')),
-    board = new BoardService(store, '70000000000000000', () => {});
+  const root = await mkdtemp(join(tmpdir(), 'dx-check-overlap-'));
+    const state = join(root, 'state');
+    const scratch = join(root, 'scratch');
+  const store = new Store(join(state, 'discordex.sqlite'));
+    const board = new BoardService(store, '70000000000000000', () => {});
   let child: ReturnType<typeof Bun.spawn> | undefined;
   try {
     for (let n = 0; n < 16; n++)
-      board.act('local:11+owner', 'r-' + n, { action: 'create', text: 'Work ' + n, needs: [] });
+      {board.act('local:11+owner', 'r-' + n, { action: 'create', text: 'Work ' + n, needs: [] });}
     board.admission('operator', 'drain', true);
     const staged = await stageBoardTasks(state, '70000000000000000', join(root, 'stages'), 'live');
     const config = join(root, 'config.json');
@@ -291,10 +291,10 @@ test('a source change committed while the native stage is being read prevents th
     let verification = false;
     while (!verification && processCheck.exitCode === null && Date.now() < deadline) {
       for (const p of await readdir(scratch))
-        if (p.startsWith('discordex-cutover-')) {
+        {if (p.startsWith('discordex-cutover-')) {
           const entries = await readdir(join(scratch, p)).catch(() => [] as string[]);
           verification = entries.some((item) => item.startsWith('verification-'));
-        }
+        }}
       if (!verification) await Bun.sleep(5);
     }
     expect(verification).toBeTruthy();
@@ -322,12 +322,12 @@ test('a source change committed while the native stage is being read prevents th
 }, 20000);
 
 test('managed owner controls use stable IDs, reconcile a lost reply and preserve the source fence through rollback', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'dx-managed-')),
-    state = join(root, 'state');
+  const root = await mkdtemp(join(tmpdir(), 'dx-managed-'));
+    const state = join(root, 'state');
   const path = join(state, 'discordex.sqlite');
-  let store = new Store(path),
-    board = new BoardService(store, '7', () => {}),
-    closed = false;
+  let store = new Store(path);
+    let board = new BoardService(store, '7', () => {});
+    let closed = false;
   const open = () => {
     store = new Store(path);
     board = new BoardService(store, '7', () => {});
@@ -405,8 +405,8 @@ test('managed owner controls use stable IDs, reconcile a lost reply and preserve
       { guildId: '3', boardForumId: '7', channelId: '4', allowedUserIds: ['8', '9'] } as Config,
       store
     );
-    const edits: string[] = [],
-      replies: string[] = [];
+    const edits: string[] = [];
+      const replies: string[] = [];
     const control = {
       id: 'interaction',
       guildId: '3',
@@ -433,7 +433,7 @@ test('managed owner controls use stable IDs, reconcile a lost reply and preserve
         expect([channel, payload.boardTask?.forum]).toEqual(['90', '7']);
         expect(JSON.stringify(payload)).toContain('Withdrawn');
         edits.push(message);
-        if (edits.length === 1) throw Error('connection lost');
+        if (edits.length === 1) throw new Error('connection lost');
         return {};
       };
       await (adapter as any).interact({ ...control, channelId: '91' });
@@ -495,12 +495,12 @@ test('managed owner controls use stable IDs, reconcile a lost reply and preserve
 }, 30000);
 
 test('native workers retain their epochs and receipts across restart, expiry, dependency release and detached recovery', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'dx-managed-leases-')),
-    state = join(root, 'state'),
-    path = join(state, 'discordex.sqlite');
-  let store = new Store(path),
-    board = new BoardService(store, '7', () => {}),
-    closed = false;
+  const root = await mkdtemp(join(tmpdir(), 'dx-managed-leases-'));
+    const state = join(root, 'state');
+    const path = join(state, 'discordex.sqlite');
+  let store = new Store(path);
+    let board = new BoardService(store, '7', () => {});
+    let closed = false;
   const close = async () => {
     if (!closed) {
       closed = true;
@@ -519,8 +519,8 @@ test('native workers retain their epochs and receipts across restart, expiry, de
   const now = Date.now;
   try {
     board.listen(state);
-    const t = await run('create', 'Implement'),
-      owner = t.owner;
+    const t = await run('create', 'Implement');
+      const owner = t.owner;
     const dependency = board.act(owner, 'dependent', {
       action: 'create',
       text: 'Publish',
@@ -552,8 +552,8 @@ test('native workers retain their epochs and receipts across restart, expiry, de
       ['one', 'two'].map((actor) => run('claim', t.id, '--profile', actor, '--request-id', 'take'))
     );
     expect(race.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
-    const winner = race[0]!.status === 'fulfilled' ? 'one' : 'two',
-      loser = winner === 'one' ? 'two' : 'one';
+    const winner = race[0]!.status === 'fulfilled' ? 'one' : 'two';
+      const loser = winner === 'one' ? 'two' : 'one';
     const claim = await run('claim', t.id, '--profile', winner, '--request-id', 'take');
     expect(claim).toMatchObject({ epoch: 2, state: 'claimed', holder: 'local:' + process.getuid!() + '+' + winner });
     const initialHistory = await run('history', t.id);
@@ -765,9 +765,9 @@ test('native workers retain their epochs and receipts across restart, expiry, de
 }, 30000);
 
 test('managed workers recheck the assigned Discord audience on queue selection, renewal, monitoring and receipt replay', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'dx-managed-audience-')),
-    state = join(dir, 'state'),
-    store = new Store(join(state, 'discordex.sqlite'));
+  const dir = await mkdtemp(join(tmpdir(), 'dx-managed-audience-'));
+    const state = join(dir, 'state');
+    const store = new Store(join(state, 'discordex.sqlite'));
   const allowed = new Set(['90', '92']);
   const board = new BoardService(
     store,
@@ -779,8 +779,8 @@ test('managed workers recheck the assigned Discord audience on queue selection, 
   const run = boardCommands(state);
   try {
     board.listen(state);
-    const path = join(dir, 'agent.key'),
-      other = join(dir, 'other.key');
+    const path = join(dir, 'agent.key');
+      const other = join(dir, 'other.key');
     const { agent } = await run('pair', '888888888888888888', 'worker', '--credential-file', path);
     await run('pair', '888888888888888888', 'worker', '--credential-file', other);
     const assigned = (channel: string) => {
@@ -798,9 +798,9 @@ test('managed workers recheck the assigned Discord audience on queue selection, 
         assignee: 'agent:' + agent
       });
     };
-    const hidden = assigned('91'),
-      visible = assigned('90'),
-      second = assigned('92');
+    const hidden = assigned('91');
+      const visible = assigned('90');
+      const second = assigned('92');
     for (const row of store.outgoing()) store.delivered(row, '110');
     await run('drain');
     const stage = await stageBoardTasks(state, '7', join(dir, 'stages'), 'live');
@@ -825,7 +825,7 @@ test('managed workers recheck the assigned Discord audience on queue selection, 
     const tail = (await mine('history', visible.id)).at(-1);
     expect(tail.type).toBe('task.renewed');
     // Observe the read crossing a lease settlement. The same worker still owns the assignment in the same post.
-    const entered = Promise.withResolvers<void>(), resume = Promise.withResolvers<void>();
+    const entered = Promise.withResolvers<void>(); const resume = Promise.withResolvers<void>();
     const history = board.history.bind(board);
     board.history = async (...args) => {
       if (args[0] === tail.seq && args[1] === visible.id) {
@@ -860,8 +860,8 @@ test('managed workers recheck the assigned Discord audience on queue selection, 
     await run('drain');
     const sealed = await run('seal-native', park.ticket);
     const recovered = await recoverBoardTasks(state, sealed.stage, sealed.writer, join(dir, 'rollback'));
-    const cold = new Store(join(recovered.directory, 'discordex.sqlite')),
-      restored = new BoardService(cold, '7', () => {});
+    const cold = new Store(join(recovered.directory, 'discordex.sqlite'));
+      const restored = new BoardService(cold, '7', () => {});
     try {
       expect(restored.tasks.get(second.id)).toMatchObject({ state: 'completed', holder: 'agent:' + agent });
     } finally {
@@ -876,8 +876,8 @@ test('managed workers recheck the assigned Discord audience on queue selection, 
 }, 30000);
 
 test('lease alarms reconstructed after an interrupted native arm match the published local scheduler envelope', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'dx-native-clock-')),
-    captured: unknown[] = [];
+  const dir = await mkdtemp(join(tmpdir(), 'dx-native-clock-'));
+    const captured: unknown[] = [];
   const native = await openBoardAuthority(dir, {
     canAct: async () => true,
     enqueueTask(task) {
@@ -917,13 +917,13 @@ test('lease alarms reconstructed after an interrupted native arm match the publi
 });
 
 test('a waiting native runner wakes on final prerequisite completion and stops its real child on owner cancellation', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'dx-idle-worker-')),
-    state = join(dir, 'state');
-  const store = new Store(join(state, 'discordex.sqlite')),
-    board = new BoardService(store, '7', () => {});
+  const dir = await mkdtemp(join(tmpdir(), 'dx-idle-worker-'));
+    const state = join(dir, 'state');
+  const store = new Store(join(state, 'discordex.sqlite'));
+    const board = new BoardService(store, '7', () => {});
   const run = boardCommands(state);
   const marker = join(dir, 'child.pid');
-  let child: Promise<number> | undefined, childTask: string | undefined;
+  let child: Promise<number> | undefined; let childTask: string | undefined;
   try {
     board.listen(state);
     const prerequisite = await run('create', 'Dependency');
@@ -964,8 +964,8 @@ test('a waiting native runner wakes on final prerequisite completion and stops i
     await run('drain');
     const sealed = await run('seal-native', park.ticket);
     const back = await recoverBoardTasks(state, sealed.stage, sealed.writer, join(dir, 'recover'));
-    const cold = new Store(join(back.directory, 'discordex.sqlite')),
-      restored = new BoardService(cold, '7', () => {});
+    const cold = new Store(join(back.directory, 'discordex.sqlite'));
+      const restored = new BoardService(cold, '7', () => {});
     try {
       expect(restored.tasks.get(task.id)).toMatchObject({
         state: 'canceled',
@@ -1072,11 +1072,11 @@ test('mobile history pages the current post and rechecks its audience on each na
 }, 30000);
 
 test('native creation returns the original task and claim after a lost response and restores new dependency graphs', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'dx-native-create-')),
-    state = join(root, 'state');
-  let dir = state,
-    store = new Store(join(dir, 'discordex.sqlite')),
-    board = new BoardService(store, '7', () => {});
+  const root = await mkdtemp(join(tmpdir(), 'dx-native-create-'));
+    const state = join(root, 'state');
+  let dir = state;
+    let store = new Store(join(dir, 'discordex.sqlite'));
+    let board = new BoardService(store, '7', () => {});
   const run = boardCommands(() => dir);
   const reopen = async (next = dir) => {
     await board.close();
@@ -1179,13 +1179,13 @@ test('native creation returns the original task and claim after a lost response 
 
 test('a native Discord creation adopts its first card after a lost send and preserves the assigned post on rollback', async () => {
   const { ChannelType } = await import('discord.js');
-  const dir = await mkdtemp(join(tmpdir(), 'dx-native-post-')),
-    state = join(dir, 'live'),
-    member = '888888888888888888';
+  const dir = await mkdtemp(join(tmpdir(), 'dx-native-post-'));
+    const state = join(dir, 'live');
+    const member = '888888888888888888';
   const config = { guildId: '6', boardForumId: '7', allowedUserIds: [member], stateDir: state } as Config;
   const run = boardCommands(state);
-  let allowed = true,
-    store = new Store(join(state, 'discordex.sqlite'));
+  let allowed = true;
+    let store = new Store(join(state, 'discordex.sqlite'));
   const start = () => {
     const board = new BoardService(
       store,
@@ -1200,8 +1200,8 @@ test('a native Discord creation adopts its first card after a lost send and pres
   };
   let { board, adapter } = start();
   const messages = new Map<string, any>();
-  let sends = 0,
-    edits = 0;
+  let sends = 0;
+    let edits = 0;
   const forum = { type: ChannelType.GuildForum, guildId: '6', availableTags: [] };
   const thread = {
     id: '90',
@@ -1224,7 +1224,7 @@ test('a native Discord creation adopts its first card after a lost send and pres
           return messages.get('200');
         }
       });
-      throw Error('simulated acknowledgement loss');
+      throw new Error('simulated acknowledgement loss');
     },
     messages: {
       fetch: async (query: any) => (query.message ? messages.get(query.message) : messages),
@@ -1241,8 +1241,8 @@ test('a native Discord creation adopts its first card after a lost send and pres
   };
   try {
     configure();
-    const path = join(dir, 'worker.key'),
-      sibling = join(dir, 'sibling.key');
+    const path = join(dir, 'worker.key');
+      const sibling = join(dir, 'sibling.key');
     const { agent } = await run('pair', member, 'first', '--credential-file', path);
     const replacement = await run('pair', member, 'second', '--credential-file', sibling);
     await run('create', 'Stage seed');
@@ -1402,8 +1402,8 @@ test('a native Discord creation adopts its first card after a lost send and pres
 test('native reassignment of staged tasks keeps the original lease principal, versions, and no-op receipts through rollback', async () => {
   const root = await mkdtemp(join(tmpdir(), 'dx-native-assignment-'));
   const state = join(root, 'state');
-  let store = new Store(join(state, 'discordex.sqlite')),
-    board = new BoardService(store, '7', () => {});
+  let store = new Store(join(state, 'discordex.sqlite'));
+    let board = new BoardService(store, '7', () => {});
   let dir = state;
   const run = boardCommands(() => dir);
   try {
@@ -1468,12 +1468,12 @@ test('native reassignment of staged tasks keeps the original lease principal, ve
 }, 30000);
 
 test('reselecting a plan agent in its own adopted post transfers only the Discord delegation across a restart and rollback', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'dx-native-scope-')),
-    state = join(root, 'state'),
-    member = '888888888888888888';
+  const root = await mkdtemp(join(tmpdir(), 'dx-native-scope-'));
+    const state = join(root, 'state');
+    const member = '888888888888888888';
   const actor = 'discord:' + member;
-  let dir = state,
-    store = new Store(join(state, 'discordex.sqlite'));
+  let dir = state;
+    let store = new Store(join(state, 'discordex.sqlite'));
   let allowed = new Set(['900', '920']);
   const open = () =>
     new BoardService(
@@ -1575,11 +1575,11 @@ test('reselecting a plan agent in its own adopted post transfers only the Discor
 }, 30000);
 
 test('a native task publishes its worker evidence once, reads the real bytes, and restores its discussion and Discord receipt', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'dx-native-reply-')),
-    state = join(root, 'state'),
-    member = '888888888888888888';
-  let dir = state,
-    allowed = true;
+  const root = await mkdtemp(join(tmpdir(), 'dx-native-reply-'));
+    const state = join(root, 'state');
+    const member = '888888888888888888';
+  let dir = state;
+    let allowed = true;
   const config = { stateDir: state, projectRoots: [root] } as Config;
   let store = new Store(join(dir, 'discordex.sqlite'));
   const open = () =>
@@ -1602,9 +1602,9 @@ test('a native task publishes its worker evidence once, reads the real bytes, an
   };
   try {
     board.listen(dir);
-    const key = join(root, 'worker.key'),
-      other = join(root, 'other.key'),
-      file = join(root, 'reviewed.txt');
+    const key = join(root, 'worker.key');
+      const other = join(root, 'other.key');
+      const file = join(root, 'reviewed.txt');
     const { agent } = await run('pair', member, 'reviewer', '--credential-file', key);
     await run('pair', member, 'other', '--credential-file', other);
     const original = await run('create', 'Stage seed');
@@ -1629,8 +1629,8 @@ test('a native task publishes its worker evidence once, reads the real bytes, an
       async () => {},
       async () => '101'
     );
-    const bytes = Buffer.from('independently checked patch\n'),
-      hash = new Bun.CryptoHasher('sha256').update(bytes).digest('hex');
+    const bytes = Buffer.from('independently checked patch\n');
+      const hash = new Bun.CryptoHasher('sha256').update(bytes).digest('hex');
     await writeFile(file, bytes);
     const args = [
       'post',

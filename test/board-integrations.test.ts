@@ -16,7 +16,7 @@ async function setup() {
   const file = join(f.dir, 'provider.key');
   const { agent } = await f.run('pair', bob, 'patch-provider', '--credential-file', file);
   const spec = { key: 'desk', platform: 'tickets', agent, channel: lane, destination: 'desk:reviews' };
-  const connections: Awaited<ReturnType<typeof openBoardConnection>>[] = [];
+  const connections: Array<Awaited<ReturnType<typeof openBoardConnection>>> = [];
   const connect = async (key: string) => {
     const conn = await openBoardConnection(f.dir, name, lane, file, key);
     connections.push(conn);
@@ -219,7 +219,7 @@ test('five rejected deliveries retire one watcher match and preserve delivery in
       true
     );
     for (const text of ['failing', 'healthy'])
-      expect((await connection('/messages', { channel: lane, text, labels: { kind: 'review' } })).ok).toBe(true);
+      {expect((await connection('/messages', { channel: lane, text, labels: { kind: 'review' } })).ok).toBe(true);}
     const pulled = (await (await connection('/watchers/matches?limit=10')).json()).matches;
     expect(pulled).toHaveLength(2);
     let failing = pulled.find((m: any) => m.event.message.text === 'failing');
@@ -271,7 +271,7 @@ test('registered watcher profiles suppress their own ordinary writes, wake each 
           expect(ack.ok).toBe(true);
         }
       } while (Date.now() < end);
-      throw Error('Watcher matches did not drain.');
+      throw new Error('Watcher matches did not drain.');
     }
     const emit = async (actor: string, text: string, re?: string) => {
       const r = await api(

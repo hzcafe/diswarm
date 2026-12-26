@@ -112,7 +112,7 @@ test('the recorded forum checks and the acceptance index point to available comm
   }
 });
 
-function rows(...ranges: [number, number][]) {
+function rows(...ranges: Array<[number, number]>) {
   return ranges.flatMap(([from, to]) => Array.from({ length: to - from + 1 }, (_, offset) => from + offset));
 }
 

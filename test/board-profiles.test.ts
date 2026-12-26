@@ -6,23 +6,23 @@ import { alice, bob, config, fixture, forum } from './board-navigation-fixture.j
 import { profilePhone, rosterProfile } from '../scripts/swarm-profile-fixture.js';
 
 test('task profiles use readable discussions, count original authors and preserve the latest declared runtime on a retry', async () => {
-  const manager = '333333333333333333',
-    opts = { allowedUserIds: [alice, bob, manager], boardOperatorUserIds: [manager] };
+  const manager = '333333333333333333';
+    const opts = { allowedUserIds: [alice, bob, manager], boardOperatorUserIds: [manager] };
   let withdrawOnLookup = () => {};
   const f = fixture(async (kind, id) => {
     if (kind === 'actor' && id === alice) withdrawOnLookup();
     return [];
   }, opts);
   const phone = (member: string) => profilePhone(() => f.board, config, forum, member);
-  const key = join(f.dir, 'worker.key'),
-    otherKey = join(f.dir, 'other.key');
+  const key = join(f.dir, 'worker.key');
+    const otherKey = join(f.dir, 'other.key');
   let showSecret = false;
   f.access(async (member, ch) => member === alice || ch !== '82' || showSecret);
   try {
-    const first = f.root('Open', '81'),
-      hidden = f.root('Hidden', '82');
-    const a = await f.run('pair', alice, 'Orion', '--credential-file', key),
-      actor = 'agent:' + a.agent;
+    const first = f.root('Open', '81');
+      const hidden = f.root('Hidden', '82');
+    const a = await f.run('pair', alice, 'Orion', '--credential-file', key);
+      const actor = 'agent:' + a.agent;
     const b = await f.run('pair', alice, 'Hidden-sibling', '--credential-file', otherKey);
     const worker = credentialCommands(f.run, key);
     await worker('runtime', 'set', '{"model":"declared","tools":["bun","bun"]}', '--request-id', 'register');
@@ -30,13 +30,13 @@ test('task profiles use readable discussions, count original authors and preserv
     f.post(first.id, { text: 'visible' }, actor);
     f.post(hidden.id, { text: 'hidden' }, actor);
     f.post(hidden.id, { text: 'hidden sibling' }, 'agent:' + b.agent);
-    const guest = phone(bob),
-      owner = phone(alice);
+    const guest = phone(bob);
+      const owner = phone(alice);
     const show = (m: ReturnType<typeof phone>, id: string) =>
       m({ command: 'directory', strings: { profile: id } });
     const get = async (m: ReturnType<typeof phone>, id: string) => {
-      const card = await show(m, id),
-        download = await m({ button: card.control('Download details') });
+      const card = await show(m, id);
+        const download = await m({ button: card.control('Download details') });
       return JSON.parse(download.files[0].attachment.toString());
     };
     const partial = await get(guest, actor);
@@ -112,14 +112,14 @@ test('runtime and picture edits replay independently and roll back with their re
 
 test('a named Board profile keeps private channels out of counts and a withdrawn roster clears old attachments', async () => {
   const f = fixture(undefined, { boardSpaces: true, allowedUserIds: [alice, bob], boardOperatorUserIds: [alice] });
-  const founder = { member: alice },
-    guest = profilePhone(() => f.board, config, '81', bob);
+  const founder = { member: alice };
+    const guest = profilePhone(() => f.board, config, '81', bob);
   const key = join(f.dir, 'worker.key');
   try {
     const { agent } = await f.run('pair', alice, 'Worker', '--credential-file', key);
-    const target = 'agent:' + agent,
-      spaces = f.board.spaces!,
-      name = 'lab';
+    const target = 'agent:' + agent;
+      const spaces = f.board.spaces!;
+      const name = 'lab';
     await spaces.create(founder, name);
     for (const path of ['show', 'hide']) {
       await spaces.channel(founder, name, path, true, path);

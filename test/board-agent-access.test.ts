@@ -5,8 +5,8 @@ import { fixture, alice, bob, forum, config } from './board-navigation-fixture.j
 import { verifyAgentAccess } from '../scripts/swarm-agent-access-fixture.js';
 import { openBoardConnection } from '../src/board-connect.js';
 
-const operator = '333333333333333333',
-  options = {
+const operator = '333333333333333333';
+  const options = {
     allowedUserIds: [alice, bob, operator],
     boardOperatorUserIds: [operator],
     boardDirectMessages: true,
@@ -16,8 +16,8 @@ const operator = '333333333333333333',
 test('moderator suspension, owner key replacement, stable receipts and restart through Discord controls and the worker socket', async () => {
   const f = fixture(undefined, options);
   try {
-    const key = join(f.dir, 'worker'),
-      other = join(f.dir, 'peer');
+    const key = join(f.dir, 'worker');
+      const other = join(f.dir, 'peer');
     const { agent } = await f.run('pair', alice, 'painter', '--credential-file', key);
     await f.run('pair', bob, 'reader', '--credential-file', other);
     const receipt = await verifyAgentAccess(
@@ -62,16 +62,16 @@ test.each(['agent', 'owner'] as const)('suspending the %s wakes peers, invalidat
   let connection: Awaited<ReturnType<typeof openBoardConnection>> | undefined;
   try {
     const { agent } = await f.run('pair', bob, 'peer', '--credential-file', key);
-    const dm = f.board.directMessages!,
-      owner = { member: operator };
+    const dm = f.board.directMessages!;
+      const owner = { member: operator };
     await dm.permission(bob, agent, { expected: 0, enabled: true, request: 'allow' });
     const peerKey = join(f.dir, 'other-agent');
     const peer = await f.run('pair', alice, 'other', '--credential-file', peerKey);
     await dm.permission(alice, peer.agent, { expected: 0, enabled: true, request: 'allow-peer' });
     const pair = await f.run('dm', 'open', 'agent:' + agent, '--credential-file', peerKey);
     const v = await f.run('dm', 'read', pair.id, '--credential-file', peerKey);
-    const space = await f.board.spaces!.create(owner, 'Scheduling'),
-      lane = 'queue';
+    const space = await f.board.spaces!.create(owner, 'Scheduling');
+      const lane = 'queue';
     await f.board.spaces!.grant(owner, space.name, lane, 'agent:' + agent, 'writer', 'grant');
     connection = await openBoardConnection(f.dir, space.name, lane, key);
     const call = (path: string, body?: unknown) =>
@@ -80,8 +80,8 @@ test.each(['agent', 'owner'] as const)('suspending the %s wakes peers, invalidat
         headers: { authorization: 'Bearer ' + connection!.token, 'content-type': 'application/json' },
         body: body ? JSON.stringify(body) : undefined
       });
-    const started = Promise.withResolvers<void>(),
-      bytes = Promise.withResolvers<Buffer>();
+    const started = Promise.withResolvers<void>();
+      const bytes = Promise.withResolvers<Buffer>();
     const buffered = dm
       .sendFile(
         { credential: (await Bun.file(peerKey).text()).trim() },
@@ -107,7 +107,7 @@ test.each(['agent', 'owner'] as const)('suspending the %s wakes peers, invalidat
       () => true
     );
     for (let i = 0; !(await f.run('health')).host.waits; i++) {
-      if (i === 100) throw Error('No DM waiter');
+      if (i === 100) throw new Error('No DM waiter');
       await Bun.sleep(10);
     }
     await started.promise;
@@ -161,7 +161,7 @@ test('private lists page by enrollment, autocomplete enforces ownership, and a s
       member
     );
   const picks = async (member: string, text: string) => {
-    let choices: { name: string; value: string }[] = [];
+    let choices: Array<{ name: string; value: string }> = [];
     await autocompleteAgentAccess(
       {
         user: { id: member },
@@ -178,12 +178,12 @@ test('private lists page by enrollment, autocomplete enforces ownership, and a s
     return choices;
   };
   try {
-    const key = join(f.dir, 'first'),
-      { agent } = await f.run('pair', alice, 'planner', '--credential-file', key);
-    const siblingKey = join(f.dir, 'sibling'),
-      sibling = await f.run('pair', alice, 'planner', '--credential-file', siblingKey);
+    const key = join(f.dir, 'first');
+      const { agent } = await f.run('pair', alice, 'planner', '--credential-file', key);
+    const siblingKey = join(f.dir, 'sibling');
+      const sibling = await f.run('pair', alice, 'planner', '--credential-file', siblingKey);
     for (let i = 0; i < 9; i++)
-      await f.run('pair', alice, 'planner-' + i, '--credential-file', join(f.dir, 'key-' + i));
+      {await f.run('pair', alice, 'planner-' + i, '--credential-file', join(f.dir, 'key-' + i));}
     const other = await f.run('pair', bob, 'guest-agent', '--credential-file', join(f.dir, 'bob'));
     const first = await phone(alice)({ command: 'agent-access' });
     expect(first.content).toContain(agent);
@@ -194,8 +194,8 @@ test('private lists page by enrollment, autocomplete enforces ownership, and a s
     expect(await picks(bob, 'planner')).toEqual([]);
     expect(await picks(operator, 'planner')).toHaveLength(11);
     const revoke = await f.board.agentAccess.preview(alice, agent, 'revoke-key');
-    const newFile = join(f.dir, 'replacement'),
-      rotation = await f.run('prepare-rotation', agent, '--credential-file', newFile);
+    const newFile = join(f.dir, 'replacement');
+      const rotation = await f.run('prepare-rotation', agent, '--credential-file', newFile);
     f.board.decisions.rotation(alice, rotation.request, true);
     await expect(f.board.agentAccess.confirm(alice, revoke.panel, 'obsolete-revoke')).rejects.toThrow('changed');
     await expect(f.board.agentAccess.preview(operator, agent, 'suspend', 'x'.repeat(501))).rejects.toThrow('500');
@@ -213,8 +213,8 @@ test('private lists page by enrollment, autocomplete enforces ownership, and a s
     f.access(async () => true);
     const reset = await f.board.agentAccess.preview(operator, agent, 'reinstate');
     await f.board.agentAccess.confirm(operator, reset.panel, 'lift');
-    const fresh = join(f.dir, 'post-restart'),
-      r = await f.run('prepare-rotation', agent, '--credential-file', fresh);
+    const fresh = join(f.dir, 'post-restart');
+      const r = await f.run('prepare-rotation', agent, '--credential-file', fresh);
     // The gateway reads this persisted marker to choose which controls survive a writer transfer.
     f.store.setMeta('board-source-handoff:' + forum, JSON.stringify({ state: 'native' }));
     const adapter = new DiscordAdapter({ ...config, ...options }, f.store, f.board);

@@ -45,7 +45,7 @@ async function answer(d: ReturnType<typeof discord>, post:string, selected:strin
   {
     await using ui = phone(d,config);
     const deliver = ui.rest.post;
-    ui.rest.post = async (...args) => { await deliver(...args); throw Error('Lost response'); };
+    ui.rest.post = async (...args) => { await deliver(...args); throw new Error('Lost response'); };
     for (let i=0; i<2; i++) assert((await ui.interact(confirm)).content.includes('Answer posted'));
   }
   const messages = d.posts.get(post)?.messages;
@@ -86,7 +86,7 @@ async function writing() {
   assert.equal(blocked.state,'waiting');
   assert.deepEqual(blocked.evidenceIssue,{scope:'dependency',reason:'inputs'});
   const retry = await forumCommand(await d.open(alice),['work','codex','--ready','--text','--from',owner,
-    '--post',child,'--request','after-edit','--limit','1'],async()=>{throw Error('Stale input reached the model');});
+    '--post',child,'--request','after-edit','--limit','1'],async()=>{throw new Error('Stale input reached the model');});
   assert.deepEqual(retry,{receipts:[],used:0,reason:'idle'});
   assert.equal(JSON.stringify([...d.posts]),saved);
   assert(!d.reads.has(neighbor));

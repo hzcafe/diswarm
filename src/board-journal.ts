@@ -29,12 +29,12 @@ export function* taskJournal(db: Database, after = -Infinity, through = Infinity
 export function journalCheckpoints(db: Database, verifyClock?: (db: Database) => void) {
   if (verifyClock) verifyClock(db);
   else if (db.query('SELECT 1 FROM a2_events WHERE session_id<>? LIMIT 1').get(taskLog))
-    throw Error('Unexpected native session in the task stage.');
+    {throw new Error('Unexpected native session in the task stage.');}
   const digest = createHash('sha256');
   let cursor = 0;
   return (through = Infinity) => {
     for (const row of taskJournal(db, cursor || -Infinity, through)) {
-      if (row.idx !== cursor + 1) throw Error('The parked task history has a gap.');
+      if (row.idx !== cursor + 1) throw new Error('The parked task history has a gap.');
       cursor = row.idx;
       digest.update(JSON.stringify(row) + '\n');
     }

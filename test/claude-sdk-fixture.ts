@@ -14,7 +14,7 @@ export class FakeQuery {
   commands: string[] = [];
   /** What the live usage query answers. Unset, the query has no such method, as on an older SDK. */
   liveUsage?: () => Promise<unknown>;
-  private queue: SDKMessage[] = [];
+  private readonly queue: SDKMessage[] = [];
   private wake?: () => void;
   private ended = false;
   private failure?: Error;
@@ -58,7 +58,7 @@ export function fakeSdk() {
   const open = new Set<string>();
   /** Message uuids the saved session history holds. */
   const history = new Set<string>();
-  const forks: { from: string; cwd: string; title: string }[] = [];
+  const forks: Array<{ from: string; cwd: string; title: string }> = [];
   const port: ClaudeSdkPort = {
     async query(prompt, options) { const q = new FakeQuery(options, prompt); queries.push(q); return q.asQuery(); },
     async listSessions() { return sessions; },

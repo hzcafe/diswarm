@@ -14,22 +14,22 @@ import { discordId } from '../../src/forum-task.js';
 import { temporaryDirectory } from '../../src/temporary-directory.js';
 import { archivedTrial } from './forum-transfer.js';
 
-const first = 'Scripted plan · first task', last = 'Scripted plan · dependent task';
+const first = 'Scripted plan · first task'; const last = 'Scripted plan · dependent task';
 const fixture = 'Testing plan recovery. No action needed.';
 const receipt = z.object({ plan: z.string(), release: z.string(), tasks: z.array(z.object({ id: z.string() })) });
 
 function scoped(rest: Transport, site: ForumAgent, created: (post: string) => void, stopping: boolean) {
   const posts: string[] = [];
   const allowed = new Set<string>([Routes.user('@me'), Routes.currentApplication(), Routes.channel(site.forum)]);
-  let writes = 0, disconnected = false;
+  let writes = 0; let disconnected = false;
   const transport: Transport = {
     async get(path, options) {
-      if (disconnected) throw Error('Scripted disconnect');
+      if (disconnected) throw new Error('Scripted disconnect');
       const archive = path === Routes.channelThreads(site.forum, 'public');
       if (archive || path === Routes.guildActiveThreads(site.guild)) {
         const threads = [];
         for await (const thread of forumThreads(rest, site, archive))
-          if (posts.includes(thread.id) && !!thread.thread_metadata?.archived === archive) threads.push(thread);
+          {if (posts.includes(thread.id) && !!thread.thread_metadata?.archived === archive) threads.push(thread);}
         return { threads, has_more: false };
       }
       assert(allowed.has(path), 'Unexpected read outside the plan');
@@ -51,7 +51,7 @@ function scoped(rest: Transport, site: ForumAgent, created: (post: string) => vo
       }
       if (writes === 7 || writes === 8 || (stopping && writes === 12)) {
         disconnected = true;
-        throw Error('Scripted disconnect');
+        throw new Error('Scripted disconnect');
       }
       return response;
     }

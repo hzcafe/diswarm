@@ -27,7 +27,7 @@ export async function discordDirectoryNames(
       discordNotFound(error, 10003) ||
       (error as { status?: number })?.status === 403
     )
-      return [];
+      {return [];}
     throw error;
   }
 }

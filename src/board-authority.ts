@@ -50,8 +50,8 @@ function installRequestContext() {
   Reflect.set(globalThis, symbol, {
     ...previous,
     get() {
-      const parent = previous?.get?.(),
-        pending = lifetimes.getStore();
+      const parent = previous?.get?.();
+        const pending = lifetimes.getStore();
       if (!pending) return parent;
       return {
         ...parent,
@@ -161,8 +161,8 @@ export async function openBoardAuthority(
     }
   });
   async function request(actor: string, path: string, init: RequestInit = {}) {
-    const token = randomUUID(),
-      headers = new Headers(init.headers);
+    const token = randomUUID();
+      const headers = new Headers(init.headers);
     if (observer && actor === observer) {
       if (!trust || (init.method ?? 'GET') !== 'GET') return new Response(null, { status: 403 });
       const cap = compileAccess(parseCan(headers.get('x-board-can') ?? '*=all'));

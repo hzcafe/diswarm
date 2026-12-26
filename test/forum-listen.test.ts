@@ -11,7 +11,7 @@ import { phone } from './fixtures/forum-phone.js';
 import type { CodexPort, JsonObject } from '../src/types.js';
 import { alice, bob, discord, forum, guild, inboxBot, other, owner } from './fixtures/forum.js';
 
-const stop: Respond = async () => { throw Error('Unexpected model call'); };
+const stop: Respond = async () => { throw new Error('Unexpected model call'); };
 const listen = ['listen', 'codex', '--from', owner];
 const empty = { me: alice, harness: 'codex', receipts: [] };
 
@@ -72,7 +72,7 @@ test('agents skip linked sessions, inaccessible posts, task controls and automat
   const linked = d.create('Session', 'Linked', bob);
   d.posts.get(linked)!.messages[0]!.components = [{ type: 10, content: 'Local session · example' }];
   const denied = d.create('Lost permissions', 'Hello', bob);
-  d.beforeRead.set(denied, () => { throw Object.assign(Error('Denied'), { status: 403 }); });
+  d.beforeRead.set(denied, () => { throw Object.assign(new Error('Denied'), { status: 403 }); });
   d.create('Task', '!task\nSomething', bob);
   const converted = d.create('Chat', 'Hello', bob);
   d.send(converted, bob, '\n!task');
@@ -121,17 +121,17 @@ test('the listener rechecks the post, the prompt and the reply before publishing
 test('a single-post listener polls only that post and recovers a lost acknowledgement', async () => {
   const d = discord();
   const post = d.create('Chat', 'First');
-  const api = d.api(alice), send = api.post, get = api.get;
+  const api = d.api(alice); const send = api.post; const get = api.get;
   const args = [...listen, '--post', post];
-  api.post = async (route, opts) => { await send(route, opts); throw Error('Lost receipt'); };
+  api.post = async (route, opts) => { await send(route, opts); throw new Error('Lost receipt'); };
   const worker = await ForumAgent.connect(api, forum);
   expect(await forumCommand(worker, args, async () => 'One')).toMatchObject({ receipts: [{ input: post }] });
-  let pages = 0, heads = 0;
+  let pages = 0; let heads = 0;
   api.get = async (route, opts) => {
     if (route === Routes.channel(post)) {
       if (++heads === 3) d.send(post, owner, 'Second');
     } else if (route === Routes.channelMessages(post)) pages++;
-    else throw Error('Unexpected request ' + route);
+    else throw new Error('Unexpected request ' + route);
     return get(route, opts);
   };
   const output = await forumCommand(worker, [...args, '--limit', '1', '--wait-seconds', '1'], async () => 'Two');
@@ -152,7 +152,7 @@ test('unsupported attachments and model errors leave the input unanswered for re
     await expect(forumCommand(worker, args, stop)).rejects.toThrow('16 KiB');
   }
   m.attachments = [];
-  await expect(forumCommand(worker, args, async () => { throw Error('Offline'); })).rejects.toThrow('Offline');
+  await expect(forumCommand(worker, args, async () => { throw new Error('Offline'); })).rejects.toThrow('Offline');
   expect(d.posts.get(post)!.messages).toHaveLength(1);
   expect(await forumCommand(worker, args, async () => 'Back')).toMatchObject({ receipts: [{ post }] });
 });
@@ -164,7 +164,7 @@ class ChatDaemon extends EventEmitter implements CodexPort {
   overrideReply: Record<string, unknown> = {};
   expectedText = 'Hello';
   run = () => {};
-  async respond() { throw Error('Unexpected permission decision'); }
+  async respond() { throw new Error('Unexpected permission decision'); }
   async request<T>(method: string, params: JsonObject = {}): Promise<T> {
     this.methods.push(method);
     if (method === 'thread/start') {
@@ -202,7 +202,7 @@ test('the ephemeral Codex conversation returns only its matching final answer, i
     daemon.reply('Different session', 'neighbor');
     daemon.reply('Different turn', 'isolated', 'two');
     for (const [threadId,turnId,totalTokens] of [['isolated','one',9],['isolated','one',40],['isolated','one',28],['neighbor','one',990],['isolated','two',999]])
-      daemon.emit('notification',{ method:'thread/tokenUsage/updated', params:{threadId,turnId,tokenUsage:{total:{totalTokens}}} });
+      {daemon.emit('notification',{ method:'thread/tokenUsage/updated', params:{threadId,turnId,tokenUsage:{total:{totalTokens}}} });}
     daemon.reply('Progress', 'isolated', 'one', 'commentary');
     daemon.emit('serverRequest', { params: { threadId: 'neighbor' } });
     daemon.finish();
@@ -248,9 +248,9 @@ test('discovery reads histories in bounded groups and sends only fresh questions
   const settled = d.create('Settled', 'Answered elsewhere');
   for (let i = 0; i < 35; i++) d.create('Task', '!task');
   const last = d.create('Last', 'Third?');
-  const api = d.api(alice), get = api.get;
+  const api = d.api(alice); const get = api.get;
   const metadata: string[] = [];
-  let active = 0, peak = 0, calls = 0;
+  let active = 0; let peak = 0; let calls = 0;
   api.get = async (route, options) => {
     if (!route.endsWith('/messages')) {
       if (route.startsWith('/channels/') && route !== Routes.channel(forum)) metadata.push(route);
@@ -267,7 +267,7 @@ test('discovery reads histories in bounded groups and sends only fresh questions
     expect(prompt.endsWith(['First?', 'Second?', 'Third?'][calls++]!)).toBe(true);
     if (calls === 1) {
       expect(d.reads.has(edited)).toBe(true);
-      d.beforeRead.set(revoked, () => { throw Object.assign(Error('Denied'), { status: 403 }); });
+      d.beforeRead.set(revoked, () => { throw Object.assign(new Error('Denied'), { status: 403 }); });
       d.posts.get(edited)!.messages[0]!.content = 'Second?';
       d.send(settled, alice, 'Done', { message_reference: { message_id: settled } });
     }
@@ -287,7 +287,7 @@ test('the first answer needs no lookahead and a failed earlier read prevents jum
   const next = d.create('Next', 'Hello');
   const offline = d.create('Offline', 'Second');
   d.create('Later', 'Third');
-  d.beforeRead.set(offline, () => { throw Error('Unavailable'); });
+  d.beforeRead.set(offline, () => { throw new Error('Unavailable'); });
   const args = [...listen, '--after', after, '--limit', '1'];
   const agent = await d.open(alice);
   expect(await forumCommand(agent, args, async () => 'Hi')).toMatchObject({ receipts: [{ post: next }] });
@@ -303,7 +303,7 @@ test('the listener checks once for a quick follow-up then returns to idle pollin
     delays.push(ms);
     if (delays.length === 1) d.send(post, owner, 'Lighter?');
     if (delays.length === 4) d.send(post, owner, 'Thanks');
-    if (delays.length > 4) throw Error('Extra poll');
+    if (delays.length > 4) throw new Error('Extra poll');
   };
   const options = { post, actors: new Set([owner]), bot: false, harness: 'codex' as const, limit: 3, seconds: 30 };
   const result = await listenForum(await d.open(alice), options, async () => 'Aqua', pause);
@@ -445,7 +445,7 @@ test('native author and review questions keep their role, patch evidence and exa
       return JSON.stringify({files:[{path:'receipt.txt',text:'Aqua\n'}]});
     });
     const pending = (await d.run(bob,'show',post)).review;
-    if (!pending) throw Error('Missing submission');
+    if (!pending) throw new Error('Missing submission');
     await forumCommand(await d.open(bob),review,ask);
     const blocked = await d.run(alice,'show',post);
     expect(blocked).toMatchObject({state:'blocked',review:pending});

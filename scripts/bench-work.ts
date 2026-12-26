@@ -31,13 +31,13 @@ const median = (samples: Sample[]) => samples.toSorted((a, b) => a.ms - b.ms)[Ma
 
 await measure(1, 1);
 for (const count of [1, 8, 64]) {
-  const before: Sample[] = [], after: Sample[] = [];
+  const before: Sample[] = []; const after: Sample[] = [];
   for (let i = 0; i < 5; i++) {
     if (i % 2 === 0) before.push(await measure(count, 1));
     after.push(await measure(count, count));
     if (i % 2 !== 0) before.push(await measure(count, 1));
   }
-  const perFile = median(before), batched = median(after);
+  const perFile = median(before); const batched = median(after);
   for (const result of [...before, ...after]) assert.equal(result.sha256, perFile.sha256);
   console.log(JSON.stringify({ count, pairs: before.length, perFile, batched, speedup: perFile.ms / batched.ms }));
 }

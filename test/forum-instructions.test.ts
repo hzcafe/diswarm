@@ -5,7 +5,7 @@ import { alice, bob, other, owner } from './fixtures/forum.js';
 import { briefFixture } from './fixtures/forum-brief.js';
 
 const patch = JSON.stringify({ files:[{ path:'receipt.txt', text:'Aqua\n' }] });
-const never = async () => { throw Error('Unexpected review turn'); };
+const never = async () => { throw new Error('Unexpected review turn'); };
 const stale = 'guidance differs';
 
 test('review follows the original instructions and title while later clarifications remain visible', async () => {

@@ -91,7 +91,7 @@ test('every configuration example in the docs is a valid configuration', async (
       const file = join(dir, 'config.json');
       writeFileSync(file, json);
       // `readConfig` throws with the offending key; name the document so the failure is actionable.
-      await readConfig(file).catch(error => { throw Error(path + ': ' + (error instanceof Error ? error.message : error)); });
+      await readConfig(file).catch(error => { throw new Error(path + ': ' + (error instanceof Error ? error.message : error)); });
     }
     writeFileSync(join(dir, 'example.json'), text('diswarm.config.example.json').replace(/"YOUR_[A-Z_]+"/g, '"100000000000000001"').replace('"/absolute/path/to/your/project"', JSON.stringify(dir)));
     await readConfig(join(dir, 'example.json'));

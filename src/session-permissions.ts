@@ -47,7 +47,7 @@ export function codexPermissions(settings: CodexPermissions) {
 export function grantNotice(host: string[], session: string[]) {
   const rules = [...host, ...session];
   if (rules.some(rule => ['Bash', 'Bash(*)', 'Bash(:*)'].includes(rule)))
-    return '**All Bash commands** are on the allowlist and may run without a prompt.';
+    {return '**All Bash commands** are on the allowlist and may run without a prompt.';}
   return rules.length ? 'Preapproved tools may run without a prompt.' : '';
 }
 

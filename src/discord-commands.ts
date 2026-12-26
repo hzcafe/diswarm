@@ -257,7 +257,7 @@ export function diswarmCommand(config: Config, db: Database) {
   const task = new SlashCommandSubcommandGroupBuilder().setName('task').setDescription('Manage tasks');
   command.addSubcommandGroup(addCommands(task, taskCommands, { notes: config.boardNotes !== false }));
   if (config.swarm || hasTable(db, 'board_runs'))
-    command.addSubcommandGroup(runCommands(new SlashCommandSubcommandGroupBuilder()));
+    {command.addSubcommandGroup(runCommands(new SlashCommandSubcommandGroupBuilder()));}
   const operators = !!config.boardOperatorUserIds?.length;
   command.addSubcommandGroup(addCommands(decisionCommands(), boardCommands, {
     files: !!config.boardFileQuotaBytes && (config.artifacts ?? defaultArtifacts).enabled,

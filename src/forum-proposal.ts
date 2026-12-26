@@ -19,19 +19,19 @@ export const declined = '**Draft unavailable** · No tasks created. Start a new 
 
 function original(root: ForumMessage) {
   if (root.author.bot || root.webhook_id || root.edited_timestamp || root.message_reference ||
-      root.attachments.length || root.components.length) throw Error(changed);
+      root.attachments.length || root.components.length) throw new Error(changed);
 }
 
 function scope(kind?: string, value?: string) {
   if (!kind) return {};
-  if (!value || !(kind === 'at' ? gitCommit : projectName).test(value)) throw Error(changed);
+  if (!value || !(kind === 'at' ? gitCommit : projectName).test(value)) throw new Error(changed);
   return kind === 'at' ? { base:value } : { project:value };
 }
 
 function options(value = '') {
   const keys = ['guidance','usage','follow-ups','controls','pause','pin'];
   const selected = new Set(value.split(' and '));
-  if (keys.filter(key=>selected.has(key)).join(' and ')!==value) throw Error(changed);
+  if (keys.filter(key=>selected.has(key)).join(' and ')!==value) throw new Error(changed);
   return { pin:selected.has('pin'), guidance:selected.has('guidance'), usage:selected.has('usage'), additions:selected.has('follow-ups'), manage:selected.has('controls'), pausable:selected.has('pause') };
 }
 
@@ -39,17 +39,17 @@ function document(root: ForumMessage) {
   original(root);
   const [first, ...lines] = root.content.trim().split('\n');
   const match = header.exec(first?.trim() ?? '');
-  if (!match) throw Error(changed);
+  if (!match) throw new Error(changed);
   const publisher = discordId(mention.exec(match[1] ?? '')?.[1]);
   const body = lines.join('\n').trim();
-  if (!body) throw Error(changed);
+  if (!body) throw new Error(changed);
   return { publisher, roster:match[6], minutes:planMinutes(match[4]), ...options(match[5]), ...scope(match[2], match[3]), body };
 }
 
 function direct(view: Discussion, bot: string, target: string) {
   const matches = view.messages.filter(m => m.author.id === bot && !m.webhook_id && references(m, view.thread, target));
   const [reply] = matches;
-  if (matches.length > 1 || (reply && (!reply.author.bot || reply.edited_timestamp || reply.attachments.length || reply.components.length))) throw Error(changed);
+  if (matches.length > 1 || (reply && (!reply.author.bot || reply.edited_timestamp || reply.attachments.length || reply.components.length))) throw new Error(changed);
   return reply;
 }
 
@@ -66,31 +66,31 @@ function published(view: Discussion, publisher: string, confirmation: string, pi
   const [link, footer] = reply.content.split('\n');
   const [plan,release] = (link ?? '').slice(prefix.length).split('/');
   const projectBase = pin ? footer?.split('`')[1] : undefined;
-  if (pin && !projectBase) throw Error(changed);
-  if (reply.content !== prefix + discordId(plan) + '/' + discordId(release) + projectBaseLine(projectBase)) throw Error(changed);
+  if (pin && !projectBase) throw new Error(changed);
+  if (reply.content !== prefix + discordId(plan) + '/' + discordId(release) + projectBaseLine(projectBase)) throw new Error(changed);
   return { plan:discordId(plan), release:discordId(release), receipt:reply.id, ...projectBase && {projectBase} };
 }
 
 function starter(view: Discussion, from: string) {
   const { thread, messages } = view;
   const root = messages[0];
-  if (!root || root.id !== thread.id || thread.owner_id !== from || root.author.id !== from) throw Error(changed);
-  if (messages.slice(1).some(m => m.author.id === from && controlText(m.content))) throw Error(changed);
+  if (!root || root.id !== thread.id || thread.owner_id !== from || root.author.id !== from) throw new Error(changed);
+  if (messages.slice(1).some(m => m.author.id === from && controlText(m.content))) throw new Error(changed);
   return root;
 }
 
 function active(view: Discussion) {
   const meta = view.thread.thread_metadata;
-  if (meta?.archived || meta?.locked) throw Error(changed);
+  if (meta?.archived || meta?.locked) throw new Error(changed);
 }
 
 function context(view: Discussion, { from, via }: Route) {
   const { thread } = view;
   const root = starter(view, from);
   const { publisher, project, base, body, guidance, usage, additions, manage, pausable, pin, minutes, roster } = document(root);
-  if (pin && !project) throw Error(changed);
+  if (pin && !project) throw new Error(changed);
   const team = parseTeam(roster,[from,via,publisher]);
-  if (team && (project || base) && !team.reviewers.length) throw Error(changed);
+  if (team && (project || base) && !team.reviewers.length) throw new Error(changed);
   const forum = discordId(thread.parent_id ?? undefined);
   const identity = [thread.guild_id, forum, thread.id, root.content, publisher, via, from];
   return { publisher, project, base, body, guidance, usage, additions, manage, pausable, pin, minutes, team, forum, identity, source:thread.id, from, via };
@@ -108,7 +108,7 @@ function management(ctx:Context, reply?:ForumMessage):Management {
 function preparePlan(ctx: Context, rows: unknown, stopVia?: string, grant:{manage?:Management;projectBase?:string}={}) {
   const { publisher, forum, from, via, project, base, source } = ctx;
   const plan = prepare({ me:publisher, forum }, rows, { stopVia, projectBase:grant.projectBase, team:ctx.team, manage:grant.manage ?? management(ctx), pausable:ctx.pausable, additions:ctx.additions, minutes:ctx.minutes, usage:ctx.usage, guidance:ctx.guidance, via, inbox:from, operator:from, project, base, request:'discord-' + source });
-  if (plan.external.size) throw Error('Use keys in this plan for prerequisites.');
+  if (plan.external.size) throw new Error('Use keys in this plan for prerequisites.');
   return plan;
 }
 
@@ -144,12 +144,12 @@ function publication(view: Discussion, ctx: Context, rows: unknown, draft?: Foru
   const manage = management(ctx,reply);
   const bind = (projectBase?:string)=>preparePlan(ctx,rows,stopVia,{manage,projectBase});
   const plan = bind();
-  if (draft && formatDraft(plan, rows) !== draft.content) throw Error(changed);
+  if (draft && formatDraft(plan, rows) !== draft.content) throw new Error(changed);
   const digest = sha256Json([...identity, ...draftIdentity(draft), plan.digest]);
   const usage = usageLine(ctx.usage);
   const grant = ctx.guidance ? '\n-# Guidance for the next pickup via <@' + via + '>' : '';
   const content = publicationHeading + '<@' + from + '> confirmed ' + plan.steps.length + ' tasks for <@' + publisher + '>.' + relay + grant + usage + additionsLine(ctx.additions) + managementLine(manage) + pauseLine(ctx.pausable) + teamLine(ctx.team) + deadlineLine(ctx.minutes) + pinLine(ctx.pin) + '\n-# SHA-256 ' + digest;
-  if (reply && reply.content !== content) throw Error(changed);
+  if (reply && reply.content !== content) throw new Error(changed);
   const result = reply && published(view, publisher, reply.id, ctx.pin);
   const report = () => direct(view, publisher, source);
   const replies = (targetId:string) => view.messages.filter(m=>m.author.id!==publisher && m.author.id!==via &&
@@ -164,7 +164,7 @@ function parse(body: string): unknown {
 export function draftPreview(plan: ReturnType<typeof prepare>) {
   return plan.order.map(i => {
     const row = plan.steps[i];
-    if (!row?.key || row.for !== undefined) throw Error(changed);
+    if (!row?.key || row.for !== undefined) throw new Error(changed);
     const after = row.needs.length ? ' · after ' + row.needs.map(k => '`' + k + '`').join(', ') : '';
     const kind = plan.kinds[i] === 'code' ? 'Code' : 'Text';
     return '`' + row.key + '` · ' + kind + after + '\n' + fence + '\n' + row.title + '\n' + row.text + '\n' + fence;
@@ -172,10 +172,10 @@ export function draftPreview(plan: ReturnType<typeof prepare>) {
 }
 
 function formatDraft(plan: ReturnType<typeof prepare>, rows: unknown) {
-  if (draftPreview(plan).length > 1600) throw Error(changed);
+  if (draftPreview(plan).length > 1600) throw new Error(changed);
   const json = JSON.stringify(rows);
   const content = heading + json + '\n' + fence;
-  if (content.length > 2000 || json.includes(fence)) throw Error(changed);
+  if (content.length > 2000 || json.includes(fence)) throw new Error(changed);
   return content;
 }
 
@@ -209,9 +209,9 @@ function requests(view: Discussion, ctx: Context) {
   const digest = sha256Json(['draft', ...identity]);
   const content = '**Draft requested** · <@' + from + '> asked <@' + publisher + '> for a plan. Reply `!stop` here to withdraw before confirmation.\n-# SHA-256 ' + digest;
   const ask = direct(view, via, source);
-  if (ask && ask.content !== content) throw Error(changed);
+  if (ask && ask.content !== content) throw new Error(changed);
   const draft = ask && direct(view, publisher, ask.id);
-  if (orphaned(view, ctx, draft)) throw Error(changed);
+  if (orphaned(view, ctx, draft)) throw new Error(changed);
   const confirmation = draft && direct(view, via, draft.id);
   const cancelled = !!ask && stopped(view, from, ask.id, confirmation?.id);
   return { ...ctx, target:source, digest, content, confirmation:ask?.id, cancelled, declined:draft?.content === declined, draft };
@@ -243,7 +243,7 @@ export function proposal(view:Discussion, route:Route) {
 
 export function planRequest(view: Discussion, route: Route) {
   const request = proposal(view, route);
-  if (!('plan' in request)) throw Error(changed);
+  if (!('plan' in request)) throw new Error(changed);
   return request;
 }
 

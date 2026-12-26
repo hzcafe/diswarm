@@ -52,7 +52,7 @@ const channelFor = (forum: string) => 'tasks/' + forum;
 
 export function sourceState(db: Database, forum: string) {
   if (db.query<{ quick_check: string }, []>('PRAGMA quick_check').get()?.quick_check !== 'ok')
-    throw new Error('Source database integrity check failed.');
+    {throw new Error('Source database integrity check failed.');}
   if (!hasTable(db, 'board_tasks') || !hasTable(db, 'board_events')) throw new Error('No task board in this backup.');
   const active =
     hasTable(db, 'board_workers') &&
@@ -70,7 +70,7 @@ export function sourceState(db: Database, forum: string) {
     const task = JSON.parse(view) as Task;
     if (task.id !== id) throw new Error('Invalid task projection.');
     if (task.state === 'claimed')
-      throw new Error('Drain active claims and workers on the source before taking a new backup.');
+      {throw new Error('Drain active claims and workers on the source before taking a new backup.');}
     tasks.set(id, task);
     record(task);
   }
@@ -84,7 +84,7 @@ export function sourceState(db: Database, forum: string) {
     ? db.query<{agent:string;owner:string},string[]>('SELECT agent,owner FROM board_native_enrollments WHERE forum=? AND ticket=?')
         .all(forum,ticket.ticket).map(row=>[row.agent,row.owner] as const) : []);
   if (hasTable(db, 'board_agents'))
-    for (const row of db
+    {for (const row of db
       .query<
         { agent: string; owner: string },
         [string]
@@ -95,12 +95,12 @@ export function sourceState(db: Database, forum: string) {
       if (owner === undefined) record(row);
       else if (owner === row.owner) additions.delete(row.agent);
       else throw new Error('A native enrollment has a different owner.');
-    }
-  let events = 0,
-    cursor = 0,
-    receipts = 0;
-  const lastActor = new Map<string, string>(),
-    projected = new Map<string, ReturnType<typeof foldBoardTask>>();
+    }}
+  let events = 0;
+    let cursor = 0;
+    let receipts = 0;
+  const lastActor = new Map<string, string>();
+    const projected = new Map<string, ReturnType<typeof foldBoardTask>>();
   if(additions.size)throw new Error('A recorded native enrollment is absent.');
   record('history');
   for (const row of db
@@ -112,14 +112,14 @@ export function sourceState(db: Database, forum: string) {
     events++;
     const fact = JSON.parse(row.fact);
     if (fact.type === 'message.posted' && projected.has(row.root))
-      throw new Error('Duplicate task root in the source history.');
+      {throw new Error('Duplicate task root in the source history.');}
     projected.set(row.root, foldBoardTask(projected.get(row.root), row, fact));
     if (['task.failed', 'task.completed', 'task.blocked'].includes(fact.type)) lastActor.set(row.root, row.actor);
   }
   for (const [id, task] of tasks) {
     const rebuilt = projected.get(id);
     if (!rebuilt || !isDeepStrictEqual(JSON.parse(JSON.stringify(rebuilt)), task))
-      throw new Error('The task projection differs from its history for ' + id + '.');
+      {throw new Error('The task projection differs from its history for ' + id + '.');}
   }
   record('requests');
   for (const row of db
@@ -179,13 +179,13 @@ async function importTasks(authority: BoardAuthority, source: Source) {
   }
   // Install all edges while the roots are open, including edges whose prerequisite was later canceled.
   for (const task of order)
-    if (task.needs.length)
-      await api(authority, { actor: task.owner }, '/tasks/' + refs.get(task.id) + '/needs', {
+    {if (task.needs.length)
+      {await api(authority, { actor: task.owner }, '/tasks/' + refs.get(task.id) + '/needs', {
         needs: task.needs.map((id) => refs.get(id))
-      });
+      });}}
   for (const task of order) {
-    const owner = { actor: task.owner },
-      path = '/tasks/' + refs.get(task.id);
+    const owner = { actor: task.owner };
+      const path = '/tasks/' + refs.get(task.id);
     const actor = source.lastActor.get(task.id) ?? task.owner;
     const worker = actor === task.owner && actor !== task.assignee
       ? owner
@@ -201,14 +201,14 @@ async function importTasks(authority: BoardAuthority, source: Source) {
     }
     const proof = claim ? { epoch: claim.epoch, token: claim.token } : {};
     if (task.state === 'completed')
-      await api(authority, worker, path + '/complete', { ...proof, result: task.result ?? '' });
+      {await api(authority, worker, path + '/complete', { ...proof, result: task.result ?? '' });}
     else if (task.state === 'failed') await api(authority, worker, path + '/fail', { ...proof, reason: task.reason });
     else if (task.state === 'blocked')
-      await api(authority, task.ownerHold ? owner : worker, path + '/block', {
+      {await api(authority, task.ownerHold ? owner : worker, path + '/block', {
         ...proof,
         reason: task.question,
         kind: task.holdKind
-      });
+      });}
     else if (task.state === 'canceled') await api(authority, owner, path + '/cancel', { reason: task.reason });
   }
 }
@@ -229,7 +229,7 @@ export function matchesTaskContent(
     (native.blocked?.kind ?? null) === (task.state === 'blocked' ? (task.holdKind ?? null) : null);
 }
 
-type TaskPage = { tasks: { message: MessageView }[]; cursor: string };
+type TaskPage = { tasks: Array<{ message: MessageView }>; cursor: string };
 export async function readTaskListing(
   channel: string,
   read: (path: string) => Promise<TaskPage>,
@@ -274,7 +274,7 @@ async function verifyTasks(authority: BoardAuthority, source: Source) {
       root.task.epoch > task.epoch ||
       !isDeepStrictEqual([...root.task.needs].sort(), task.needs.map((id) => refs.get(id)!.id).sort())
     )
-      throw new Error('Native read-back differs from original task ' + task.id + ' (' + task.state + ').');
+      {throw new Error('Native read-back differs from original task ' + task.id + ' (' + task.state + ').');}
     return { source: task.id, upstream: root.id, sourceEpoch: task.epoch, upstreamEpoch: root.task.epoch };
   });
 }
@@ -292,10 +292,10 @@ export function publicationSignature(secret: string, report: StageReport, bindin
 }
 
 export async function readSignedTaskStage(stage: string, forum: string, secret: string) {
-  const manifest = join(stage, 'manifest.json'),
-    certificate = join(stage, 'publication.json');
+  const manifest = join(stage, 'manifest.json');
+    const certificate = join(stage, 'publication.json');
   if (!(await lstat(manifest)).isFile() || !(await lstat(certificate)).isFile())
-    throw new Error('Invalid signed task stage.');
+    {throw new Error('Invalid signed task stage.');}
   const report = JSON.parse(await readFile(manifest, 'utf8')) as StageReport;
   const { signature, bindings } = JSON.parse(await readFile(certificate, 'utf8')) as {
     signature: string;
@@ -311,7 +311,7 @@ export async function readSignedTaskStage(stage: string, forum: string, secret: 
     !/^[a-f0-9]{64}$/.test(signature) ||
     !timingSafeEqual(Buffer.from(signature, 'hex'), Buffer.from(publicationSignature(secret, report, bindings), 'hex'))
   )
-    throw new Error('The signed native stage audience is unavailable for this forum.');
+    {throw new Error('The signed native stage audience is unavailable for this forum.');}
   return { report, bindings };
 }
 
@@ -346,7 +346,7 @@ export async function verifyTaskStage(
   signingKey: string | undefined
 ) {
   if (!(await lstat(location)).isDirectory() || !(await lstat(join(location, 'manifest.json'))).isFile())
-    throw new Error('Invalid staged authority directory.');
+    {throw new Error('Invalid staged authority directory.');}
   const saved = JSON.parse(await readFile(join(location, 'manifest.json'), 'utf8'));
   if (saved.sourceDigest !== source.sourceDigest) throw new Error('Staged source fingerprint changed.');
   const check = await mkdtemp(join(scratch, 'verification-'));
@@ -369,9 +369,9 @@ export async function stageBoardTasks(backup: string, forum: string, output: str
   else await copyBoardDatabase(sourceDir, scratch.path);
   using db = new Database(registryPath(scratch.path), { readonly: true, strict: true });
   if (mode === 'live' && transferred(writerHandoff(db, forum)))
-    throw new Error('This forum has transferred its writer. Use the managed stage and seal-native for recovery.');
-  const source = sourceState(db, forum),
-    plan = discussionPlan(db, source);
+    {throw new Error('This forum has transferred its writer. Use the managed stage and seal-native for recovery.');}
+  const source = sourceState(db, forum);
+    const plan = discussionPlan(db, source);
   const signingKey = stageSigningKey(db, forum);
   const digest = sha256Json([source.sourceDigest, plan.fingerprint, signingKey ? 'publication-v1' : null]);
   const directory = join(parent, 'task-board-v3-' + forum + '-' + digest);

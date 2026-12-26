@@ -10,9 +10,9 @@ import { alice, bob, forum, other, owner, publisher } from '../test/fixtures/for
 import { reviewFixture } from '../test/fixtures/forum-review.js';
 
 type Fixture = ReturnType<typeof reviewFixture>;
-const tasks = 25, workers = 40;
+const tasks = 25; const workers = 40;
 const identity = (n: number) => String(200000000000000000n + BigInt(n));
-const stop = async (): Promise<string> => { throw Error('Unexpected inference'); };
+const stop = async (): Promise<string> => { throw new Error('Unexpected inference'); };
 
 function group(d: Fixture, index: number, assigned: boolean) {
   const start = index * workers;
@@ -21,16 +21,16 @@ function group(d: Fixture, index: number, assigned: boolean) {
   const messages = d.posts.get(post)!.messages;
   const scope = ['--ready', '--from', owner, '--base', d.base, '--post', post];
   const work = ['work', 'codex', ...scope, '--request', 'color', '--reviewer', bob, '--path', 'receipt.txt', ...d.repo];
-  const ready = Promise.withResolvers<void>(), answered = Promise.withResolvers<void>();
+  const ready = Promise.withResolvers<void>(); const answered = Promise.withResolvers<void>();
   const startWrites = Promise.withResolvers<void>();
   let pending = 0;
-  const written: string[] = [], models: string[] = [];
+  const written: string[] = []; const models: string[] = [];
   const color = 'aqua-' + index;
   const expected = assigned ? 1 : workers;
 
   // Force the worst ordering. Everybody sees the open task. The losers see the winner's work already answered.
   async function connect(id: string) {
-    const api = d.api(id), send = api.post;
+    const api = d.api(id); const send = api.post;
     api.post = async (path, options) => {
       assert.equal(path, Routes.channelMessages(post));
       if (!written.length) {
@@ -50,7 +50,7 @@ function group(d: Fixture, index: number, assigned: boolean) {
       if (message.content.startsWith('!block ')) {
         d.send(post, owner, '!clarify ' + color, { message_reference: { channel_id: post, message_id: message.id } });
         answered.resolve();
-        throw Error('Lost question response');
+        throw new Error('Lost question response');
       }
       return result;
     };
@@ -103,7 +103,7 @@ async function exercise(assigned: boolean) {
   const d = reviewFixture();
   try {
     const outside = d.create('Unrelated', '!task at ' + d.base);
-    d.beforeRead.set(outside, () => { throw Error('Opened an unrelated history'); });
+    d.beforeRead.set(outside, () => { throw new Error('Opened an unrelated history'); });
     const groups = Array.from({ length: tasks }, (_, i) => group(d, i, assigned));
     const started = performance.now();
     const winners = await Promise.all(groups.map(async g => {
@@ -129,7 +129,7 @@ async function exercise(assigned: boolean) {
 const resultText = (i: number) => 'Long ' + i + '\n' + 'line.\n'.repeat(450) + 'tail-' + i;
 
 async function writing(d: Fixture) {
-  const count = 100, lanes = 10, completed = 37;
+  const count = 100; const lanes = 10; const completed = 37;
   const steps = Array.from({ length:count }, (_, i) => ({ key:'t'+i, text:'Task'+i, title:'Task'+i,
     needs:i < lanes ? [] : ['t'+(i-lanes)] })).toReversed();
   const path = join(d.dir,'plan.json');
@@ -139,18 +139,18 @@ async function writing(d: Fixture) {
   const neighbors = Array.from({ length:1000 }, (_,i) => d.create('outside'+i,'!task',i%2 ? other : publisher));
   d.reads.clear();
   const args = ['work','codex','--text','--ready','--from',publisher,'--plan',release.plan,'--request','batch','--limit',String(count)];
-  let writes = 0, checks = 0, interrupted: number | undefined;
+  let writes = 0; let checks = 0; let interrupted: number | undefined;
   const answer = async (_: string, prompt: string) => {
     const { title, prerequisiteResults } = JSON.parse(prompt.split('\n').at(-1)!);
     const index = Number(title.slice(4));
     assert(Number.isSafeInteger(index));
     if (writes === completed && interrupted === undefined) {
       interrupted = index;
-      throw Error('Scripted interruption');
+      throw new Error('Scripted interruption');
     }
     if (writes === completed) assert.equal(index,interrupted);
     if (index >= lanes) {
-      const rows: { task:string; result:string }[] = prerequisiteResults;
+      const rows: Array<{ task:string; result:string }> = prerequisiteResults;
       assert.equal(rows.find(p => p.task !== release.plan)?.result,resultText(index-lanes));
       checks++;
     }

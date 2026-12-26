@@ -24,7 +24,7 @@ function trusted(scope:JoinScope) {
 }
 
 function destination(site:Site, request:ReturnType<typeof planRequest>) {
-  if (!request.result) throw Error(invalid);
+  if (!request.result) throw new Error(invalid);
   const scope = { from:request.from, via:request.via, publisher:request.publisher, post:request.source, receipt:request.result.receipt };
   return link(site,scope)+trusted(scope);
 }
@@ -36,24 +36,24 @@ export function invitation(site:Site, request:ReturnType<typeof planRequest>) {
 export function joinScope(agent:ForumAgent, url:string, values:Options):JoinScope {
   const parsed = pattern.exec(url);
   if (values.from?.length!==1 || values.after!==undefined || values.post!==undefined ||
-      !parsed || parsed[1]!==agent.guild) throw Error(invalid);
-  const from = discordId(values.from[0]), via = discordId(values.via), publisher = discordId(values.publisher);
-  if (new Set([from,via,publisher,agent.me]).size!==4) throw Error('Join with a separate worker bot.');
+      !parsed || parsed[1]!==agent.guild) throw new Error(invalid);
+  const from = discordId(values.from[0]); const via = discordId(values.via); const publisher = discordId(values.publisher);
+  if (new Set([from,via,publisher,agent.me]).size!==4) throw new Error('Join with a separate worker bot.');
   return { from,via,publisher,post:discordId(parsed[2]),receipt:discordId(parsed[3]) };
 }
 
 export async function joinedProposal(agent:ForumAgent, scope:JoinScope) {
   for await (const request of agent.requests(scope)) {
     if ('plan' in request && request.result?.receipt===scope.receipt)
-      return { ...request, result:request.result };
+      {return { ...request, result:request.result };}
   }
-  throw Error(invalid);
+  throw new Error(invalid);
 }
 
 type Proposal = Awaited<ReturnType<typeof joinedProposal>>;
 
 function membership({team}:Proposal, bot:string) {
-  if (team && !team.workers.includes(bot) && !team.reviewers.includes(bot)) throw Error('This bot is outside the confirmed team.');
+  if (team && !team.workers.includes(bot) && !team.reviewers.includes(bot)) throw new Error('This bot is outside the confirmed team.');
   return team;
 }
 
@@ -119,9 +119,9 @@ export async function readJoined(agent:ForumAgent, scope:JoinScope) {
   const source = await agent.snapshot(id=>id!==scope.post)(scope.post);
   const fresh = planRequest(source,scope);
   if (fresh.publisher!==scope.publisher || fresh.digest!==request.digest || fresh.confirmation!==request.confirmation ||
-      !sameRelease(fresh.result,request.result)) throw Error(invalid);
+      !sameRelease(fresh.result,request.result)) throw new Error(invalid);
   const report = reportReceipt(agent,fresh,result);
-  if (report && 'invalid' in report) throw Error(invalid);
+  if (report && 'invalid' in report) throw new Error(invalid);
   return {request,result,team,plan,release,source,report};
 }
 
@@ -139,7 +139,7 @@ function checkCommands(agent:ForumAgent, joined:Joined) {
   const start = 'diswarm agent check-plan --join '+destination(agent,request)+sourceArgs(request);
   const end = ' --check FILE --sha256 HASH';
   if (report?.combined && reviewers(result.views).has(agent.me))
-    return {checkPlan:start+' --version '+report.combined+end};
+    {return {checkPlan:start+' --version '+report.combined+end};}
   if (!report && canWaitForReport(agent,joined)) return {checkOnReport:start+' --on-report'+end};
   return {};
 }

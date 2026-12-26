@@ -4,9 +4,9 @@ import { join } from 'node:path';
 import { alice, bob, config, fixture, forum } from './board-navigation-fixture.js';
 import { chatDevice } from '../scripts/swarm-chat-fixture.js';
 import { interactDirectMessages } from '../src/discord-direct-messages.js';
-const carol = '333333333333333333',
-  admin = '444444444444444444',
-  outsider = '555555555555555555';
+const carol = '333333333333333333';
+  const admin = '444444444444444444';
+  const outsider = '555555555555555555';
 const opts = {
   boardDirectMessages: true,
   boardOperatorUserIds: [admin],
@@ -16,8 +16,8 @@ const human = (id: string) => 'discord:' + id;
 test('two members open one pair on Discord, see their readers and mark through the displayed page across devices', async () => {
   const f = fixture(undefined, opts);
   const phone = (id: string) => chatDevice((i) => interactDirectMessages(i, f.board), config.guildId, forum, '81', id);
-  const a = phone(alice),
-    b = phone(bob);
+  const a = phone(alice);
+    const b = phone(bob);
   try {
     const buttons = await a({ command: 'dm' });
     const contacts = await a({ button: buttons.control('Start conversation') });
@@ -34,7 +34,7 @@ test('two members open one pair on Discord, see their readers and mark through t
     expect(incoming.content).toContain('1 unread');
     const d = f.board.directMessages!;
     const pair = await d.open({ member: bob }, human(alice));
-    if (pair.kind !== 'dm') throw Error('Missing pair');
+    if (pair.kind !== 'dm') throw new Error('Missing pair');
     const view = await d.view({ member: alice }, pair.id);
     await d.send({ member: alice }, pair.id, view.version, 'later', 'After the page opened', 1);
     await f.restart();
@@ -83,19 +83,19 @@ test('a conversation with a hundred operators fits one Discord message and pages
 }, 20000);
 
 test('peer messaging uses enrolled workers, current owner consent and read-only observation without opening the owner chat', async () => {
-  const f = fixture(undefined, opts),
-    key = join(f.dir, 'peer.key');
+  const f = fixture(undefined, opts);
+    const key = join(f.dir, 'peer.key');
   const cli = credentialCommands(f.run, key, 'dm');
   try {
-    const { agent } = await f.run('pair', alice, 'reviewer', '--credential-file', key),
-      id = 'agent:' + agent;
+    const { agent } = await f.run('pair', alice, 'reviewer', '--credential-file', key);
+      const id = 'agent:' + agent;
     const d = () => f.board.directMessages!;
     const phone = chatDevice((i) => interactDirectMessages(i, f.board), config.guildId, forum, '81', alice);
     const settings = await phone({ command: 'dm', strings: { 'agent-access': agent } });
     await expect(cli('open', human(bob))).rejects.toThrow();
     await phone({ button: settings.control('Enable peer messaging') });
-    const pair = await cli('open', human(bob)),
-      rev = (await cli('read', pair.id)).version;
+    const pair = await cli('open', human(bob));
+      const rev = (await cli('read', pair.id)).version;
     const send = () => cli('send', pair.id, rev, 'Reviewed patch', '--request-id', 'same');
     expect(await Promise.all([send(), send()])).toEqual([{ position: 1 }, { position: 1 }]);
     await expect(cli('send', pair.id, rev, 'Other patch', '--request-id', 'same')).rejects.toThrow('different message');
@@ -164,9 +164,9 @@ test('the pilot sends the reviewed binary once, downloads it privately from Disc
 }, 20000);
 
 test('Activity clears only the captured incoming DMs with the same audience, and a held agent wait wakes on a reply or withdrawn consent', async () => {
-  const f = fixture(undefined, opts),
-    key = join(f.dir, 'a.key'),
-    dm = f.board.directMessages!;
+  const f = fixture(undefined, opts);
+    const key = join(f.dir, 'a.key');
+    const dm = f.board.directMessages!;
   try {
     const { agent } = await f.run('pair', alice, 'reader', '--credential-file', key);
     await dm.permission(alice, agent, { expected: 0, enabled: true, request: 'yes' });
@@ -193,7 +193,7 @@ test('Activity clears only the captured incoming DMs with the same audience, and
         if ((await f.run('health')).host.waits > 0) return;
         await Bun.sleep(10);
       }
-      throw Error('No held DM wait');
+      throw new Error('No held DM wait');
     }
     await held();
     await dm.send({ member: bob }, id, version, 'respond', 'Reply to writer');
@@ -247,9 +247,9 @@ test('mobile upload needs a private audience preview and a second tap, and prese
     expect(Buffer.from(opened.files[0].attachment)).toEqual(Buffer.from([1, 0, 255]));
     await phone({ button: preview.control('Share fixture.png') });
     expect(reads).toBe(1);
-    const d = f.board.directMessages!,
-      p = await d.open({ member: bob }, human(alice));
-    if (p.kind !== 'dm') throw Error('Expected pair');
+    const d = f.board.directMessages!;
+      const p = await d.open({ member: bob }, human(alice));
+    if (p.kind !== 'dm') throw new Error('Expected pair');
     expect((await d.view({ member: bob }, p.id)).items).toHaveLength(1);
     f.access(async (id) => id !== alice);
     const declined = await phone({ button: sent.control('File #1 · fixture.png') });
@@ -265,15 +265,15 @@ test('a file above the command socket limit transfers intact, an existing output
   const { readFile, writeFile } = await import('node:fs/promises');
   const { socketPath } = await import('../src/board-service.js');
   try {
-    const key = join(f.dir, 'large.key'),
-      { agent } = await f.run('pair', alice, 'writer', '--credential-file', key);
+    const key = join(f.dir, 'large.key');
+      const { agent } = await f.run('pair', alice, 'writer', '--credential-file', key);
     await f.board.directMessages!.permission(alice, agent, { expected: 0, enabled: true, request: 'enable' });
     const cli = credentialCommands(f.run, key, 'dm');
-    const { id } = await cli('open', human(bob)),
-      view = await cli('read', id);
-    const input = join(f.dir, 'large.bin'),
-      output = join(f.dir, 'copy.bin'),
-      bytes = Buffer.alloc(4 * 1024 * 1024 + 17, 0x82);
+    const { id } = await cli('open', human(bob));
+      const view = await cli('read', id);
+    const input = join(f.dir, 'large.bin');
+      const output = join(f.dir, 'copy.bin');
+      const bytes = Buffer.alloc(4 * 1024 * 1024 + 17, 0x82);
     await writeFile(input, bytes);
     await cli('send', id, view.version, 'File', '--file', input);
     expect((await cli('file', id, '1', '--output', output)).bytes).toBe(bytes.length);
@@ -306,14 +306,14 @@ test('a file above the command socket limit transfers intact, an existing output
 }, 20000);
 
 test('a returning operator is disclosed before a send, and a consent change during an upload leaves no post or blob', async () => {
-  const f = fixture(undefined, opts),
-    dm = f.board.directMessages!;
+  const f = fixture(undefined, opts);
+    const dm = f.board.directMessages!;
   try {
-    const key = join(f.dir, 'worker.key'),
-      { agent } = await f.run('pair', alice, 'file-worker', '--credential-file', key);
+    const key = join(f.dir, 'worker.key');
+      const { agent } = await f.run('pair', alice, 'file-worker', '--credential-file', key);
     await dm.permission(alice, agent, { expected: 0, enabled: true, request: 'enable' });
     const pair = await dm.open({ member: bob }, 'agent:' + agent);
-    if (pair.kind !== 'dm') throw Error('Expected DM');
+    if (pair.kind !== 'dm') throw new Error('Expected DM');
     let adminRead = false;
     f.access(async (id) => id !== admin || adminRead);
     const before = await dm.view({ member: bob }, pair.id);
@@ -324,8 +324,8 @@ test('a returning operator is disclosed before a send, and a consent change duri
     );
     const now = await dm.view({ member: bob }, pair.id);
     expect(now.readers).toContain(human(admin));
-    const started = Promise.withResolvers<void>(),
-      data = Promise.withResolvers<Buffer>();
+    const started = Promise.withResolvers<void>();
+      const data = Promise.withResolvers<Buffer>();
     const upload = dm
       .sendFile({ member: bob }, pair.id, now.version, 'in-flight', '', 'candidate.patch', async () => {
         started.resolve();

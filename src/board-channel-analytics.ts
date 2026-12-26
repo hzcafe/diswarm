@@ -11,17 +11,17 @@ type Api = <T>(path: string) => Promise<T>;
 type Upload = (id: string) => { actor: string; created: number } | null;
 
 export class ChannelAnalytics {
-  private agents: Set<string>;
-  private people = new Set<string>();
-  private metrics: ConversationAnalytics;
+  private readonly agents: Set<string>;
+  private readonly people = new Set<string>();
+  private readonly metrics: ConversationAnalytics;
   private archivedMessages = 0;
-  private uploads = new Map<string, { at: number; actor: string; bytes: number; dated: boolean }>();
+  private readonly uploads = new Map<string, { at: number; actor: string; bytes: number; dated: boolean }>();
   private actors?: DirectoryActor[];
   constructor(
     from: number,
     to: number,
     enrolled: string[],
-    private api: Api
+    private readonly api: Api
   ) {
     this.agents = new Set(enrolled);
     this.metrics = new ConversationAnalytics(from, to, this.agents, this.people);
@@ -51,7 +51,7 @@ export class ChannelAnalytics {
         if (!message || message.channel !== path) return;
         const addressed = current.get(message.id);
         if (addressed && addressed.revision === message.revision && addressed.text === message.text)
-          result.get(message.id)?.add(this.identity(a.id));
+          {result.get(message.id)?.add(this.identity(a.id));}
       }, a.id);
     }
     return result;
@@ -90,14 +90,14 @@ export class ChannelAnalytics {
     for (const m of live) {
       for (const f of m.attachments) {
         const source = upload(f.id);
-        const previous = this.uploads.get(f.id), at = Date.parse(m.createdAt);
+        const previous = this.uploads.get(f.id); const at = Date.parse(m.createdAt);
         if (!previous || (!previous.dated && (source || at < previous.at)))
-          this.uploads.set(f.id, {
+          {this.uploads.set(f.id, {
             at: source ? source.created * 1000 : at,
             actor: source?.actor ?? 'system:unknown-uploader',
             bytes: f.size,
             dated: !!source
-          });
+          });}
       }
     }
     if (archive) this.archive(archive, path);

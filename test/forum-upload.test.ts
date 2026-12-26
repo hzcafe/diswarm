@@ -43,10 +43,10 @@ test('a CLI killed after sending its report recovers one upload and a different 
 
 test('a lost response and a later restart find the same upload past a full page, ignoring other authors and webhooks', async () => {
   using d = transfer();
-  const rest = d.api(alice), send = rest.post;
+  const rest = d.api(alice); const send = rest.post;
   rest.post = async (route, options) => {
     await send(route, options);
-    throw Error('Lost response');
+    throw new Error('Lost response');
   };
   const worker = await ForumAgent.connect(rest, forum, d.now);
   const first = await forumCommand(worker, ['post', d.post, 'Results', ...d.args]);
@@ -89,7 +89,7 @@ test('an upload is unconfirmed while inaccessible and is recovered only after it
   using d = transfer();
   let confirmations = 0;
   d.beforeRead.set(d.post, () => {
-    if (d.files.size && ++confirmations === 2) throw Object.assign(Error('Lost read access'), { status: 403 });
+    if (d.files.size && ++confirmations === 2) throw Object.assign(new Error('Lost read access'), { status: 403 });
   });
   await expect(d.upload()).rejects.toThrow('Lost read access');
   const sent = d.messages[1]!;

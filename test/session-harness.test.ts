@@ -15,7 +15,7 @@ import { fakeSdk, until } from './claude-sdk-fixture.js';
 const cleanup: Array<() => Promise<void>> = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
 const id = '1d439724-174d-4b00-b748-3989d363c747';
-const neverCodex = () => { throw Error('A session of another harness reached the Codex transport.'); };
+const neverCodex = () => { throw new Error('A session of another harness reached the Codex transport.'); };
 
 async function host(daemon?: CodexPort) {
   const dir = await mkdtemp(join(tmpdir(), 'diswarm-harness-'));
@@ -47,7 +47,7 @@ test('Codex and Claude share the session commands, keep separate inboxes and sur
         case 'thread/read': case 'thread/resume': return { thread: { id, cwd: dir, name: 'Native', status: { type: 'active' } } };
         case 'thread/turns/list': case 'thread/queue/list': return { data: [] };
         case 'thread/queue/add': queued.push(p.clientUserMessageId!); return { queuedSubmission: { id: 'inbox' } };
-        default: throw Error('Unexpected native RPC ' + method);
+        default: throw new Error('Unexpected native RPC ' + method);
       }
     },
     respond: async () => {},
@@ -132,16 +132,16 @@ test('a registered runtime publishes turn responses and gets only the controls i
 });
 
 test('a harness failure is isolated during discovery and a failed startup releases only acquired resources', async () => {
-  const warnings: string[] = [], lifecycle: string[] = [];
+  const warnings: string[] = []; const lifecycle: string[] = [];
   const registry = new SessionHarnesses(['owner'], session => session.cwd === '/work', msg => warnings.push(msg));
   const adapter = (id: string): SessionHarness => ({
     id, name: id, list: () => [{ id: 'one', cwd: '/work', status: { type: 'idle' } }, { id: 'outside', cwd: '/private', status: { type: 'idle' } }],
-    status: () => 'ready', link: async () => { throw Error('unused'); }, drain: async () => {},
+    status: () => 'ready', link: async () => { throw new Error('unused'); }, drain: async () => {},
     start: () => { lifecycle.push('start ' + id); }, stop: () => { lifecycle.push('stop ' + id); },
   });
   registry.register(adapter('healthy'));
-  const remove = registry.register({ ...adapter('broken'), list: () => { throw Error('disconnected'); }, status: () => { throw Error('offline'); },
-    start: () => { lifecycle.push('start broken'); throw Error('setup failed'); } });
+  const remove = registry.register({ ...adapter('broken'), list: () => { throw new Error('disconnected'); }, status: () => { throw new Error('offline'); },
+    start: () => { lifecycle.push('start broken'); throw new Error('setup failed'); } });
   registry.register(adapter('last'));
   expect((await registry.list('owner')).map(s => s.id)).toEqual(['healthy/one', 'last/one']);
   expect(warnings).toHaveLength(1);
@@ -155,12 +155,12 @@ test('a harness failure is isolated during discovery and a failed startup releas
 
 test('account usage shows every harness that reports one instead of refusing in the parent channel', async () => {
   const providers = new SessionHarnesses(['owner'], () => true, () => {});
-  const base = { status: () => 'ok', list: () => [], link: async () => { throw Error('unused'); }, drain: async () => {} };
+  const base = { status: () => 'ok', list: () => [], link: async () => { throw new Error('unused'); }, drain: async () => {} };
   providers.register({ ...base, id: 'codex', name: 'Codex', usage: async () => ({ content: 'Weekly 65% left', card: { title: 'Codex usage', tone: 'info', footer: 'Host account' } }) });
   providers.register({ ...base, id: 'claude-sdk', name: 'Claude Code', owner: 'owner', usage: async () => ({ content: '5-hour 10% left', card: { title: 'Claude Code usage', tone: 'danger' } }) });
   const merged = await providers.accountUsage('owner');
   expect(merged.card).toMatchObject({ title: 'Account usage', tone: 'danger' });
   expect(merged.content).toBe('### Codex usage\nWeekly 65% left\n-# Host account\n\n### Claude Code usage\n5-hour 10% left');
-  providers.register({ ...base, id: 'broken', name: 'Broken', usage: async () => { throw Error('down'); } });
+  providers.register({ ...base, id: 'broken', name: 'Broken', usage: async () => { throw new Error('down'); } });
   expect((await providers.accountUsage('owner')).content).toContain('### Broken usage\nUsage is unavailable right now.');
 });

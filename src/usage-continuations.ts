@@ -24,8 +24,8 @@ export interface UsageContinuation {
 export const turnedOff = 'Automatic continuation was turned off. Send a message to continue.';
 export const lostContact = (agent: string) => `Diswarm lost contact after dispatching the continuation. ${agent} may already have acted. Check the session before continuing.`;
 export class UsageContinuations {
-  private timers = new Map<string, ReturnType<typeof setTimeout>>();
-  constructor(private store: Store, private due: (wait: UsageContinuation) => void) {
+  private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
+  constructor(private readonly store: Store, private readonly due: (wait: UsageContinuation) => void) {
     addColumns(store.db, 'usage_continuations', { reason: "TEXT NOT NULL DEFAULT 'usage'" });
   }
 
@@ -61,7 +61,7 @@ export class UsageContinuations {
   /** The waiting continuation a Cancel button names, for a session that may still use it. */
   cancellable(threadId: string, token: string, allowed: (wait: UsageContinuation) => boolean): UsageContinuation {
     const wait = this.pending(threadId, token);
-    if (!wait || !allowed(wait)) throw Error('This automatic continuation is no longer pending.');
+    if (!wait || !allowed(wait)) throw new Error('This automatic continuation is no longer pending.');
     return wait;
   }
 

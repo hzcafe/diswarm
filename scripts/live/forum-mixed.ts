@@ -64,7 +64,7 @@ async function run(d: Fixture) {
   const work = ['claude',...ready,...local,'--path','receipt.txt','--reviewer',bob,'--request','save','--retry-format',...d.repo];
   assert.equal((await write('ask')).state,'blocked');
   assert.deepEqual(await forumCommand(await d.open(alice),['work',...work,'--limit','1'],async () => {
-    throw Error('Early inference');
+    throw new Error('Early inference');
   }),{ receipts:[],used:0,reason:'idle' });
   await decide(d,text,chosen);
   assert.equal((await write('answer')).result,chosen);

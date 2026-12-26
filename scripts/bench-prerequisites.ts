@@ -23,7 +23,7 @@ function task(count: number) {
 async function measure({ api, post, needs }: ReturnType<typeof task>, serial: boolean) {
   const queue = new KeyedQueue();
   const routes: string[] = [];
-  let active = 0, peak = 0;
+  let active = 0; let peak = 0;
   const agent = await ForumAgent.connect({
     get(route, options) {
       const request = async () => {
@@ -34,7 +34,7 @@ async function measure({ api, post, needs }: ReturnType<typeof task>, serial: bo
       };
       return serial ? queue.run('discord', request) : request();
     },
-    async post() { throw Error('Unexpected write'); }
+    async post() { throw new Error('Unexpected write'); }
   }, forum);
   routes.length = peak = 0;
   const start = performance.now();
@@ -51,7 +51,7 @@ for (const [count, pairs] of [[1, 31], [8, 11], [64, 5]] as const) {
   const fixture = task(count);
   const baseline = await measure(fixture, true);
   type Sample = typeof baseline;
-  const before: Sample[] = [], after: Sample[] = [];
+  const before: Sample[] = []; const after: Sample[] = [];
   await measure(fixture, false);
   for (let i = 0; i < pairs; i++) {
     if (i % 2 === 0) before.push(await measure(fixture, true));
@@ -60,6 +60,6 @@ for (const [count, pairs] of [[1, 31], [8, 11], [64, 5]] as const) {
   }
   for (const sample of [...before, ...after]) assert.equal(sample.digest, baseline.digest);
   const median = (samples: Sample[]) => samples.toSorted((a, b) => a.ms - b.ms)[Math.floor(samples.length / 2)]!;
-  const serial = median(before), concurrent = median(after);
+  const serial = median(before); const concurrent = median(after);
   console.log(JSON.stringify({ count, requestMs: 5, pairs, serial, concurrent, speedup: serial.ms / concurrent.ms }));
 }

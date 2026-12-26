@@ -5,16 +5,16 @@ import { Store } from '../src/store.js';
 import type { Park } from '../src/board-writer-park.js';
 
 test('task reads use one writer generation across ID, channel, recording, labels and ready queue', async () => {
-  const store = new Store(':memory:'), board = new BoardService(store, '7', () => {});
+  const store = new Store(':memory:'); const board = new BoardService(store, '7', () => {});
   try {
     const actor = 'local:11+owner';
     const root = (channel: string) => board.act(actor, channel, { action: 'create', text: channel, channel, needs: [], recordAfter: channel });
-    const moved = root('81'), fallback = root('82');
+    const moved = root('81'); const fallback = root('82');
     const handoff: Park = { state: 'native', directory: 'writer-test', generation: 2, ticket: 'first', sourceDigest: 's', nativeDigest: 'n', sourceCursor: 1 };
     store.setMeta('board-source-handoff:7', JSON.stringify(handoff));
     expect(() => store.db.transaction(() => {
       expect(board.scopedTask(moved.id)).toEqual(moved);
-      throw Error('roll back first read');
+      throw new Error('roll back first read');
     })()).toThrow('roll back first read');
     expect(board.scopedTask(moved.id)).toEqual(moved);
 
@@ -48,9 +48,9 @@ test('task reads use one writer generation across ID, channel, recording, labels
 });
 
 test('an evidence read checks the selected entry without projecting the rest of its history page', async () => {
-  const store = new Store(':memory:'), board = new BoardService(store, '7', () => {});
+  const store = new Store(':memory:'); const board = new BoardService(store, '7', () => {});
   try {
-    const owner = 'local:1+owner', hash = 'a'.repeat(64);
+    const owner = 'local:1+owner'; const hash = 'a'.repeat(64);
     const task = board.act(owner, 'create', { action: 'create', needs: [], text: 'Work', channel: '80', recordAfter: '100' });
     const file = { name: 'log.txt', size: 4, kind: 'file' as const, hash };
     const entry = board.post(owner, 'file', {}, task.id, { text: 'Evidence', files: [file] }).seq;

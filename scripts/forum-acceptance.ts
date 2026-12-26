@@ -24,7 +24,7 @@ export function rehearsalEnvironment(env: NodeJS.ProcessEnv) {
 
 function isolated({name, command}: Check) {
   const [runtime, ...args] = command;
-  if (runtime !== 'bun') throw Error('Expected a Bun check.');
+  if (runtime !== 'bun') throw new Error('Expected a Bun check.');
   return {name, command: [runtime, '--no-env-file', ...args], isolated: true};
 }
 
@@ -32,7 +32,7 @@ export function rehearsal() {
   const {simulated} = forumGroups();
   const checks = scenarios.flatMap(mode => {
     if (!simulated.includes(mode)) {
-      throw Error('Expected simulated Discord for ' + mode);
+      throw new Error('Expected simulated Discord for ' + mode);
     }
     return forumChecks(mode);
   });
@@ -44,7 +44,7 @@ export function rehearsal() {
 
 export function acceptance(full: Check[], directory?: string) {
   if (!directory?.trim() || directory.startsWith('-')) {
-    throw Error('Supply the saved auto-* directory from the approval fixture, or use bun run verify rehearsal for simulated Discord.');
+    throw new Error('Supply the saved auto-* directory from the approval fixture, or use bun run verify rehearsal for simulated Discord.');
   }
   return [
     {

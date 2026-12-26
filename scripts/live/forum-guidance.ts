@@ -26,14 +26,14 @@ async function guide(d:Fixture, channelId:string, word:string) {
   }
   await using fresh = phone(d,options);
   const send = fresh.rest.post;
-  fresh.rest.post = async (...args) => { await send(...args); throw Error('Lost guidance response'); };
+  fresh.rest.post = async (...args) => { await send(...args); throw new Error('Lost guidance response'); };
   const receipt = await fresh.interact(token);
   assert(receipt.content.includes('Guidance recorded'));
   assert.equal((await fresh.interact(token)).content,receipt.content);
 }
 
 async function trial(d:Fixture, author:Harness, reviewer:Harness) {
-  const secret = randomBytes(6).toString('hex'), later = randomBytes(6).toString('hex');
+  const secret = randomBytes(6).toString('hex'); const later = randomBytes(6).toString('hex');
   const neighbor = d.create('Plan private','Unrelated',other);
   const text = 'Replace receipt.txt with just the 12-character value from operatorGuidance and one newline. Check the exact contents.';
   const source = d.create('Plan receipt','!plan <@'+publisher+'> at '+d.base+' with guidance'+(usage ? ' and usage' : '')+'\n'+JSON.stringify([{ text }]));
@@ -46,7 +46,7 @@ async function trial(d:Fixture, author:Harness, reviewer:Harness) {
   const common = ['--once','--post',source,'--from',owner,'--via',inboxBot,'--base',d.base];
   const job = [...common,'--publisher',publisher,'--limit','2','--retry-format'];
   const serve = async (actor:string,args:string[],respond?:Respond) => {
-    const result = await forumCommand(await d.open(actor),['serve',...args],respond) as { unavailable:string[]; events:{ action:string }[] };
+    const result = await forumCommand(await d.open(actor),['serve',...args],respond) as { unavailable:string[]; events:Array<{ action:string }> };
     assert.deepEqual(result.unavailable,[]);
     return result.events[0]?.action;
   };
@@ -93,7 +93,7 @@ async function trial(d:Fixture, author:Harness, reviewer:Harness) {
   assert.equal(git(result.cwd,'rev-parse','HEAD').toString().trim(),combined);
   assert.equal(git(result.cwd,'status','--porcelain').length,0);
   for (const [actor,args] of [[alice,edit],[bob,review],[publisher,launch]] as const)
-    assert.equal(await serve(actor,args),undefined);
+    {assert.equal(await serve(actor,args),undefined);}
   assert.equal(JSON.stringify([...d.posts]),saved);
   assert(!d.reads.has(neighbor));
   const notes = d.posts.get(task)!.messages.filter(m=>m.content.startsWith('!plan-guide'));

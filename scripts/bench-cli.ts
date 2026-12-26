@@ -9,7 +9,7 @@ if (preload) assert.equal(command, 'board');
 const original = preload
   ? [...['board-connect', 'board-service', 'board-worker'].flatMap(name => ['--preload', resolve(import.meta.dir, '../src/' + name + '.ts')]), current]
   : [resolve(baseline)];
-const before: number[] = [], after: number[] = [];
+const before: number[] = []; const after: number[] = [];
 let boardHelp: string | undefined;
 
 function sample(args: string[]) {
@@ -44,5 +44,5 @@ for (let round = 0; round < 11; round++) {
   after.push(sample([current]));
   if (!(round % 2)) before.push(sample(original));
 }
-const oldMs = medianMs(before), newMs = medianMs(after);
+const oldMs = medianMs(before); const newMs = medianMs(after);
 console.log(JSON.stringify({ command, preload, oldMs, newMs, speedup: oldMs / newMs, before, after }, null, 2));

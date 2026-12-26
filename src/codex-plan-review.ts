@@ -16,10 +16,10 @@ export const implementPlan = 'Implement the plan.';
  * ahead. The bridge offers the same on the card a Claude plan gets, as a request it makes itself.
  */
 export class CodexPlanReviews {
-  constructor(private store: Store, private codex: CodexPort,
-    private publish: (approval: Approval) => void,
-    private finish: (token: string, state: Exclude<ApprovalState, 'pending'>, decision?: DiscordDecision) => boolean,
-    private leavePlanMode: (binding: Binding) => Promise<unknown>) {}
+  constructor(private readonly store: Store, private readonly codex: CodexPort,
+    private readonly publish: (approval: Approval) => void,
+    private readonly finish: (token: string, state: Exclude<ApprovalState, 'pending'>, decision?: DiscordDecision) => boolean,
+    private readonly leavePlanMode: (binding: Binding) => Promise<unknown>) {}
 
   owns(packet: { method?: string }): boolean { return packet.method === 'harness/plan'; }
 
@@ -52,16 +52,16 @@ export class CodexPlanReviews {
   /** New work in the session means the plan is no longer what the next turn would carry out. */
   supersede(binding: Binding): void {
     for (const a of this.store.pendingApprovals())
-      if (a.threadId === binding.threadId && a.state === 'pending' && this.owns(JSON.parse(a.packet))) this.finish(a.token, 'expired');
+      {if (a.threadId === binding.threadId && a.state === 'pending' && this.owns(JSON.parse(a.packet))) this.finish(a.token, 'expired');}
   }
 
   async decide(a: Approval, packet: ApprovalRequest, response: ApprovalResponse): Promise<void> {
     offeredChoice(a, packet, response);
     const binding = this.store.binding(a.threadId);
-    if (!binding) throw Error('This prompt is no longer active');
+    if (!binding) throw new Error('This prompt is no longer active');
     if (response.action === 'decline') {
       // Keep planning: the session stays in plan mode and waits for the next message.
-      if (!this.finish(a.token, 'submitted', response.receipt)) throw Error('This approval interaction was already handled');
+      if (!this.finish(a.token, 'submitted', response.receipt)) throw new Error('This approval interaction was already handled');
       this.finish(a.token, 'resolved');
       this.store.setMeta(keptMeta + a.threadId, String(packet.params.planTurn));
       return;
@@ -69,12 +69,12 @@ export class CodexPlanReviews {
     const threadId = a.threadId;
     const thread = await readThread(this.codex, threadId);
     const latest = (await readTurns(this.codex, threadId, { limit: 1, itemsView: 'summary', sortDirection: 'desc' })).data[0];
-    if (a.epoch !== this.codex.epoch || !this.codex.connected) throw Error('This prompt is no longer active');
+    if (a.epoch !== this.codex.epoch || !this.codex.connected) throw new Error('This prompt is no longer active');
     if (latest?.id !== packet.params.planTurn || thread.status.type !== 'idle') {
       this.finish(a.token, 'expired');
-      throw Error('New work in this session superseded this plan.');
+      throw new Error('New work in this session superseded this plan.');
     }
-    if (!this.finish(a.token, 'submitted', response.receipt)) throw Error('This approval interaction was already handled');
+    if (!this.finish(a.token, 'submitted', response.receipt)) throw new Error('This approval interaction was already handled');
     try {
       await this.leavePlanMode(binding);
       await threadQueue(this.codex, threadId).submit('implement-' + a.token, implementPlan, 'first');

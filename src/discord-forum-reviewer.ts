@@ -17,8 +17,8 @@ export function reviewerVersion(view:RecordView, bot:string) {
 
 function validate(view:RecordView, reader:Reader, draft:ForumReviewer) {
   const { thread, task } = view;
-  if (thread.owner_id!==reader.owner || task.revision!==draft.revision || !task.review) throw Error(unavailable);
-  if (reviewerVersion(view,draft.bot)!==draft.version) throw Error(unavailable);
+  if (thread.owner_id!==reader.owner || task.revision!==draft.revision || !task.review) throw new Error(unavailable);
+  if (reviewerVersion(view,draft.bot)!==draft.version) throw new Error(unavailable);
   return task.review;
 }
 
@@ -62,7 +62,7 @@ async function respond(input:PanelInput, reader:Reader, draft:ForumReviewer) {
   const agent = await connect(input,reader,draft.bot);
   const view = await agent.snapshot(reader.exclude)(draft.post);
   if (input.isModalSubmit()) return preview(view,reader,draft,input.fields.getTextInputValue('value').trim());
-  if (!draft.content) throw Error(unavailable);
+  if (!draft.content) throw new Error(unavailable);
   const receipt = await replyOnce(agent,reader,view,{
     draft, expected:draft.revision, content:draft.content,
     prepare:()=>verifyPatch(view,reader,draft), validate:fresh=>validate(fresh,reader,draft)
@@ -79,9 +79,9 @@ export async function interactReviewer(input:PanelInput, reader:Reader, match:Re
   let draft:ForumReviewer;
   try {
     const [,action,token] = match;
-    if (!token || !validControl(input,action)) throw Error(unavailable);
+    if (!token || !validControl(input,action)) throw new Error(unavailable);
     draft = reader.board.browser.load(reader.owner,reader.channel,token,unavailable,'forumReviewer');
-    if (!!draft.content !== (action==='fApply')) throw Error(unavailable);
+    if (!!draft.content !== (action==='fApply')) throw new Error(unavailable);
     current(reader,draft);
     if (action==='fSwitch' && input.isButton()) {
       await access(reader,draft,draft.revision);

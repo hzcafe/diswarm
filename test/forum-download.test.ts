@@ -43,10 +43,10 @@ test.each(['revoked', 'moved', 'linked', 'starter', 'removed', 'replaced', 'edit
     const file = d.attachment(post, 'receipt.txt', bytes);
     const reply = d.send(post, owner, 'Evidence', { attachments: [file], message_reference: { message_id: post, channel_id: post } });
     const { thread, messages } = d.posts.get(post)!;
-    const api = d.api(alice), get = api.get;
+    const api = d.api(alice); const get = api.get;
     api.get = async (route, options) => {
       if (fetched && route === Routes.channel(post)) {
-        if (change === 'revoked') throw Object.assign(Error('Access removed'), { status: 403 });
+        if (change === 'revoked') throw Object.assign(new Error('Access removed'), { status: 403 });
         if (change === 'moved') thread.parent_id = other;
         if (change === 'linked') messages[0]!.components = [{ content: 'Local session · fixture' }];
         if (change === 'starter') messages[0]!.content = 'Different task';

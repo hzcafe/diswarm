@@ -107,24 +107,24 @@ async function recoverSchedule(api: NativeRequest, actor: string, channel: strin
   const authored = (await scheduleList(api, channel, undefined, true)).filter(
     (s) => s.by.actor === boardPrincipal(actor) && Number(s.id.slice(1)) > Number(after)
   );
-  if (authored.length > 1) throw Error('The pending schedule could not be uniquely identified.');
+  if (authored.length > 1) throw new Error('The pending schedule could not be uniquely identified.');
   return authored[0] && { id: authored[0].id };
 }
 function boardName(value: string) {
   const name = value.trim().normalize('NFC').toLowerCase().normalize('NFC');
   if (!name || name.length > 64 || name.includes('/') || name.includes('\0'))
-    throw new Error('Use a Board name of 1–64 characters without a slash.');
+    {throw new Error('Use a Board name of 1–64 characters without a slash.');}
   return name;
 }
 function exact(path: string) {
   if (!/^[a-z0-9][a-z0-9_-]*(\/[a-z0-9][a-z0-9_-]*)*$/.test(path) || path.length > 2048)
-    throw new Error('Use a logical channel path such as work/checkout.');
+    {throw new Error('Use a logical channel path such as work/checkout.');}
   return path;
 }
 function permissionList(input: string) {
   const rights = Object.hasOwn(presets, input) ? presets[input]! : input.split(',').map((r) => r.trim());
   if (!rights.length || rights.some((r) => !permissions.includes(r as Rights)))
-    throw new Error('Use reader, writer, manager or a comma-separated permission list.');
+    {throw new Error('Use reader, writer, manager or a comma-separated permission list.');}
   return permissions.filter((r) => rights.includes(r));
 }
 const display = (principal: string) => decodeBoardActor(principal) ?? principal;
@@ -137,7 +137,7 @@ async function native<T>(mount: BoardAuthority, actor: string, path: string, bod
   const result = await response.json();
   if (!response.ok) {
     if ([401, 403, 404].includes(response.status)) throw denied();
-    if (response.status === 422 && ['dropped','recipient_unavailable'].includes(result.error?.code)) throw Error(result.error.message);
+    if (response.status === 422 && ['dropped','recipient_unavailable'].includes(result.error?.code)) throw new Error(result.error.message);
     throw new Error('Board rejected the request (' + (result.error?.code ?? response.status) + ').');
   }
   return result as T;
@@ -157,7 +157,7 @@ function privateChannelGrants(grants: GrantView[], actor: string, pattern: strin
 }
 function checkGrantPreview(prepared: Prepared<SpaceWrite> | undefined, expected: string | undefined, grants: GrantView[]) {
   if (!prepared && expected && expected !== sha256Json(grants))
-    throw new Error('Board grants changed. Open a fresh preview.');
+    {throw new Error('Board grants changed. Open a fresh preview.');}
 }
 async function createUserGrant(api: NativeRequest, target: string, pattern: string, can: readonly Rights[]) {
   const result = await api<{ grant: GrantView }>('/grants', { principals: [user(target)], can: { [pattern]: can } });
@@ -226,7 +226,7 @@ async function* channelPages(api: NativeRequest, options: { prefix?: string; lim
     const page = await api<{ channels: ChannelView[]; next: string | null }>('/channels?' + query);
     yield page.channels;
     if (!page.next) return;
-    if (query.get('after') === page.next) throw Error('The channel cursor stopped advancing.');
+    if (query.get('after') === page.next) throw new Error('The channel cursor stopped advancing.');
     query.set('after', page.next);
   }
 }
@@ -264,22 +264,22 @@ export class BoardSpaces {
   private readonly pickedWrites = new WeakMap<BoardAuthority,{path:string;actor:string;target:string}>();
   private readonly participants: ChannelMembers;
   private readonly archives: ChannelArchives;
-  private queues = new KeyedQueue();
-  private operations = {read:{active:0,queued:0},write:{active:0,queued:0},maintenance:{active:0,queued:0}};
+  private readonly queues = new KeyedQueue();
+  private readonly operations = {read:{active:0,queued:0},write:{active:0,queued:0},maintenance:{active:0,queued:0}};
   queueStatus() {
     return {read:{...this.operations.read},write:{...this.operations.write},maintenance:{...this.operations.maintenance}};
   }
   private closed = false;
-  private policyEpoch = new Map<string, number>();
+  private readonly policyEpoch = new Map<string, number>();
   private advancePolicy(space: string) {
     this.policyEpoch.set(space, (this.policyEpoch.get(space) ?? 0) + 1);
   }
   constructor(
-    private store: Store,
-    private board: BoardService,
-    private dir: string,
-    private operators: readonly string[],
-    private allowedPeople: readonly string[] = [],
+    private readonly store: Store,
+    private readonly board: BoardService,
+    private readonly dir: string,
+    private readonly operators: readonly string[],
+    private readonly allowedPeople: readonly string[] = [],
   ) {
     this.forum = board.tasks.forum;
     this.guests = new BoardGuests(store,this.forum);
@@ -305,7 +305,7 @@ export class BoardSpaces {
       const space = store.db
         .query<Space, [string, string]>('SELECT id,name,owner,ready FROM board_spaces WHERE forum=? AND id=?')
         .get(this.forum, w.space);
-      if (!space?.ready) throw Error('Watcher Board unavailable.');
+      if (!space?.ready) throw new Error('Watcher Board unavailable.');
       return this.serial(space.name, async () => {
         const current = this.watchers.get(w.gen);
         if (!current || current.state === 'stopped') return 300000;
@@ -431,12 +431,12 @@ export class BoardSpaces {
   private async sealed(space: Space, authority: BoardAuthority) {
     const { grants } = await native<{ grants: GrantView[] }>(authority, space.owner, '/grants');
     if (grants.some((g) => ['g1', 'g2', 'g3'].includes(g.id)) || !grants.some((g) => foundingGrant(g, space)))
-      throw new Error('The named Board authority failed its grant check. Restore its original storage.');
+      {throw new Error('The named Board authority failed its grant check. Restore its original storage.');}
   }
   private async startingRights(scope: Scoped, path: string) {
     const { can } = await existingChannel(scope.api, path);
-    const manager = can.includes('manage'),
-      inherited = this.guests.isGuest(scope.space.id, scope.who.actor);
+    const manager = can.includes('manage');
+      const inherited = this.guests.isGuest(scope.space.id, scope.who.actor);
     return {
       board: scope.space.name,
       space: scope.space.id,
@@ -451,7 +451,7 @@ export class BoardSpaces {
     return this.use({ member }, name, 'read', (scope) => this.startingRights(scope, path));
   }
   async visibleStartingChannels(member: string, channels: StartingChannel[]) {
-    const seen: { channel: StartingChannel; epoch?: number }[] = [];
+    const seen: Array<{ channel: StartingChannel; epoch?: number }> = [];
     for (const channel of channels) {
       try {
         const found = await this.use({ member }, channel.board, 'read', async (scope) => {
@@ -477,11 +477,11 @@ export class BoardSpaces {
     // guest grants and use receipt. Name order keeps two enrollments from waiting on each other.
     const groups = Map.groupBy(channels, channel => boardName(channel.board));
     const names = [...groups.keys()].sort();
-    const authorized: {
+    const authorized: Array<{
       name: string;
       space: string;
-      channels: { path: string; writing: boolean; manager: boolean }[];
-    }[] = [];
+      channels: Array<{ path: string; writing: boolean; manager: boolean }>;
+    }> = [];
     const lock = async (index: number): Promise<T> => {
       const name = names[index];
       if (name === undefined) {
@@ -492,10 +492,10 @@ export class BoardSpaces {
           applied = true;
         });
         if (applied)
-          for (const group of authorized) {
+          {for (const group of authorized) {
             this.advancePolicy(group.space);
             this.board.spaceChanged(group.space);
-          }
+          }}
         return result;
       }
       return this.use({ member }, name, 'write', async (scope) => {
@@ -564,14 +564,14 @@ export class BoardSpaces {
               grants.length !== 3 ||
               !['g1', 'g2', 'g3'].every((id) => grants.some((g) => g.id === id))
             )
-              throw new Error('The existing authority does not match this Board registration.');
+              {throw new Error('The existing authority does not match this Board registration.');}
             await native(authority, who.actor, '/grants', {
               principals: [user(who.actor), user('space:' + space.id)],
               can: { '*': 'all' }
             });
           }
           for (const id of ['g1', 'g2', 'g3'])
-            if (grants.some((g) => g.id === id)) await native(authority, who.actor, '/grants/' + id + '/revoke', {});
+            {if (grants.some((g) => g.id === id)) await native(authority, who.actor, '/grants/' + id + '/revoke', {});}
         }
         await this.sealed(space, authority);
         await this.check(reader, 'write');
@@ -617,15 +617,15 @@ export class BoardSpaces {
       return this.check(reader, needed);
     };
     return this.serial(name, async () => {
-      const who = await readAccess(mode),
-        space = this.row(name);
+      const who = await readAccess(mode);
+        const space = this.row(name);
       if (!space?.ready) throw denied();
       const result = await this.mount(space, async (authority) => {
         try {
           await this.sealed(space, authority);
         } catch {
           if (who.actor === space.owner)
-            throw new Error('The named Board authority failed its grant check. Restore its original storage.');
+            {throw new Error('The named Board authority failed its grant check. Restore its original storage.');}
           throw denied();
         }
         if (binding && (who.role === 'reader' || this.guests.isGuest(space.id,who.actor))) throw denied();
@@ -678,7 +678,7 @@ export class BoardSpaces {
         if (operation === 'cancel') {
           const scheduleId = route.split('/')[2];
           if (!(await scheduleList(scope.api, channel, undefined, true)).some((s) => s.id === scheduleId))
-            throw denied();
+            {throw denied();}
         }
         if (scope.service) {
           const denial = integrationPolicy(scope.service.installation, route, data ?? null);
@@ -690,7 +690,7 @@ export class BoardSpaces {
         // A repeated message with a stable ID is resolved by the native idempotency check before middleware.
         const needsOpen = operation === 'write' || (operation === 'publish' && typeof data?.id !== 'string');
         if (needsOpen && this.archives.state(id, channel).archived)
-          return Response.json({error:{code:'channel_archived',message:archivedMessage}}, {status:409});
+          {return Response.json({error:{code:'channel_archived',message:archivedMessage}}, {status:409});}
         if (write) {
           await this.settle(scope, '');
           await this.check(reader, 'write');
@@ -706,7 +706,7 @@ export class BoardSpaces {
           response.ok &&
           (path !== '/tasks/claim' || JSON.parse(new TextDecoder().decode(bytes)).task)
         )
-          this.board.spaceChanged(id);
+          {this.board.spaceChanged(id);}
         if (write && path === '/attachments' && response.ok) {
           const file = JSON.parse(new TextDecoder().decode(bytes)).attachment.id;
           this.store.db
@@ -740,7 +740,7 @@ export class BoardSpaces {
     }));
     requireSameReader(who, await this.check(reader, 'read'));
     if (found.some((s) => s.epoch !== this.policyEpoch.get(s.id)))
-      throw new Error('Board access changed during discovery. Refresh the list.');
+      {throw new Error('Board access changed during discovery. Refresh the list.');}
     const { items, next } = cursorPage(found, 12, row => row.name);
     return {
       items: items.map(({ name, id }) => ({ name, id })), next,
@@ -767,7 +767,7 @@ export class BoardSpaces {
     });
   }
   channelLayout(member: string, name: string, edit?: LayoutEdit, homePage?: number) {
-    if (homePage !== undefined && (!Number.isSafeInteger(homePage) || homePage < 0)) throw Error('Reopen My channels.');
+    if (homePage !== undefined && (!Number.isSafeInteger(homePage) || homePage < 0)) throw new Error('Reopen My channels.');
     return this.use({ member }, name, 'read', async ({ space, api }) => {
       const readable = await readableChannels(api);
       await this.check({ member }, 'read');
@@ -800,7 +800,7 @@ export class BoardSpaces {
             !rights.includes('read')
         )
     );
-    if (privateChannel) throw Error('History transfer requires a shared channel.');
+    if (privateChannel) throw new Error('History transfer requires a shared channel.');
   }
   private async channelExport(reader: SpaceReader, name: string, path: string, confirmation?: string, post?: string) {
     const capture = async (scope: Scoped) => {
@@ -827,7 +827,7 @@ export class BoardSpaces {
       const channel = this.store.db
         .query<{ id: number }, [string, string]>('SELECT id FROM board_transfer_channels WHERE space=? AND path=?')
         .get(space.id, path);
-      if (!channel) throw Error('The channel transfer identity conflicts with another channel.');
+      if (!channel) throw new Error('The channel transfer identity conflicts with another channel.');
       const source = {
         board_id: space.id.replaceAll('-', ''),
         channel_id: channel.id,
@@ -863,7 +863,7 @@ export class BoardSpaces {
     try {
       await this.use(reader, name, 'read', async (scope) => {
         if ((await capture(scope)).revision !== state.revision)
-          throw Error('The channel changed during export. Preview the current export first.');
+          {throw new Error('The channel changed during export. Preview the current export first.');}
       });
       return result;
     } catch (e) {
@@ -876,7 +876,7 @@ export class BoardSpaces {
   }
   async exportResponse(reader: SpaceReader, name: string, path: string, confirmation: string, post?: string) {
     const { file } = await this.channelExport(reader, name, path, confirmation, post);
-    if (!file) throw Error('Preview the current export first.');
+    if (!file) throw new Error('Preview the current export first.');
     return new Response(Readable.toWeb(file.handle.createReadStream()) as unknown as ReadableStream<Uint8Array>, {
       headers: {
         'content-type': 'application/zip',
@@ -918,8 +918,8 @@ export class BoardSpaces {
       const expected = sha256Json(['msgboard-channel-v1', this.forum, space.id, path, who.actor, digest, keepDoc]);
       await this.check(reader, 'write');
       if (confirmation !== undefined) {
-        if (confirmation !== expected) throw Error('Preview this bundle for this channel and actor first.');
-        if (blockers.length) throw Error(blockers.join(' '));
+        if (confirmation !== expected) throw new Error('Preview this bundle for this channel and actor first.');
+        if (blockers.length) throw new Error(blockers.join(' '));
         if (!alreadyImported) this.imported.apply(space.id, path, digest, who.actor, m, keepDoc);
       }
       return {
@@ -960,8 +960,8 @@ export class BoardSpaces {
           if (origin) await channelAccess(api, exact(origin));
           const actor = target === 'me' ? who.actor : target;
           if (!profileActor(actor)) throw denied();
-          const activity = new ProfileActivity(actor),
-            paths: string[] = [];
+          const activity = new ProfileActivity(actor);
+            const paths: string[] = [];
           for await (const channels of channelPages(api, { signal })) {
             for (const { path } of channels) {
               await channelAccess(api, path);
@@ -1004,7 +1004,7 @@ export class BoardSpaces {
   }
   searchHistory(reader: SpaceReader, name: string, path: string, query: string, after = '') {
     if (!query.trim() || query.length > 300 || (after && !/^h:[0-9]{1,5}$/.test(after)))
-      throw Error('Supply up to 300 search characters and a returned archive cursor.');
+      {throw new Error('Supply up to 300 search characters and a returned archive cursor.');}
     return this.useChannel(reader, name, path, 'read', [], async ({ api, space }) => {
       const rows = this.imported.page(space.id, path, Number(after.slice(2)) || 0, 4, query.trim());
       const { items, next } = cursorPage(rows, 3, row => row.cursor);
@@ -1018,11 +1018,11 @@ export class BoardSpaces {
     return this.useChannel(reader, name, path, 'read', [], async ({ api, space }) => {
       const archive = () => this.imported.threadsPage(space.id, path, Number.MAX_SAFE_INTEGER);
       if (cursor?.startsWith('h:')) {
-        if (!/^h:[0-9]{1,15}$/.test(cursor)) throw Error('Invalid thread list cursor.');
+        if (!/^h:[0-9]{1,15}$/.test(cursor)) throw new Error('Invalid thread list cursor.');
         return this.imported.threadsPage(space.id, path, Number(cursor.slice(2)) || Number.MAX_SAFE_INTEGER);
       }
       const query = new URLSearchParams({ channel: path, limit: '3', ...(cursor ? { before: cursor } : {}) });
-      const page = await api<{ threads: { message: MessageView }[]; older?: string | null }>('/threads?' + query);
+      const page = await api<{ threads: Array<{ message: MessageView }>; older?: string | null }>('/threads?' + query);
       if (!page.threads.length) return archive();
       await this.readPositions.sync(space.id, this.nativeDir(space.id));
       const items = page.threads.map(({ message: m }) => ({
@@ -1043,7 +1043,7 @@ export class BoardSpaces {
       }
       const focus = await exactMessage(api, path, selected, true);
       const root = focus.re ?? focus.id;
-      if (after && after !== 'latest' && !/^[1-9][0-9]{0,14}$/.test(after)) throw Error('Invalid thread cursor.');
+      if (after && after !== 'latest' && !/^[1-9][0-9]{0,14}$/.test(after)) throw new Error('Invalid thread cursor.');
       const page = await api<{ message: MessageView; replies: MessageView[] }>(
         '/messages/' + root + '?' + new URLSearchParams(after === 'latest' ? { limit:'3' } : { after: after || root, limit: '4' })
       );
@@ -1079,7 +1079,7 @@ export class BoardSpaces {
     await channelAccess(api, path);
     const archive = this.imported.receipt(space.id, path);
     const archiveCursor = /^h:([0-9]{1,5})$/.exec(after);
-    if (archive ? after.startsWith('h') && !archiveCursor : after.startsWith('h:')) throw Error('Invalid history cursor.');
+    if (archive ? after.startsWith('h') && !archiveCursor : after.startsWith('h:')) throw new Error('Invalid history cursor.');
     const query = new URLSearchParams({ channel: path, limit: after ? '4' : '3' });
     if (after) query.set('after', archiveCursor ? '0' : after);
     const { messages, cursor } = await api<{ messages: MessageView[]; cursor: string }>('/messages?' + query);
@@ -1159,7 +1159,7 @@ export class BoardSpaces {
       this.links(scope, await this.messageIn(scope, path, id)).page(after));
   }
   openReference(reader: SpaceReader, name: string, path: string, id: string, key: string) {
-    if (!key) throw Error('This reference is unavailable. Reopen the source message.');
+    if (!key) throw new Error('This reference is unavailable. Reopen the source message.');
     return this.use(reader, name, 'read', async scope => {
       const source = await this.messageIn(scope, path, id);
       const target = await this.links(scope, source).open(key);
@@ -1261,7 +1261,7 @@ export class BoardSpaces {
     if (actor === target) return undefined;
     if (target.startsWith('agent:')) {
       if (groups.has('myagents') && actor.startsWith('discord:') && this.memberOwner(target) === actor.slice(8))
-        return 'myagents';
+        {return 'myagents';}
       if (groups.has('agents')) return 'agents';
     } else if (groups.has('humans') && target.startsWith('discord:')) return 'humans';
     return groups.has('all') ? 'all' : undefined;
@@ -1278,8 +1278,8 @@ export class BoardSpaces {
     cursor?: string,
     interaction?: PickerInteraction
   ) {
-    const signal = interaction?.signal,
-      query = pickerQuery(search);
+    const signal = interaction?.signal;
+      const query = pickerQuery(search);
     return this.use(
       reader,
       name,
@@ -1290,7 +1290,7 @@ export class BoardSpaces {
         const context = JSON.stringify(['mention-candidates', scope.space.id, path]);
         const saved = cursor ? this.board.browser.load(scope.who.actor, context, cursor) : undefined;
         if (saved && (saved.kind !== 'mentionCandidates' || saved.query !== query))
-          throw Error('Reopen the original recipient search.');
+          {throw new Error('Reopen the original recipient search.');}
         const found = await mentionCandidates({
           ...this.channelDirectory(scope.space, scope.authority, path, this.verifiedPickerMember(reader, interaction)),
           actor: scope.who.actor, query, after: saved?.after, signal
@@ -1318,9 +1318,9 @@ export class BoardSpaces {
       const { rights } = await this.membershipScope(scope, path);
       this.archives.requireOpen(scope.space.id, path);
       if (!rights.can.includes('post') || !(await this.board.postAccess(scope.who.member, this.forum, 'write')))
-        throw denied();
+        {throw denied();}
       const { space, who, authority } = scope;
-      const unavailable = () => Error('This recipient is unavailable. Choose again.');
+      const unavailable = () => new Error('This recipient is unavailable. Choose again.');
       if (mentionGroups.includes(target)) {
         const group = groupChoices(who.actor, '').find(g => g.target === target);
         if (!group) throw unavailable();
@@ -1370,17 +1370,17 @@ export class BoardSpaces {
         ? groups.has(target.slice(1)) && (target !== '@myagents' || actor.startsWith('discord:'))
         : recipients.get(target) === 'direct' && this.selectableMember(space.id, path, target);
       if (!addressed)
-        throw new HttpError(
+        {throw new HttpError(
           422,
           'recipient_unavailable',
           'This recipient is unavailable or the mention was removed. Choose again.'
-        );
+        );}
     }
     return this.mentionRecords.capture(space.id, path, recipients);
   }
   mentions(reader: SpaceReader, name: string, path?: string, cursor?: string) {
     if (cursor && (!/^[1-9]\d*$/.test(cursor) || !Number.isSafeInteger(Number(cursor))))
-      throw Error('Use the mention cursor returned by the previous page.');
+      {throw new Error('Use the mention cursor returned by the previous page.');}
     return this.use(reader, name, 'read', async (scope) => {
       if (path) await channelAccess(scope.api, path);
       await this.mentionRecords.sync(scope.space.id, this.nativeDir(scope.space.id));
@@ -1411,11 +1411,11 @@ export class BoardSpaces {
   unread(reader: SpaceReader, name: string, path?: string, message?: string, after?: string) {
     return this.use(reader, name, 'read', async (scope) => {
       if (after && path && !/^[1-9][0-9]{0,14}$/.test(after))
-        throw Error('Use the unread cursor from the previous page.');
+        {throw new Error('Use the unread cursor from the previous page.');}
       const selection = await this.readScope(scope, path, message);
-      const { id } = scope.space,
-        { actor } = scope.who,
-        dir = this.nativeDir(id);
+      const { id } = scope.space;
+        const { actor } = scope.who;
+        const dir = this.nativeDir(id);
       const head = await this.readPositions.sync(id, dir);
       await this.mentionRecords.sync(id, dir);
       const capture: ReadCapture = { kind: 'channelReads', head, ...selection };
@@ -1432,12 +1432,12 @@ export class BoardSpaces {
   }
   markRead(reader: SpaceReader, name: string, receipt: string) {
     return this.use(reader, name, 'read', async (scope) => {
-      const { id } = scope.space,
-        { actor } = scope.who;
+      const { id } = scope.space;
+        const { actor } = scope.who;
       const c = this.board.browser.load(actor, 'reads:' + id, receipt, 'Reopen the unread view.', 'channelReads');
       const current = await this.readScope(scope, c.path, c.root?.toString());
       const head = await this.readPositions.sync(id, this.nativeDir(id));
-      if (head < c.head) throw Error('This read receipt belongs to a newer Board. Restore the matching backup.');
+      if (head < c.head) throw new Error('This read receipt belongs to a newer Board. Restore the matching backup.');
       await this.check(reader, 'read');
       return this.readPositions.mark(id, actor, c, new Set(current.paths));
     });
@@ -1456,7 +1456,7 @@ export class BoardSpaces {
       await this.mentionRecords.sync(scope.space.id, this.nativeDir(scope.space.id));
       await this.check(reader, 'read');
       if (!this.mentionRecords.read(scope.space.id, scope.who.actor, path, Number(id), version))
-        throw Error('This mention changed or is unavailable. Reopen My mentions.');
+        {throw new Error('This mention changed or is unavailable. Reopen My mentions.');}
       return { message: id, channel: path, text: message.text, seen: true };
     });
   }
@@ -1466,7 +1466,7 @@ export class BoardSpaces {
     return { rights, self: this.participants.get(scope.space.id, path, scope.who.actor) };
   }
   private membershipPolicy({ space, who }: Scoped, rights: Rights[], joined: boolean) {
-    const manage = rights.includes('manage'), post = rights.includes('post');
+    const manage = rights.includes('manage'); const post = rights.includes('post');
     const invite = manage || (joined && post);
     const guest = this.guests.isGuest(space.id, who.actor);
     return { post, invite, allows: (target: string, addedBy: string | undefined, join: boolean) => {
@@ -1478,7 +1478,7 @@ export class BoardSpaces {
   }
   members(reader: SpaceReader, name: string, path: string, after = '', group = '') {
     if (!['', 'all', 'humans', 'agents', 'myagents'].includes(group))
-      throw Error('Choose all, humans, agents or myagents.');
+      {throw new Error('Choose all, humans, agents or myagents.');}
     return this.use(reader, name, 'read', async (scope) => {
       const { rights, self } = await this.membershipScope(scope, path);
       const groups = new Set([group]);
@@ -1620,10 +1620,10 @@ export class BoardSpaces {
     args: R,
     apply: (saved: Prepared<R> | undefined, prepare: (recovery: Prepared<R>) => void) => Promise<T>
   ): Promise<T> {
-    const keys: [string, string, string] = [scope.space.id, scope.who.actor, digestRequest(request)],
-      digest = sha256Json(args);
+    const keys: [string, string, string] = [scope.space.id, scope.who.actor, digestRequest(request)];
+      const digest = sha256Json(args);
     if (args[0] === 'grant' || args[0] === 'revoke' || (args[0] === 'channel' && args[2] === 'true'))
-      this.advancePolicy(scope.space.id);
+      {this.advancePolicy(scope.space.id);}
     await this.settle(scope, keys[2]);
     const initialPhase = args[0] === 'post' || args[0] === 'mention' ? JSON.stringify(['post', 'dx-' + randomUUID()]) : 'new';
     this.store.db
@@ -1638,9 +1638,9 @@ export class BoardSpaces {
     if (prev.digest !== digest) throw new Error('This request ID was already used with different input.');
     if (prev.result !== null) return JSON.parse(prev.result) as T;
     if (prev.phase === 'superseded')
-      throw new Error(
+      {throw new Error(
         'Another operation followed an interrupted request. Inspect the current channel and grants before trying again with a new request ID.'
-      );
+      );}
     const prepare = (recovery: Prepared<R>) =>
       this.store.db
         .query('UPDATE board_space_requests SET phase=? WHERE space=? AND actor=? AND request=?')
@@ -1654,7 +1654,7 @@ export class BoardSpaces {
   composerProfiles(reader: SpaceReader, name: string, path: string) {
     return this.useChannel(reader, name, path, 'read', ['post'], async (scope) => {
       if (scope.who.role === 'reader' || this.archives.state(scope.space.id, path).archived) throw denied();
-      const {actors} = await scope.api<{actors: {id:string}[]}>('/actors');
+      const {actors} = await scope.api<{actors: Array<{id:string}>}>('/actors');
       const prefix = boardPrincipal(scope.who.actor) + '+';
       const own = actors.filter(a => a.id.startsWith(prefix)).map(a => a.id.slice(prefix.length))
         .filter(n => /^[a-z][a-z0-9-]{0,31}$/.test(n));
@@ -1677,7 +1677,7 @@ export class BoardSpaces {
       !mentionGroups.includes(target) &&
       !/^(discord:\d{15,20}|agent:[a-f0-9-]{36})$/.test(target)
     )
-      throw Error('Choose a recipient from the channel picker.');
+      {throw new Error('Choose a recipient from the channel picker.');}
     if (!text.trim() || text.length > 4000) throw new Error('Send 1–4000 characters.');
     return this.useChannel(reader, name, path, 'write', ['post'], async (scope) => {
       const body = target
@@ -1691,16 +1691,16 @@ export class BoardSpaces {
         const lookup = async (id: string): Promise<MessageView | undefined> => {
           const found = await scope.authority.request(scope.who.actor, '/posts/' + id);
           if (found.status === 404) return undefined;
-          if (!found.ok) throw Error('The original post could not be checked.');
+          if (!found.ok) throw new Error('The original post could not be checked.');
           const { message } = await found.json();
-          if (!message) throw Error('The original post could not be checked.');
+          if (!message) throw new Error('The original post could not be checked.');
           return message;
         };
-        let id = saved?.[1], previous: MessageView | undefined;
+        let id = saved?.[1]; let previous: MessageView | undefined;
         if (!saved) {
           // Pre-rule versions used a predictable client ID and left the phase at 'new'.
           previous = await lookup('dx-' + sha256Json([scope.space.id, scope.who.actor, request]));
-          if (previous && previous.text !== body) throw Error('The original post differs from this request.');
+          if (previous && previous.text !== body) throw new Error('The original post differs from this request.');
           if (!previous) {
             id = 'dx-' + randomUUID();
             prepare(['post', id]);
@@ -1711,13 +1711,13 @@ export class BoardSpaces {
         const actorId = profile ? principal + '+' + profile.name.toLowerCase() : principal;
         let postingAs = profile;
         if (!previous && profile && profile.avatar === undefined) {
-          const { actors } = await scope.api<{ actors: { id: string; avatar: string | null }[] }>(
+          const { actors } = await scope.api<{ actors: Array<{ id: string; avatar: string | null }> }>(
             '/actors?' + new URLSearchParams({ id: actorId })
           );
           const avatar = actors.find(a => a.id === actorId)?.avatar;
           if (avatar?.startsWith('https://')) postingAs = displayProfile(profile.name, avatar);
         }
-        let message = previous, unresolved: string[] = [];
+        let message = previous; let unresolved: string[] = [];
         if (!message) {
           if (target) this.pickedWrites.set(scope.authority, { path, actor: scope.who.actor, target });
           try {
@@ -1737,7 +1737,7 @@ export class BoardSpaces {
           (parent && (message.replyTo ?? message.re) !== parent.id) ||
           message.channel !== path || !matchesFields(message.by, { principal, actor: actorId })
         )
-          throw new Error('The original post differs from this request.');
+          {throw new Error('The original post differs from this request.');}
         return {
           id: message.id,
           author: scope.who.actor,
@@ -1765,19 +1765,19 @@ export class BoardSpaces {
           );
           if (!saved) {
             if (grants.length || (await occupied(api, path, true)))
-              throw new Error(
+              {throw new Error(
                 'A channel or grant already occupies this path. Choose a fresh path for a private channel.'
-              );
+              );}
             prepare(change);
           } else if (grants.length && !(grants.length === 2 && privateChannelGrants(grants, who.actor, pattern)))
-            throw new Error('The private channel grants changed before creation finished.');
+            {throw new Error('The private channel grants changed before creation finished.');}
           if (!grants.length)
-            await api('/grants/batch', {
+            {await api('/grants/batch', {
               grants: [
                 { principals: [user(who.actor)], can: { [pattern]: 'all' } },
                 { principals: [{ kind: 'everyone' }], can: { [pattern]: [] } }
               ]
-            });
+            });}
         }
         await api('/channels', { path });
         return { channel: path, private: privateChannel };
@@ -1840,7 +1840,7 @@ export class BoardSpaces {
         this.installations.reserve(scope.space.id, spec);
         const active = installationGrants(grants).get(spec.key)?.[0]?.grant;
         if (active && !sameGrant(active, actor, spec.channel, integrationRights))
-          throw new Error('This installation already has an active grant. Review it in Manage grants.');
+          {throw new Error('This installation already has an active grant. Review it in Manage grants.');}
         prepare(change);
         const grant = active ?? await createUserGrant(scope.api, actor, spec.channel, integrationRights);
         return { id: grant.id, target: actor, pattern: spec.channel, can: [...integrationRights] };
@@ -1853,7 +1853,7 @@ export class BoardSpaces {
     return this.useChannel(reader, name, channel, 'read', [], async (scope) => {
       const grants = installationGrants(await nativeGrants(scope.api));
       const { watchers } = await scope.api<{
-        watchers: { owner: string; watch: Record<string, unknown>; sync: { key: string; platform: string }[] }[];
+        watchers: Array<{ owner: string; watch: Record<string, unknown>; sync: Array<{ key: string; platform: string }> }>;
       }>('/watchers');
       return this.installations.list(scope.space.id, channel).map((spec) => {
         const current = grants.get(spec.key)?.[0];
@@ -1907,7 +1907,7 @@ export class BoardSpaces {
         if (!target && !saved) throw denied();
         if (target) {
           if (target.principals.some((p) => p.kind === 'everyone') || foundingGrant(target, scope.space))
-            throw new Error('This grant protects the private audience or the founding manager.');
+            {throw new Error('This grant protects the private audience or the founding manager.');}
           prepare(change);
           const principal = grantUser(target);
           const gen = principal && managedGeneration('vercel:user:' + principal);
@@ -1926,7 +1926,7 @@ export class BoardSpaces {
           if (service) {
             const installation = this.installations.get(scope.space.id, service.key);
             if (!installation || !sameGrant(target, service.actor, installation.channel, integrationRights))
-              throw denied();
+              {throw denied();}
             await channelAccess(scope.api, installation.channel, 'manage');
             await this.check(reader, 'write');
             this.installations.rememberGrant(scope.space.id, service.key, target.id);
@@ -1964,7 +1964,7 @@ export class BoardSpaces {
           }
           this.archives.requireOpen(scope.space.id,channel);
           if (Date.parse(draft.at) <= Date.now())
-            throw Error('The previewed first send has passed. Choose a new time.');
+            {throw new Error('The previewed first send has passed. Choose a new time.');}
           const before = await scheduleList(scope.api, channel, undefined, true);
           prepare(['schedule', channel, before.at(-1)?.id.slice(1) ?? '0']);
           const { schedule } = await scope.api<{ schedule: ScheduleView }>('/schedules', {
@@ -1994,14 +1994,14 @@ export class BoardSpaces {
       const r = await authority.request(actor, path, nativeRequest(body, profile));
       const value = await r.json();
       if (!r.ok)
-        throw new WatchRequestError(
+        {throw new WatchRequestError(
           r.status,
           String(value.error?.code ?? 'unavailable'),
           path.split('?')[0]!,
           r.status === 422 && value.error?.code === 'dropped' && typeof value.error.message === 'string'
             ? value.error.message.slice(0, 512)
             : undefined
-        );
+        );}
       return value as T;
     };
   }
@@ -2018,8 +2018,8 @@ export class BoardSpaces {
     }
   }
   private async runWatcher(space: Space, authority: BoardAuthority, w: ManagedWatcher, pull: boolean) {
-    const identity = watcherIdentity(w.gen),
-      system = this.watcherApi(authority, 'space:' + space.id);
+    const identity = watcherIdentity(w.gen);
+      const system = this.watcherApi(authority, 'space:' + space.id);
     const grants = (await system<{ grants: GrantView[] }>('/grants')).grants;
     const grant = grants.find((g) => sameGrant(g, identity, w.channel, watcherRights));
     if (w.state !== 'stopping') {
@@ -2044,7 +2044,7 @@ export class BoardSpaces {
       return 300000;
     }
     const verify = async () => {
-      if (!(await this.managerPresent(authority, w))) throw Error('Watcher manager unavailable.');
+      if (!(await this.managerPresent(authority, w))) throw new Error('Watcher manager unavailable.');
     };
     const api = this.watcherApi(authority, identity, verify);
     if (w.state === 'installing') {
@@ -2117,11 +2117,11 @@ export class BoardSpaces {
   }
   previewWatcher(reader: SpaceReader, name: string, path: string, input: unknown) {
     return this.useChannel(reader, name, path, 'read', watcherManagerRights, async (scope) => {
-      const spec = watchSpec(input),
-        previous = this.watchers.current(scope.space.id, path, spec.id);
-      if (previous && previous.state !== 'stopped') throw Error('Stop the current watcher before replacing it.');
+      const spec = watchSpec(input);
+        const previous = this.watchers.current(scope.space.id, path, spec.id);
+      if (previous && previous.state !== 'stopped') throw new Error('Stop the current watcher before replacing it.');
       const query = new URLSearchParams({ channel: path, last: '20', ...(spec.label ? { label: spec.label } : {}) });
-      const { events } = await scope.api<{ events: { type: string; cursor: string; message?: MessageView }[] }>(
+      const { events } = await scope.api<{ events: Array<{ type: string; cursor: string; message?: MessageView }> }>(
         '/events?' + query
       );
       return {
@@ -2182,7 +2182,7 @@ export class BoardSpaces {
         await this.check(reader, 'write');
       });
       if ((JSON.parse(w.spec) as WatchSpec).event !== 'message.posted')
-        throw Error('Only a message.posted watcher responds to reminders.');
+        {throw new Error('Only a message.posted watcher responds to reminders.');}
       return this.watchers.remind(w, scope.who.actor, digestRequest(request), text, delay, api);
     });
   }
@@ -2229,13 +2229,13 @@ export class BoardSpaces {
   ) {
     return this.useChannel(reader, name, path, 'read', ['manage'], async (scope) => {
       if ((kind !== 'post' && kind !== 'edit') || !text.trim() || text.length > 4000)
-        throw Error('Supply post or edit and 1–4000 characters.');
+        {throw new Error('Supply post or edit and 1–4000 characters.');}
       const current =
         proposed === undefined
           ? this.postingRules.current(scope.space.id, path)
           : this.postingRules.preview(scope.space.id, path, postingRule(proposed));
       if (expected !== undefined && current.version !== expected)
-        throw Error('The posting rules changed. Open a fresh preview.');
+        {throw new Error('The posting rules changed. Open a fresh preview.');}
       return evaluateRules(current.rules, ruleSource(source), kind, text);
     });
   }
@@ -2266,15 +2266,15 @@ export class BoardSpaces {
   command(reader: SpaceReader, [verb = '', ...values]: string[], request: string, cursor?: unknown, signal?: AbortSignal) {
     if (verb === 'profile' || verb === 'picture') {
       const target = profileTarget.safeParse(values);
-      if (target.success) return this.profile(reader, ...target.data, undefined, undefined, signal)
-        .then(profile => verb === 'picture' ? this.board.profiles.pictures.response(profile) : profile);
+      if (target.success) {return this.profile(reader, ...target.data, undefined, undefined, signal)
+        .then(profile => verb === 'picture' ? this.board.profiles.pictures.response(profile) : profile);}
     }
     const command = spaceCommands.get(verb);
     if (!command?.observer && reader.credential && this.board.agentAccess.enrollment(reader.credential, 'reader')) throw denied();
-    if (!command) throw Error(spaceUsage);
+    if (!command) throw new Error(spaceUsage);
     return command.run({ spaces: this, reader, request, get cursor() {
       if (cursor == null || typeof cursor === 'string') return cursor ?? undefined;
-      throw Error('Supply a named Board cursor from the previous response.');
+      throw new Error('Supply a named Board cursor from the previous response.');
     } }, values);
   }
   async close() {
@@ -2291,12 +2291,12 @@ function spaceCommand(observer: boolean) {
   return <A extends unknown[], R>(schema: z.ZodType<A>, handle: (ctx: CommandContext, args: A) => R, usage?: string) =>
     ({ observer, run: parseRoute(schema, handle, usage) });
 }
-const inspect = spaceCommand(true), worker = spaceCommand(false);
-const text = z.string(), word = text.min(1), scope = [word, word] as const;
+const inspect = spaceCommand(true); const worker = spaceCommand(false);
+const text = z.string(); const word = text.min(1); const scope = [word, word] as const;
 const profileTarget = z.tuple([text, text]);
-const board = z.tuple([word]), channel = z.tuple(scope), prefix = z.tuple([word, text.optional()]);
-const one = z.tuple([...scope, text]), two = z.tuple([...scope, text, text]), three = z.tuple([...scope, text, text, text]);
-const revision = text.regex(/^\d+$/).transform(Number), keepDocument = z.literal('keep-target-doc').optional();
+const board = z.tuple([word]); const channel = z.tuple(scope); const prefix = z.tuple([word, text.optional()]);
+const one = z.tuple([...scope, text]); const two = z.tuple([...scope, text, text]); const three = z.tuple([...scope, text, text, text]);
+const revision = text.regex(/^\d+$/).transform(Number); const keepDocument = z.literal('keep-target-doc').optional();
 const json = (raw: string): unknown => JSON.parse(raw);
 function threadSubscription(follow: boolean) {
   return worker(z.tuple([...scope, word]), ({ spaces, reader }, args) => spaces.followThread(reader, ...args, follow));
@@ -2314,7 +2314,7 @@ const messageBody = z.union([z.tuple([text]), z.tuple([text, z.literal('--as'), 
 function compose(verb: SpacePost[0]) {
   return worker(channel.rest(text), ({ spaces, reader, request }, [board, path, ...content]) => {
     const [first, ...rest] = content;
-    if (first === undefined) throw Error(composeUsage);
+    if (first === undefined) throw new Error(composeUsage);
     const [body, , name, avatar] = checked(messageBody, verb === 'post' ? content : rest, composeUsage);
     const command: SpacePost = verb === 'post' ? [verb, path, body] : [verb, path, first, body];
     const profile = name === undefined ? undefined : { name, avatar: avatar === 'remove' ? null : avatar };
@@ -2375,7 +2375,7 @@ const spaceCommands = new Map(Object.entries({
     spaces.applyRule(reader, name, path, Number(version), json(raw), request)),
   'test-rules': worker(three, ({ spaces, reader }, args) => spaces.testRules(reader, ...args)),
   schedules: worker(z.tuple([...scope, text.optional(), text.optional()]), ({ spaces, reader }, [name, path, state, message]) => {
-    if (state && !['pending', 'all'].includes(state)) throw Error('Choose pending or all for schedules.');
+    if (state && !['pending', 'all'].includes(state)) throw new Error('Choose pending or all for schedules.');
     return spaces.schedules(reader, name, path, message, state === 'all');
   }),
   'cancel-schedule': worker(one, ({ spaces, reader }, args) => spaces.cancelSchedule(reader, ...args)),

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { DefaultRestOptions, type ResponseLike } from 'discord.js';
 
-const port = process.env.FORUM_FIXTURE_PORT, actor = process.env.DISWARM_AGENT_BOT_ID;
+const port = process.env.FORUM_FIXTURE_PORT; const actor = process.env.DISWARM_AGENT_BOT_ID;
 assert(port && /^\d+$/.test(port) && actor);
 const local = 'http://127.0.0.1:' + port;
 const request = globalThis.fetch;

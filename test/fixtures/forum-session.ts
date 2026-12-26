@@ -9,7 +9,7 @@ export const member = '111111111111111111';
 
 export function gateway(adapter: DiscordAdapter) {
   const cards = new Map<string, string>();
-  let next = 300000000000000000n, edits = 0, starters = 0;
+  let next = 300000000000000000n; let edits = 0; let starters = 0;
   function write(id: string, payload: { components: unknown[] }) {
     if (cards.has(id)) edits++;
     cards.set(id, JSON.stringify(payload.components));
@@ -63,7 +63,7 @@ export async function privateMode(adapter: DiscordAdapter, actor: string, mode?:
     get deferred() { return flags !== 0; },
     deferReply: async (options: { flags: number }) => { flags = options.flags; },
     editReply: async (payload: ReturnType<typeof discordEditPayload>) => answer.resolve(payload),
-    reply: async () => answer.reject(Error('Unexpected immediate reply to /diswarm mode'))
+    reply: async () => answer.reject(new Error('Unexpected immediate reply to /diswarm mode'))
   };
   adapter.client.emit(Events.InteractionCreate, command as unknown as ClientEvents[Events.InteractionCreate][0]);
   const payload = await withDeadline(answer.promise, 10000, 'Missing mode response');
@@ -72,7 +72,7 @@ export async function privateMode(adapter: DiscordAdapter, actor: string, mode?:
   return { body: JSON.stringify(payload.components), files: payload.files };
 }
 
-type Options = { message?: string; actor?: string; channel?: string; id?: string; fields?: (string | string[])[]; privateSource?: boolean; guildId?: string };
+type Options = { message?: string; actor?: string; channel?: string; id?: string; fields?: Array<string | string[]>; privateSource?: boolean; guildId?: string };
 type Response = { flags?: number; content?: string; components?: unknown[] };
 
 export function press(adapter: DiscordAdapter, customId: string, options: Options = {}) {

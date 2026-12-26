@@ -15,7 +15,7 @@ async function run(png: Buffer | undefined, reuse: boolean) {
   const agent = await d.open(alice);
   const options = { post, harness: 'codex' as const, actors: new Set([owner]), bot: false,
     images: true, limit: 4, seconds: 0, prepare: reuse ? chatPrompt(true) : undefined };
-  const prompts: string[] = [], receipts = [];
+  const prompts: string[] = []; const receipts = [];
   const reply: Respond = async (_, text, signal, { pngs } = {}) => {
     assert.equal(pngs?.length, png ? 1 : 0);
     prompts.push(sha256Json([text, pngs]));
@@ -47,7 +47,7 @@ function median(samples: Result[]) {
 
 for (const png of [undefined, await swatch('#33aaff', 4000, 2860)]) {
   const pairs = png ? 5 : 31;
-  const fresh: Result[] = [], reused: Result[] = [];
+  const fresh: Result[] = []; const reused: Result[] = [];
   const { digest } = await run(png, true);
   for (let i = 0; i < pairs; i++) {
     if (i % 2 === 0) fresh.push(await run(png, false));
@@ -55,7 +55,7 @@ for (const png of [undefined, await swatch('#33aaff', 4000, 2860)]) {
     if (i % 2 !== 0) fresh.push(await run(png, false));
   }
   for (const result of [...fresh, ...reused]) assert.equal(result.digest, digest);
-  const before = median(fresh), after = median(reused);
+  const before = median(fresh); const after = median(reused);
   const fixture = png ? '4000x2860 PNG' : 'text';
   console.log(JSON.stringify({ fixture, pairs, model: 'scripted', discord: 'in memory', before, after, digest }));
   console.log(`Follow-up (${fixture}, local, scripted model) ${before.followupMs.toFixed(2)} ms → ${after.followupMs.toFixed(2)} ms. Four turns ${before.totalMs.toFixed(2)} ms → ${after.totalMs.toFixed(2)} ms.`);

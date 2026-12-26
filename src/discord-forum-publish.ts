@@ -60,7 +60,7 @@ function summary(plan: ReturnType<typeof planRequest>['plan']) {
   const lines = [];
   for (const i of plan.order) {
     const row = plan.steps[i];
-    if (!row) throw Error();
+    if (!row) throw new Error();
     const target = row.for ? '<@' + row.for + '>' : 'Open';
     const after = row.needs.length ? ' · after ' + row.needs.map(key => '`' + key + '`').join(', ') : '';
     lines.push('**' + (row.key ?? i + 1) + '** · ' + displayText(row.title, 68).toWellFormed() + ' · ' + stepLabel(plan, i) + target + after);
@@ -96,7 +96,7 @@ async function confirm(agent: ForumAgent, reader: Reader, request: Request, memb
   const draft = { post:request.source, memberVersion };
   const read = (view: Discussion) => {
     const current = proposal(view, { from:reader.owner, via:agent.me });
-    if (current.digest !== request.digest) throw Error();
+    if (current.digest !== request.digest) throw new Error();
     return current;
   };
   const { id } = await agent.answer(draft.post, request.target, request.content, async view => {
@@ -104,7 +104,7 @@ async function confirm(agent: ForumAgent, reader: Reader, request: Request, memb
     await access(reader, draft, request.target);
   });
   const fresh = read(await agent.discussion(draft.post));
-  if (fresh.confirmation !== id) throw Error();
+  if (fresh.confirmation !== id) throw new Error();
   await access(reader, draft, id);
   return progress(reader, fresh);
 }
@@ -114,8 +114,8 @@ function checkSelection(reader:Reader, view:Discussion, request:Request, memberV
   if (!selected) return;
   const root = view.messages[0];
   if (!root || selected.version!==attachmentVersion(root) || selected.memberVersion!==memberVersion ||
-      selected.publisher!==request.publisher) throw Error();
-  if (selected.receipt && (!('plan' in request) || request.result?.receipt!==selected.receipt)) throw Error();
+      selected.publisher!==request.publisher) throw new Error();
+  if (selected.receipt && (!('plan' in request) || request.result?.receipt!==selected.receipt)) throw new Error();
 }
 
 function readProposal(view:Discussion, reader:Reader, via:string) {
@@ -131,10 +131,10 @@ export async function publishPanel(agent: ForumAgent, reader: Reader, view: Disc
   const { owner, board, channel:post } = reader;
   const memberVersion = board.memberAccess.status(owner).version;
   await access(reader, { post, memberVersion }, post);
-  if (view.thread.owner_id !== owner) throw Error();
+  if (view.thread.owner_id !== owner) throw new Error();
   const request = readProposal(view,reader,agent.me);
   if (!request) return response('Use a new, unedited post with `!plan @Publisher` and a goal or JSON task list on the next line. Use local dependencies. Optional time limit on line one, e.g. `for 30m` (5–240 minutes).');
-  if (!canPublish(reader, request.publisher)) throw Error();
+  if (!canPublish(reader, request.publisher)) throw new Error();
   checkSelection(reader,view,request,memberVersion);
   const token = sha256Json([request.digest, memberVersion]).slice(0, 32);
   const page = previewStep(token,publish);
@@ -155,6 +155,6 @@ export async function checkSource(agent: ForumAgent, reader: Reader, prior: Publ
   const source = await agent.discussion(reader.channel);
   const fresh = planRequest(source, { from:reader.owner, via:agent.me });
   if (fresh.digest !== prior.digest || fresh.confirmation !== prior.confirmation ||
-      !sameRelease(fresh.result,prior.published)) throw Error();
+      !sameRelease(fresh.result,prior.published)) throw new Error();
   return fresh;
 }

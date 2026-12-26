@@ -20,7 +20,7 @@ const sample = (patch: Partial<ThreadGoal> = {}): ThreadGoal => ({ threadId: 'ro
 
 class GoalCodex extends EventEmitter implements CodexPort {
   connected = true; epoch = 'connection-1'; goal: ThreadGoal | null = null;
-  calls: { method: string; params: any }[] = [];
+  calls: Array<{ method: string; params: any }> = [];
   failSetAfterCommit = false;
   async request<T = any>(method: string, params: any = {}): Promise<T> {
     this.calls.push({ method, params });
@@ -43,12 +43,12 @@ class GoalCodex extends EventEmitter implements CodexPort {
   async respond(): Promise<void> {}
 }
 function response(edit: GoalReply['edit'], id = '100'): GoalReply { return { id, edit }; }
-const cleanup: (() => void | Promise<void>)[] = [];
+const cleanup: Array<() => void | Promise<void>> = [];
 afterEach(async () => { for (const fn of cleanup.splice(0).reverse()) await fn(); });
 function fixture(path = ':memory:') {
   const store = new Store(path); store.saveBinding(binding);
   const codex = new GoalCodex();
-  const sent: Delivery[] = []; const edits: { id: string; delivery: Delivery }[] = [];
+  const sent: Delivery[] = []; const edits: Array<{ id: string; delivery: Delivery }> = [];
   const chat = { checkThread: async () => {}, createThread: async () => 'channel', send: async (_channel: string, delivery: Delivery) => {
     sent.push(delivery); return `message-${sent.length}`;
   }, edit: async (_channel: string, id: string, delivery: Delivery) => { edits.push({ id, delivery }); } };

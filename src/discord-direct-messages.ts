@@ -19,18 +19,18 @@ export async function interactDirectMessages(
   let unsent = '';
   try {
     if (input.isModalSubmit()) unsent = input.fields.getTextInputValue('body');
-    const d = board?.directMessages, location = forumPanelLocation(input, board?.tasks.forum);
-    if (!board || !d || !location || !input.guildId) throw Error('Open direct messages in the Board forum or one of its posts.');
+    const d = board?.directMessages; const location = forumPanelLocation(input, board?.tasks.forum);
+    if (!board || !d || !location || !input.guildId) throw new Error('Open direct messages in the Board forum or one of its posts.');
     const { channel, member, actor, forum } = location;
-    const slash = input.isChatInputCommand(),
-      [action, key] = slash ? ['list', ''] : input.customId.slice('dx:dm:'.length).split(':');
+    const slash = input.isChatInputCommand();
+      const [action, key] = slash ? ['list', ''] : input.customId.slice('dx:dm:'.length).split(':');
     const reader = { member };
     const allowed = async () => {
       if (
         !(await board.postAccess(member, forum, 'read')) ||
         (channel !== forum && !(await board.postAccess(member, channel, 'read')))
       )
-        throw Error('This Board conversation is unavailable.');
+        {throw new Error('This Board conversation is unavailable.');}
     };
     const panel = slash ? { kind: 'dm' as const } : board.browser.load(actor, channel, key!, 'Reopen Board direct messages.', 'dm');
     const save = (v: Omit<DMPanel, 'kind'>) => board.browser.save(actor, channel, { kind: 'dm', ...v });
@@ -43,7 +43,7 @@ export async function interactDirectMessages(
         current.version !== panel.version ||
         !(await board.postAccess(member, forum, 'write'))
       )
-        throw Error('Reopen the conversation to check its current audience.');
+        {throw new Error('Reopen the conversation to check its current audience.');}
       await input.showModal(
         textModal('dx:dm:send:' + key, 'Write a Board message',
           field('body', 'Message', 1800, true),
@@ -57,19 +57,19 @@ export async function interactDirectMessages(
     const reply = async (
       content: string,
       components: Rows,
-      embeds: { description: string; footer?: { text: string } }[] = []
+      embeds: Array<{ description: string; footer?: { text: string } }> = []
     ) => {
       await allowed();
       if (audience) await d.verify(reader, audience.id, audience.version);
       await input.editReply({ content, components, embeds, attachments: [], allowedMentions: { parse: [] } });
     };
     const selected = input.isStringSelectMenu() ? panel.choices?.[Number(input.values[0])] : undefined;
-    if (input.isStringSelectMenu() && !selected) throw Error('Select an entry from the displayed page.');
+    if (input.isStringSelectMenu() && !selected) throw new Error('Select an entry from the displayed page.');
     const manage = slash ? input.options.getString('agent-access') : panel.agent;
     const target = slash ? input.options.getString('with') : action === 'pick-contact' ? selected : undefined;
     const file = slash ? input.options.getAttachment?.('file') : undefined;
-    if (file && !target) throw Error('Choose the recipient in the with option to preview this file.');
-    if (manage && target) throw Error('Choose either a recipient or agent settings.');
+    if (file && !target) throw new Error('Choose the recipient in the with option to preview this file.');
+    if (manage && target) throw new Error('Choose either a recipient or agent settings.');
     if (manage) {
       const status = await d.permission(
         member,
@@ -101,7 +101,7 @@ export async function interactDirectMessages(
       const opened = await d.open(reader, /^\d{15,20}$/.test(target) ? 'discord:' + target : target);
       if (opened.kind === 'owner-chat') {
         if (file)
-          throw Error('This pair uses your existing agent chat. Direct-message uploads apply to peer conversations.');
+          {throw new Error('This pair uses your existing agent chat. Direct-message uploads apply to peer conversations.');}
         return await reply('Your existing agent conversation contains this pair’s history and access settings.', [
           row(
             discordButton('dx:chat:open:' + opened.agent, 'Open agent chat')
@@ -155,14 +155,14 @@ export async function interactDirectMessages(
       if (downloads.length) rows.push(row(...downloads));
       if (file) {
         if (!d.fileLimit || file.size > d.fileLimit)
-          throw Error('File sharing is disabled or this file exceeds the configured size limit.');
+          {throw new Error('File sharing is disabled or this file exceeds the configured size limit.');}
         const { name, url, contentType, size } = file;
         rows.push(row(button(compact('Share ' + name, 80), 'share-file', { ...audience, upload: { name, url, contentType, size } })));
       }
       // Discord caps message content at 2000 characters. A long reader list moves to its own paged view.
       if (summary.length > 1900) {
         if (action === 'audience') {
-          const start = panel.head ?? 0, next = start + 12;
+          const start = panel.head ?? 0; const next = start + 12;
           const buttons = [control('Conversation', 'view', token)];
           if (next < v.readers.length) buttons.push(button('More readers', 'audience', { id, head: next }));
           return await reply('**Readers**\n' + v.readers.slice(start, next).map(showActor).join('\n'), [row(...buttons)]);
@@ -188,7 +188,7 @@ export async function interactDirectMessages(
     const list = await d.list(reader, observed, after);
     const token = save({ choices: list.items.map((v) => v.id), after: list.next ?? undefined, observed });
     if (list.items.length)
-      rows.push(
+      {rows.push(
         pick(
           'Open conversation',
           'pick-pair',
@@ -197,7 +197,7 @@ export async function interactDirectMessages(
             (v) => v.writers.filter((a) => a !== actor).join(' and ') + (v.unread ? ' · ' + v.unread + ' unread' : '')
           )
         )
-      );
+      );}
     const buttons = [
       button('Start conversation', 'contacts', {}),
       button(observed ? 'My conversations' : 'Observed conversations', observed ? 'list' : 'observed', {})

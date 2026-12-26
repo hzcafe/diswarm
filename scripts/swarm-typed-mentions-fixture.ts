@@ -23,9 +23,9 @@ export async function verifyForumTypedMentions(
   agent: string,
   patch: Buffer
 ) {
-  const spaces = board.spaces!,
-    reader = { member: owner },
-    lane = 'names/review-' + task.slice(0, 8);
+  const spaces = board.spaces!;
+    const reader = { member: owner };
+    const lane = 'names/review-' + task.slice(0, 8);
   const phone = chatDevice(
     (i) => interactSpaces(i, board, config),
     config.guildId,
@@ -35,8 +35,8 @@ export async function verifyForumTypedMentions(
   );
   const key = join(config.stateDir, 'replacement-agent.key');
   const cli = credentialCommands(boardCommands(config.stateDir), key, 'space');
-  const marker = 'Private typed mention ' + task,
-    target = 'agent:' + agent;
+  const marker = 'Private typed mention ' + task;
+    const target = 'agent:' + agent;
   const workerName = store.db
     .query<{ name: string }, string[]>('SELECT name FROM board_agents WHERE forum=? AND agent=?')
     .get(config.boardForumId!, agent)!.name;
@@ -62,7 +62,7 @@ export async function verifyForumTypedMentions(
   const [ownerName] = await board.directoryNames('actor', owner);
   assert(ownerName, 'A current guild display name is needed for the return mention.');
   const conn = await openBoardConnection(config.stateDir, name, lane, key);
-  let message: string, file: string;
+  let message: string; let file: string;
   try {
     const headers = { authorization: 'Bearer ' + conn.token };
     const upload = await fetch(conn.url + '/attachments', {

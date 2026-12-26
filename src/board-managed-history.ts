@@ -99,12 +99,12 @@ export function appendLifecycle(
   ctx: { appendFact: ReturnType<typeof nativeFactWriter>; byNative: ReadonlyMap<string, Mapping> },
   actor: string, task: Task, row: JournalChange, nativeAuthor: () => string
 ) {
-  const p = journalPayload(row), mapping = ctx.byNative.get(String(p.id));
+  const p = journalPayload(row); const mapping = ctx.byNative.get(String(p.id));
   if (!mapping || (row.event_type !== 'task.ready' && task.id !== mapping.source))
-    throw new Error('Unbound native history event.');
+    {throw new Error('Unbound native history event.');}
   const system = row.event_type === 'task.ready' || row.event_type === 'task.expired';
   if (system ? p.by !== undefined : claimAuthor.safeParse(p.by).data?.actor !== nativeAuthor())
-    throw new Error('Native history author differs from its accepted receipt.');
+    {throw new Error('Native history author differs from its accepted receipt.');}
   const add = (fact: BoardFact) => ctx.appendFact(mapping.source, system ? 'board' : actor, row, fact);
   const transition = nativeTransition(row.event_type, p, mapping);
   if (transition) return add(transition);
@@ -146,7 +146,7 @@ export function promoteHistory(
 ) {
   const { idx: native, event_id: event, created_at: at } = journal;
   const row = db
-    .query<BoardEventRow, (string | number)[]>('SELECT seq,root,actor,at,fact FROM board_events WHERE forum=? AND ' + (ordinal ? "json_extract(fact,'$.nativePartOf')=? AND json_extract(fact,'$.ordinal')=?" : position + '=?'))
+    .query<BoardEventRow, Array<string | number>>('SELECT seq,root,actor,at,fact FROM board_events WHERE forum=? AND ' + (ordinal ? "json_extract(fact,'$.nativePartOf')=? AND json_extract(fact,'$.ordinal')=?" : position + '=?'))
     .get(partition, native, ...(ordinal ? [ordinal] : []));
   if (!row) throw new Error('Missing projected native history position during rollback.');
   const { nativePosition, nativePartOf, ordinal: part = 0, nativeEvent, ...recorded } = JSON.parse(row.fact);
@@ -160,7 +160,7 @@ export function promoteHistory(
     nativeEvent !== event ||
     !isDeepStrictEqual(recorded, JSON.parse(data))
   )
-    throw new Error('Native history does not match the previously delivered cursor.');
+    {throw new Error('Native history does not match the previously delivered cursor.');}
   db.query('UPDATE board_events SET forum=?,fact=? WHERE forum=? AND seq=?').run(forum, data, partition, row.seq);
   return { seq: row.seq, root, actor, fact: data };
 }

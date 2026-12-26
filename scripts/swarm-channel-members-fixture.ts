@@ -22,11 +22,11 @@ export async function verifyForumChannelMembers(
   agent: string,
   patch: Uint8Array
 ) {
-  const viewer = { member: owner },
-    spaces = board.spaces!,
-    lane = 'members/review-' + task.slice(0, 8),
-    target = 'agent:' + agent,
-    creator = 'discord:' + owner;
+  const viewer = { member: owner };
+    const spaces = board.spaces!;
+    const lane = 'members/review-' + task.slice(0, 8);
+    const target = 'agent:' + agent;
+    const creator = 'discord:' + owner;
   const phone = chatDevice((i) => interactSpaces(i, board, config), config.guildId, config.boardForumId!, post, owner);
   const open = async () => {
     const channel = await phone({ command: 'space', strings: { board: name, path: lane } });
@@ -38,8 +38,8 @@ export async function verifyForumChannelMembers(
   await spaces.channel(viewer, name, lane, true, 'member-lane');
   const grant = await spaces.grant(viewer, name, lane, target, 'writer', 'participate');
   const conn = await openBoardConnection(config.stateDir, name, lane, key);
-  const headers = { authorization: 'Bearer ' + conn.token },
-    marker = 'Private member evidence ' + task;
+  const headers = { authorization: 'Bearer ' + conn.token };
+    const marker = 'Private member evidence ' + task;
   const sha256 = createHash('sha256').update(patch).digest('hex');
   const send = async (body: unknown) => {
     const response = await fetch(conn.url + '/messages', {

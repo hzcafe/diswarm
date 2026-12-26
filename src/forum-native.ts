@@ -37,7 +37,7 @@ async function open(codex: CodexPort, cwd: string) {
   });
   if (!isolated(result, cwd) || result.activePermissionProfile?.id !== permissions ||
       result.approvalPolicy !== 'never' || result.approvalsReviewer !== 'user')
-    throw Error('Codex did not confirm an isolated read-only conversation.');
+    {throw new Error('Codex did not confirm an isolated read-only conversation.');}
   return result.thread.id;
 }
 
@@ -116,7 +116,7 @@ export async function codexReply(codex: CodexPort, cwd: string, prompt: string |
     const result = await waitFor(turn.id);
     signal.throwIfAborted();
     if (result && 'questions' in result) return forumQuestion(result.questions, request.formatQuestion);
-    if (!result?.answer) throw Error('Codex gave no final answer.');
+    if (!result?.answer) throw new Error('Codex gave no final answer.');
     active = undefined;
     return result.answer;
   } finally {
@@ -167,12 +167,12 @@ async function claudeAnswer(cwd: string, prompt: Prompt, signal?: AbortSignal) {
     if (abortController.signal.aborted) close();
     abortController.signal.throwIfAborted();
     for await (const m of stream)
-      if (m.type === 'result' && m.subtype === 'success' && !m.is_error) {
+      {if (m.type === 'result' && m.subtype === 'success' && !m.is_error) {
         abortController.signal.throwIfAborted();
         prompt.observe?.(responseTokens(m.usage));
         return m.result;
-      }
-    throw Error('Claude Code gave no final answer.');
+      }}
+    throw new Error('Claude Code gave no final answer.');
   } finally { clearTimeout(timer); signal?.removeEventListener('abort', abort); }
 }
 

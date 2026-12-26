@@ -56,14 +56,14 @@ function description(profile: ParticipantProfile) {
   if (profile.approvedBy) lines.push('Activated by · `' + profile.approvedBy + '`');
   if (profile.joinedVia === 'host pairing') lines.push('Enrolled through host pairing');
   if (profile.agents.length)
-    lines.push(
+    {lines.push(
       'Owned workers · ' +
         profile.agents
           .slice(0, 4)
           .map((a) => clean(a.name, 50))
           .join(', ') +
         (profile.agents.length > 4 ? ' · ' + profile.agents.length + ' total' : '')
-    );
+    );}
   lines.push(
     '',
     '**Recorded activity**',
@@ -83,7 +83,7 @@ function description(profile: ParticipantProfile) {
   if (runtime) {
     lines.push('', '**Declared runtime** · ' + runtime.reportedBy + ' supplied');
     for (const [key, v] of Object.entries(runtime.fields))
-      lines.push(key + ' · ' + clean(Array.isArray(v) ? v.join(', ') : v, 200));
+      {lines.push(key + ' · ' + clean(Array.isArray(v) ? v.join(', ') : v, 200));}
   }
   return lines.join('\n');
 }
@@ -94,24 +94,24 @@ export async function showProfile(
   action = 'show',
   fetchPicture = downloadBoardAttachment
 ) {
-  const member = input.user.id,
-    channel = input.channelId!,
-    forum = board.tasks.forum;
+  const member = input.user.id;
+    const channel = input.channelId!;
+    const forum = board.tasks.forum;
   if (
     !input.guildId ||
     !inBoardForum(input, forum) ||
     !(await board.postAccess(member, channel, 'read'))
   )
-    throw Error('Open the profile in its original forum.');
+    {throw new Error('Open the profile in its original forum.');}
   const get = () => {
     if (!panel.board) return board.analytics.profile(member, channel, panel.target);
     if (!panel.path || !panel.identity || !board.spaces?.matches(panel.board, panel.identity))
-      throw Error('The original named Board is unavailable.');
+      {throw new Error('The original named Board is unavailable.');}
     return board.spaces.profile({ member }, panel.board, panel.target, panel.path, channel);
   };
   let profile = await get();
   if (action === 'save' && input.isModalSubmit()) {
-    if (!profile.editable || panel.revision === undefined) throw Error('Reopen your worker profile.');
+    if (!profile.editable || panel.revision === undefined) throw new Error('Reopen your worker profile.');
     await board.profiles.edit(
       profile.actor,
       { kind: 'runtime', editor: { member }, raw: input.fields.getTextInputValue('runtime') },
@@ -122,10 +122,10 @@ export async function showProfile(
   }
   if (action === 'replace-picture' && input.isModalSubmit()) {
     if (panel.pictureRevision === undefined || !board.profiles.canEditPicture(member, profile.actor))
-      throw Error('Reopen the profile.');
+      {throw new Error('Reopen the profile.');}
     const file = input.fields.getUploadedFiles('picture')?.first();
     const choice = input.fields.getTextInputValue('pattern').trim();
-    if (file && choice) throw Error('Choose one uploaded picture or one pattern.');
+    if (file && choice) throw new Error('Choose one uploaded picture or one pattern.');
     const change: PictureChange | null = file
       ? { kind: 'upload', bytes: await fetchPicture(file, maxPictureBytes) }
       : choice === 'remove'
@@ -134,7 +134,7 @@ export async function showProfile(
           ? { kind: 'pattern', seed: Number(choice) }
           : null;
     if (!change)
-      throw Error('Upload a picture, enter a pattern number, or enter remove to restore the pattern.');
+      {throw new Error('Upload a picture, enter a pattern number, or enter remove to restore the pattern.');}
     await board.profiles.edit(
       profile.actor,
       { ...change, editor: { member, profile: get } },
@@ -195,11 +195,11 @@ export async function interactProfile(
 ) {
   try {
     const [, , action, token] = input.customId.split(':');
-    if (!board || !input.channelId || !token) throw Error('Reopen the profile.');
+    if (!board || !input.channelId || !token) throw new Error('Reopen the profile.');
     const panel = board.browser.load('discord:' + input.user.id, input.channelId, token, 'Reopen the profile.', 'participantProfile');
     if (action === 'picture' && input.isButton()) {
       if (panel.pictureRevision === undefined || !board.profiles.canEditPicture(input.user.id, panel.target))
-        throw Error('Reopen the profile.');
+        {throw new Error('Reopen the profile.');}
       const modal = new ModalBuilder()
         .setCustomId('dx:profile:replace-picture:' + token)
         .setTitle('Change profile picture')
@@ -214,7 +214,7 @@ export async function interactProfile(
       return;
     }
     if (action === 'edit' && input.isButton()) {
-      if (panel.revision === undefined) throw Error('Reopen the profile.');
+      if (panel.revision === undefined) throw new Error('Reopen the profile.');
       await input.showModal(
         textModal(
           'dx:profile:save:' + token,

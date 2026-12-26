@@ -21,7 +21,7 @@ export const unavailable = 'Missing or inconsistent plan index. Check the publis
 const pageSize = 70;
 const heading = (receipt: string) => '-# Plan index · ' + receipt + ' · ';
 
-export function publication(digest: string, tasks: { key?: string; id: string }[]) {
+export function publication(digest: string, tasks: Array<{ key?: string; id: string }>) {
   const ids = tasks.map(t => t.id);
   const receipt = sha256Json([digest, ids]);
   const result = 'Published ' + tasks.length + ' tasks.\n-# Plan receipt ' + receipt;
@@ -42,7 +42,7 @@ function indexMessages({ messages, thread, task }: Gate) {
 
 export function checkPages(view: Gate, pages: string[]) {
   const present = indexMessages(view);
-  if (pages.some(page => !present.has(page))) throw Error(unavailable);
+  if (pages.some(page => !present.has(page))) throw new Error(unavailable);
 }
 
 // Longer releases used to retain only the digest. Keeping the result unchanged lets older publishers replay it.
@@ -63,7 +63,7 @@ function pageLinks(view: Gate, receipt: string) {
   for (const text of indexMessages(view)) {
     if (!text.startsWith(prefix)) continue;
     const [number, links] = text.slice(prefix.length).split('\n');
-    if (!links || !number || pages.has(Number(number))) throw Error(unavailable);
+    if (!links || !number || pages.has(Number(number))) throw new Error(unavailable);
     pages.set(Number(number), links.split(' '));
   }
   return Array.from({ length: pages.size }, (_, i) => pages.get(i + 1) ?? []).flat();
@@ -73,7 +73,7 @@ export function taskKind(task: Pick<ForumTask, 'project' | 'commit'>) {
   return task.project || task.commit ? 'code' : 'text';
 }
 
-export function mixedDigest(kinds: ('code' | 'text')[]) {
+export function mixedDigest(kinds: Array<'code' | 'text'>) {
   return kinds.includes('text') && kinds.includes('code') ? sha256Json(kinds) : undefined;
 }
 
@@ -86,7 +86,7 @@ export function controlLine(manage?:Management) {
 
 export function projectBaseLine(base?:string) {
   if (base===undefined) return '';
-  if (!gitCommit.test(base)) throw Error(unavailable);
+  if (!gitCommit.test(base)) throw new Error(unavailable);
   return '\n-# Project base · `'+base+'`';
 }
 
@@ -99,8 +99,8 @@ function planOpening(view: Gate) {
   const opened = messages.find(m => m.id === adoption?.message);
   if (!start || !adoption || task.state !== 'done' || task.holder !== thread.owner_id ||
       opened?.content !== '!task <@' + thread.owner_id + '>' + starterLine(adoption.version))
-    throw Error('Choose a released plan post.');
-  const operator = start[3], stopVia = start[5];
+    {throw new Error('Choose a released plan post.');}
+  const operator = start[3]; const stopVia = start[5];
   stopRelay(thread.owner_id, operator, stopVia);
   const team = releasedTeam(start[12],[thread.owner_id,operator,stopVia]);
   const minutes = planMinutes(start[7]);
@@ -108,9 +108,9 @@ function planOpening(view: Gate) {
   return { projectBase:start[13], count:start[1], digest:start[2], operator, kinds:start[4], stopVia, guidance:!!start[6], usage:!!start[8], expandable:!!start[9], manage:!!start[10], pausable:!!start[11], reviewChanges:start[10]===controlLine('reviewers'), team, deadline };
 }
 
-export function checkKinds(gate: Gate, members: { task:ForumTask }[]) {
+export function checkKinds(gate: Gate, members: Array<{ task:ForumTask }>) {
   const digest = mixedDigest(members.map(view => taskKind(view.task)));
-  if (planOpening(gate).kinds !== digest) throw Error(unavailable);
+  if (planOpening(gate).kinds !== digest) throw new Error(unavailable);
   return !!digest;
 }
 
@@ -118,11 +118,11 @@ export function releasedIds(view: Gate) {
   const { count, digest } = planOpening(view);
   const [description, proof, ...lines] = (view.task.result ?? '').split('\n');
   const receipt = proof?.match(/^-# Plan receipt ([a-f0-9]{64})$/)?.[1];
-  if (!receipt || description !== 'Published ' + count + ' tasks.') throw Error(unavailable);
+  if (!receipt || description !== 'Published ' + count + ' tasks.') throw new Error(unavailable);
   const links = lines.length ? lines : pageLinks(view, receipt);
   const ids = links.map(line => discordId(line.match(/^(?:[\w.-]+ · )?<#(\d+)>$/)?.[1]));
   if (ids.length !== Number(count) || new Set(ids).size !== ids.length || sha256Json([digest, ids]) !== receipt)
-    throw Error(unavailable);
+    {throw new Error(unavailable);}
   return ids;
 }
 

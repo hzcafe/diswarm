@@ -13,17 +13,17 @@ import { openBoardAuthority, type BoardAuthority } from '../src/board-authority.
 import { stageBoardTasks } from '../src/board-task-stage.js';
 import { recoverBoardTasks } from '../src/board-task-recovery.js';
 import { retiredClaimProof } from '../src/board-managed-history.js';
-const forum = '7',
-  channel = 'tasks/7',
-  owner = 'local:11+owner',
-  worker = 'local:11+worker';
+const forum = '7';
+  const channel = 'tasks/7';
+  const owner = 'local:11+owner';
+  const worker = 'local:11+worker';
 async function setup(enroll?: (board: BoardService) => void) {
-  const dir = await mkdtemp(join(tmpdir(), 'dx-reverse-')),
-    backup = join(dir, 'backup'),
-    changed = join(dir, 'authoritative'),
-    output = join(dir, 'recovery');
-  const store = new Store(join(backup, 'discordex.sqlite')),
-    board = new BoardService(store, forum, () => {});
+  const dir = await mkdtemp(join(tmpdir(), 'dx-reverse-'));
+    const backup = join(dir, 'backup');
+    const changed = join(dir, 'authoritative');
+    const output = join(dir, 'recovery');
+  const store = new Store(join(backup, 'discordex.sqlite'));
+    const board = new BoardService(store, forum, () => {});
   enroll?.(board);
   const rootCommand = {
     action: 'create' as const,
@@ -32,8 +32,8 @@ async function setup(enroll?: (board: BoardService) => void) {
     channel: '81',
     recordAfter: '100'
   };
-  const root = board.act(owner, 'initial-create', rootCommand),
-    taskId = root.id;
+  const root = board.act(owner, 'initial-create', rootCommand);
+    const taskId = root.id;
   const oldToken = randomBytes(32).toString('base64url');
   for (let i = 0; i < 2; i++) {
     const held = board.act(worker, 'take-' + i, { action: 'claim', id: taskId, token: oldToken });
@@ -41,8 +41,8 @@ async function setup(enroll?: (board: BoardService) => void) {
   }
   const child = board.act(owner, 'dependent', { action: 'create', text: 'Verify derived work', needs: [taskId] });
   const copyKey = 'board:' + forum + ':' + root.id + ':81';
-  const bytes = Buffer.from('verified patch\n'),
-    digest = createHash('sha256').update(bytes).digest('hex');
+  const bytes = Buffer.from('verified patch\n');
+    const digest = createHash('sha256').update(bytes).digest('hex');
   board.post(
     owner,
     'patch-receipt',
@@ -69,7 +69,7 @@ async function setup(enroll?: (board: BoardService) => void) {
           headers: { 'content-type': 'application/json' },
           body: body === undefined ? undefined : JSON.stringify(body)
         });
-        if (!r.ok) throw Error(path + ' ' + (await r.text()));
+        if (!r.ok) throw new Error(path + ' ' + (await r.text()));
         return r.json();
       }, a);
     } finally {
@@ -127,8 +127,8 @@ test('reverse a real native fork through a cold registry, preserve receipts, fen
     expect(result.tasks).toBe(3);
     expect((await x.recovery()).reused).toBe(true);
     expect(await readFile(join(x.backup, 'discordex.sqlite'))).toEqual(before);
-    const store = new Store(join(result.directory, 'discordex.sqlite')),
-      service = new BoardService(store, forum, () => {});
+    const store = new Store(join(result.directory, 'discordex.sqlite'));
+      const service = new BoardService(store, forum, () => {});
     try {
       service.listen(result.directory);
       const history = JSON.parse(await boardCli(result.directory, ['history', x.root.id]));
@@ -208,7 +208,7 @@ test('an imported claim carries a proof that no lease token hashes to', () => {
 });
 /** The name and digest of every file under a directory. */
 async function contents(dir: string) {
-  const files: [string, string][] = [];
+  const files: Array<[string, string]> = [];
   for (const name of (await readdir(dir, { recursive: true })).sort()) {
     const data = await readFile(join(dir, name)).catch((e) => (e.code === 'EISDIR' ? undefined : Promise.reject(e)));
     if (data) files.push([name, createHash('sha256').update(data).digest('hex')]);
@@ -242,8 +242,8 @@ test('a live claim, an unportable audience, or a divergent branch leaves both in
     await expect(x.recovery()).rejects.toThrow('audience');
     expect(await readdir(x.output)).toEqual([]);
     expect(await inputs()).toEqual(before);
-    const elsewhere = join(x.dir, 'independent'),
-      different = await openBoardAuthority(elsewhere);
+    const elsewhere = join(x.dir, 'independent');
+      const different = await openBoardAuthority(elsewhere);
     try {
       await different.request(owner, '/tasks', {
         method: 'POST',
@@ -277,8 +277,8 @@ test('multiple native pages retain exact receipts and a later orphan upload chan
       return task.id;
     });
     const r = await x.recovery();
-    const store = new Store(join(r.directory, 'discordex.sqlite')),
-      b = new BoardService(store, forum, () => {});
+    const store = new Store(join(r.directory, 'discordex.sqlite'));
+      const b = new BoardService(store, forum, () => {});
     try {
       const id = (b.tasks.recoveredRecord('task', r.nativeOrigin, task) as { task: string }).task;
       expect(b.tasks.get(id)).toMatchObject({ state: 'canceled', reason: 'Withdrawn', epoch: 1 });
@@ -334,7 +334,7 @@ test('recover detached and orphan uploads with distinct owners, deleted referenc
     return (await r.json()).attachment.id as string;
   };
   try {
-    let live: string, removed: string, orphan: string, personal: string, agentFile: string;
+    let live: string; let removed: string; let orphan: string; let personal: string; let agentFile: string;
     try {
       live = await upload(local);
       removed = await upload(local);
@@ -491,15 +491,15 @@ test('recover detached and orphan uploads with distinct owners, deleted referenc
 }, 30000);
 
 test('a signed native reply publication survives replay and refuses changed authors, forks and post adoptions', async () => {
-  const x = await setup(),
-    store = new Store(join(x.backup, 'discordex.sqlite'));
-  const board = new BoardService(store, forum, () => {}),
-    profile = 'publisher',
-    actor = 'local:' + process.getuid!() + '+' + profile;
+  const x = await setup();
+    const store = new Store(join(x.backup, 'discordex.sqlite'));
+  const board = new BoardService(store, forum, () => {});
+    const profile = 'publisher';
+    const actor = 'local:' + process.getuid!() + '+' + profile;
   try {
     await x.use(async (api) => {
       for (let i = 0; i < 101; i++)
-        await api('/messages', { re: x.nativeId, noSync: true, text: 'Earlier reply ' + i }, actor);
+        {await api('/messages', { re: x.nativeId, noSync: true, text: 'Earlier reply ' + i }, actor);}
     });
     const other = join(x.dir, 'fork-two');
     await cp(x.changed, other, { recursive: true });
@@ -558,15 +558,15 @@ test('a signed native reply publication survives replay and refuses changed auth
 });
 
 test('only an authenticated, settled publication restores a linked native reply into the original post', async () => {
-  const x = await setup(),
-    backup = join(x.dir, 'before-publications');
+  const x = await setup();
+    const backup = join(x.dir, 'before-publications');
   await cp(x.backup, backup, { recursive: true });
-  const store = new Store(join(x.backup, 'discordex.sqlite')),
-    board = new BoardService(store, forum, () => {});
-  const profile = 'pilot',
-    actor = 'local:' + process.getuid!() + '+' + profile,
-    proof = join(x.dir, 'signed.json');
-  const bytes = Buffer.from('Published review evidence\n'), name = 'review.txt';
+  const store = new Store(join(x.backup, 'discordex.sqlite'));
+    const board = new BoardService(store, forum, () => {});
+  const profile = 'pilot';
+    const actor = 'local:' + process.getuid!() + '+' + profile;
+    const proof = join(x.dir, 'signed.json');
+  const bytes = Buffer.from('Published review evidence\n'); const name = 'review.txt';
   const hash = createHash('sha256').update(bytes).digest('hex');
   try {
     const native = await x.use(async (api, authority) => {
@@ -605,8 +605,8 @@ test('only an authenticated, settled publication restores a linked native reply 
     await writeFile(proof, good);
     const r = await recover(proof);
     expect(r.confirmedPublications).toBe(1);
-    const restored = new Store(join(r.directory, 'discordex.sqlite')),
-      service = new BoardService(restored, forum, () => {});
+    const restored = new Store(join(r.directory, 'discordex.sqlite'));
+      const service = new BoardService(restored, forum, () => {});
     try {
       service.listen(r.directory);
       const status = JSON.parse(await boardCli(r.directory, ['publication-status', queued.origin, native]));
@@ -631,14 +631,14 @@ test('only an authenticated, settled publication restores a linked native reply 
 });
 
 test('a generated full-text file needs its own Discord receipt before a native publication is recoverable', async () => {
-  const x = await setup(),
-    backup = join(x.dir, 'original');
+  const x = await setup();
+    const backup = join(x.dir, 'original');
   await cp(x.backup, backup, { recursive: true });
-  const store = new Store(join(x.backup, 'discordex.sqlite')),
-    board = new BoardService(store, forum, () => {});
+  const store = new Store(join(x.backup, 'discordex.sqlite'));
+    const board = new BoardService(store, forum, () => {});
   try {
-    const text = 'Evidence line. '.repeat(240),
-      profile = 'reporter';
+    const text = 'Evidence line. '.repeat(240);
+      const profile = 'reporter';
     const native = await x.use(
       async (api) =>
         (
@@ -657,8 +657,8 @@ test('a generated full-text file needs its own Discord receipt before a native p
     store.delivered(pending, '805');
     const status = async () => JSON.parse(await boardCli(x.backup, ['publication-status', queued.origin, native]));
     expect((await status()).state).toBe('incomplete');
-    const proof = join(x.dir, 'receipt.json'),
-      args = ['publication-receipts', queued.origin, '--output', proof];
+    const proof = join(x.dir, 'receipt.json');
+      const args = ['publication-receipts', queued.origin, '--output', proof];
     await expect(boardCli(x.backup, args)).rejects.toThrow('Settle');
     const hash = createHash('sha256').update(text).digest('hex');
     store.setMeta('attachments:81:805', JSON.stringify([{ name: 'reply.txt', hash, id: '806' }]));
@@ -674,13 +674,13 @@ test('a generated full-text file needs its own Discord receipt before a native p
 });
 
 test('published corrections retain the original copy, current searchable text, historical snapshots and signed revisions', async () => {
-  const x = await setup(),
-    backup = join(x.dir, 'original');
+  const x = await setup();
+    const backup = join(x.dir, 'original');
   await cp(x.backup, backup, { recursive: true });
-  const store = new Store(join(x.backup, 'discordex.sqlite')),
-    board = new BoardService(store, forum, () => {});
-  const profile = 'editor',
-    actor = 'local:' + process.getuid!() + '+' + profile;
+  const store = new Store(join(x.backup, 'discordex.sqlite'));
+    const board = new BoardService(store, forum, () => {});
+  const profile = 'editor';
+    const actor = 'local:' + process.getuid!() + '+' + profile;
   try {
     const native: string = await x.use(async (api) => {
       await api('/tasks', { channel, text: 'Extra native root', noSync: true }, actor);
@@ -692,20 +692,20 @@ test('published corrections retain the original copy, current searchable text, h
       boardCli(dir, [op, x.root.id, x.stage.directory, x.changed, native, ...tail, '--profile', profile]).then(
         JSON.parse
       );
-    const post = await cmd(x.backup, 'publish-reply'),
-      key = 'board-entry:' + forum + ':' + post.entry;
+    const post = await cmd(x.backup, 'publish-reply');
+      const key = 'board-entry:' + forum + ':' + post.entry;
     const pending = () => store.outgoing().find((r) => r.key === key)!;
     store.delivered(pending(), '808');
-    const task = board.tasks.get(x.root.id),
-      initial = board.tasks.snapshotDiscussion(task);
+    const task = board.tasks.get(x.root.id);
+      const initial = board.tasks.snapshotDiscussion(task);
     const edit = async (text: string) =>
       x.use(async (api) => {
         await api('/messages/' + native + '/edit', { text }, actor);
         return (await api('/messages/' + native, undefined, actor)).replies.find((m: any) => m.id === native)
           .revision as number;
       });
-    const one = await edit('First correction'),
-      two = await edit('Second correction');
+    const one = await edit('First correction');
+      const two = await edit('Second correction');
     await expect(cmd(x.backup, 'publish-edit', String(one))).rejects.toThrow('unavailable');
     const state = await cmd(x.backup, 'publish-edit', String(two));
     expect(state).toMatchObject({ state: 'pending', entry: post.entry, nativeRevision: two, message: '808' });
@@ -744,8 +744,8 @@ test('published corrections retain the original copy, current searchable text, h
     await boardCli(x.backup, ['publication-receipts', post.origin, '--output', proof]);
     const result = await recoverBoardTasks(backup, x.stage.directory, x.changed, x.output, proof);
     expect(result.confirmedEdits).toBe(3);
-    const restored = new Store(join(result.directory, 'discordex.sqlite')),
-      service = new BoardService(restored, forum, () => {});
+    const restored = new Store(join(result.directory, 'discordex.sqlite'));
+      const service = new BoardService(restored, forum, () => {});
     try {
       service.listen(result.directory);
       const status = await cmd(result.directory, 'publish-edit', String(three));
@@ -773,30 +773,30 @@ test('published corrections retain the original copy, current searchable text, h
 });
 
 test('a Discord correction checks the previous text and verifies a newly generated file after losing the PATCH response', async () => {
-  const x = await setup(),
-    store = new Store(join(x.backup, 'discordex.sqlite')),
-    board = new BoardService(store, forum, () => {});
-  const profile = 'corrector',
-    actor = 'local:' + process.getuid!() + '+' + profile;
+  const x = await setup();
+    const store = new Store(join(x.backup, 'discordex.sqlite'));
+    const board = new BoardService(store, forum, () => {});
+  const profile = 'corrector';
+    const actor = 'local:' + process.getuid!() + '+' + profile;
   const adapter = new DiscordAdapter(
     { guildId: '29', boardForumId: forum, channelId: '2', artifacts: defaultArtifacts } as Config,
     store,
     board
   );
-  const url = 'https://cdn.discordapp.com/attachments/81/810/reply.txt',
-    originalFetch = globalThis.fetch;
+  const url = 'https://cdn.discordapp.com/attachments/81/810/reply.txt';
+    const originalFetch = globalThis.fetch;
   try {
     board.listen(x.backup);
-    const text = 'A verified correction. '.repeat(160),
-      native: string = await x.use(
+    const text = 'A verified correction. '.repeat(160);
+      const native: string = await x.use(
         async (api) => (await api('/messages', { re: x.nativeId, noSync: true, text: 'First draft' }, actor)).message.id
       );
     const call = (action: string, ...args: string[]) =>
       boardCli(x.backup, [action, x.root.id, x.stage.directory, x.changed, native, ...args, '--profile', profile]).then(
         JSON.parse
       );
-    const queued = await call('publish-reply'),
-      key = 'board-entry:' + forum + ':' + queued.entry;
+    const queued = await call('publish-reply');
+      const key = 'board-entry:' + forum + ':' + queued.entry;
     const out = () => store.outgoing().find((r) => r.key === key)!;
     const initial = JSON.parse(out().payload);
     store.delivered(out(), '808');
@@ -805,13 +805,13 @@ test('a Discord correction checks the previous text and verifies a newly generat
       return (await api('/messages/' + native)).replies.find((m: any) => m.id === native).revision;
     });
     await call('publish-edit', String(revision));
-    const desired = JSON.parse(out().payload),
-      file = { id: '810', name: 'reply.txt', url };
-    let author = 'another',
-      actual = discordPayload(initial).components,
-      files = new Map<string, typeof file>(),
-      patches = 0,
-      downloads = 0;
+    const desired = JSON.parse(out().payload);
+      const file = { id: '810', name: 'reply.txt', url };
+    let author = 'another';
+      let actual = discordPayload(initial).components;
+      let files = new Map<string, typeof file>();
+      let patches = 0;
+      let downloads = 0;
     const message = () => ({
       id: '808',
       channelId: '81',
@@ -833,7 +833,7 @@ test('a Discord correction checks the previous text and verifies a newly generat
           patches++;
           actual = payload.components;
           files = new Map([['810', file]]);
-          throw Error('Lost accepted PATCH');
+          throw new Error('Lost accepted PATCH');
         }
       }
     })) as any;

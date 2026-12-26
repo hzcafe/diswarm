@@ -64,9 +64,9 @@ interface PendingReview {
 }
 
 export class PermissionRelay {
-  private open = new Map<string, PendingReview>();
+  private readonly open = new Map<string, PendingReview>();
 
-  constructor(private store: Store, readonly epoch: string, private ordered: (work: () => void) => void = work => work()) {}
+  constructor(private readonly store: Store, readonly epoch: string, private readonly ordered: (work: () => void) => void = work => work()) {}
 
   get size(): number { return this.open.size; }
   has(token: string): boolean { return this.open.has(token); }
@@ -99,9 +99,9 @@ export class PermissionRelay {
       const handlers = new Map<string, Answer<T>>(Object.entries(actions));
       this.open.set(token, { cancel, answer: response => {
         const answer = handlers.get(response.action);
-        if (!answer) throw Error('This decision is not offered for this request.');
+        if (!answer) throw new Error('This decision is not offered for this request.');
         return answer(result => {
-          if (!this.store.approvalState(token, 'submitted', response.receipt)) throw Error('This permission was already handled.');
+          if (!this.store.approvalState(token, 'submitted', response.receipt)) throw new Error('This permission was already handled.');
           finish(result);
           this.store.approvalState(token, 'resolved');
           publishLinkedApproval(this.store, token);
@@ -114,7 +114,7 @@ export class PermissionRelay {
 
   answer(approval: Approval, response: ApprovalResponse): void | Promise<void> {
     const entry = this.open.get(approval.token);
-    if (!entry || approval.epoch !== this.epoch || approval.state !== 'pending') throw Error('This permission cannot be answered from this thread.');
+    if (!entry || approval.epoch !== this.epoch || approval.state !== 'pending') throw new Error('This permission cannot be answered from this thread.');
     offeredChoice(approval, storedApproval(approval), response);
     return entry.answer(response);
   }

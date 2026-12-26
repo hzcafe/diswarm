@@ -34,9 +34,9 @@ test('losing the proposal interrupts both joined roles and discards late replies
           late.resolve();
         }
       });
-      if (turns.length===2) d.beforeRead.set(f.post,()=>{
-        throw Object.assign(Error('Permission lost'),{status:403});
-      });
+      if (turns.length===2) {d.beforeRead.set(f.post,()=>{
+        throw Object.assign(new Error('Permission lost'),{status:403});
+      });}
       await late.promise;
       return model==='codex' ? 'Stale answer' : 'APPROVE\nStale verdict';
     };

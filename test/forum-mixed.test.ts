@@ -11,14 +11,14 @@ import { git, reviewFixture } from './fixtures/forum-review.js';
 
 const route = ['--from',owner,'--via',inboxBot];
 const settings = { bot:inboxBot, allowAnswers:true, forumQuestionOwners:{ [publisher]:owner }, forumPlanPublishers:[publisher] };
-const steps: { text:string; key:string; needs?:string[]; kind?:string }[] = [
+const steps: Array<{ text:string; key:string; needs?:string[]; kind?:string }> = [
   { key:'last',text:'Finish',needs:['link'],kind:'code' },
   { key:'link',text:'Instructions',needs:['a'],kind:'text' },
   { key:'a',text:'Begin',needs:['decide'] },
   { key:'decide',text:'Choose',kind:'text' }
 ];
 const long = 'Decision\n' + 'line\n'.repeat(440) + 'Aqua';
-const denied = async ():Promise<string> => { throw Error('Unexpected inference'); };
+const denied = async ():Promise<string> => { throw new Error('Unexpected inference'); };
 
 function fixture() {
   const d = reviewFixture();

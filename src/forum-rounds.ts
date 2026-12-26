@@ -18,7 +18,7 @@ export function requestKeys(agent: ForumAgent, request: string, limit: number, p
 }
 
 function conflict(): never {
-  throw Error('The pickup request already ran. Inspect its task before starting new work.');
+  throw new Error('The pickup request already ran. Inspect its task before starting new work.');
 }
 
 function receipts(views: RecordView[], actor: string, keys: string[], command: string) {
@@ -65,7 +65,7 @@ export function nextClaim(views: RecordView[], actor: string, keys: string[], op
   const found = receipts(views, actor, keys, command);
   const held = heldClaim(found, !!rounds);
   const index = held ? found.size - 1 : found.size;
-  if (rounds && index < rounds.completed) throw Error('Previous pickup receipts changed. Inspect the tasks before continuing.');
+  if (rounds && index < rounds.completed) throw new Error('Previous pickup receipts changed. Inspect the tasks before continuing.');
   if (held) return resumeClaim(held, index, !!rounds && !!options.plan);
   const key = keys[index];
   return { index, content: key ? command + ' ' + key : undefined };
@@ -79,27 +79,27 @@ export function finishedPost(view: RecordView | null | undefined) {
 export function reviewWindow(actor: string, after: string, direct = false) {
   let decisions: string[] | undefined;
   function applied(view: RecordView | undefined | null) {
-    if (!view) throw Error('The selected review history is unavailable.');
+    if (!view) throw new Error('The selected review history is unavailable.');
     return view.messages.filter(m => m.author.id === actor && compareIds(m.id, after) > 0 &&
       view.accepted.has(m.id) && /^!(ask|reject|accept)\s/.test(m.content.trimStart())).map(m => m.id);
   }
   function observe(ids: string[]) {
     decisions ??= ids;
     if (ids.length !== decisions.length || ids.some((id, i) => id !== decisions?.[i]))
-      throw Error('Previous review decisions changed. Inspect the task before continuing.');
+      {throw new Error('Previous review decisions changed. Inspect the task before continuing.');}
     return ids.length;
   }
   return {
     check(view: RecordView) {
       const opening = direct ? view.task.adoption?.message ?? after : after;
-      if (!view.accepted.has(opening)) throw Error('Choose an applied task control in this post for --after.');
+      if (!view.accepted.has(opening)) throw new Error('Choose an applied task control in this post for --after.');
       return observe(applied(view));
     },
-    plan(views: (RecordView | null | undefined)[]) {
+    plan(views: Array<RecordView | null | undefined>) {
       return observe(views.flatMap(applied).toSorted(compareIds));
     },
     add(id: string) {
-      if (!decisions) throw Error('Missing review history.');
+      if (!decisions) throw new Error('Missing review history.');
       decisions = [...decisions,id].toSorted(compareIds);
       return decisions.length;
     },

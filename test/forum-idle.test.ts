@@ -198,7 +198,7 @@ test('pinned and joined readers never request an active thread listing',async ()
     const worker = await idleScan(d,options);
     const get = worker.api.get;
     worker.api.get = async(path,query)=>{
-      if (path===Routes.guildActiveThreads(guild)) throw Error('Unexpected directory');
+      if (path===Routes.guildActiveThreads(guild)) throw new Error('Unexpected directory');
       return get(path,query);
     };
     for (let i=0;i<2;i++) {

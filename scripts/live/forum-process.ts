@@ -248,7 +248,7 @@ export function dependentCheckout(d: Fixture, post: string, child: string, paren
 
 export async function restartBrief(d: Fixture & { post: string; gate?: string; instruction?: string }, author: string[], reviewer: string[]) {
   const { post, gate } = d;
-  const work = ['work', ...author], review = ['review', ...reviewer];
+  const work = ['work', ...author]; const review = ['review', ...reviewer];
   const reset = (confirm = true) => prepare(d, post, { scope: 'post', related: relatedPosts(d, gate ? [gate] : []), confirm });
   reset(false);
   await run(d, work, 77);

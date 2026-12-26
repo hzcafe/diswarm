@@ -58,7 +58,7 @@ test('steer and stop show acceptance, rejection, and idle state on the original 
   const bridge = new Bridge(config, codex, store, adapter, () => {});
   (adapter as any).bridge = bridge;
   const posts: any[] = [];
-  const repairs: { id: string; payload: any }[] = [];
+  const repairs: Array<{ id: string; payload: any }> = [];
   const lostReceiptWrites: string[] = [];
   adapter.client.channels.fetch = (async () => ({ isThread: () => true, guildId: 'guild', parentId: 'parent',
     messages: { edit: async (id: string, payload: any) => { repairs.push({ id, payload }); lostReceiptWrites.push('repair'); } },
@@ -111,7 +111,7 @@ test('steer and stop show acceptance, rejection, and idle state on the original 
     expect(calls[1]).toMatchObject({ threadId: 'session', expectedTurnId: 'turn', input: [{ type: 'text', text: `[Discord: Alice; user ID: alice]\n${instruction}` }] });
     expect(calls[2]).toEqual({ threadId: 'session', turnId: 'turn' });
     active = true;
-    let started!: () => void, release!: () => void;
+    let started!: () => void; let release!: () => void;
     const writing = new Promise<void>(resolve => { started = resolve; });
     const canFinish = new Promise<void>(resolve => { release = resolve; });
     const lost = invoke('lost', 'steer', 'alice', async () => { started(); await canFinish; });
@@ -154,7 +154,7 @@ test('goal commands render controls on their own public replies and goal updates
     return { goal: structuredClone(goal) };
   }, respond: async () => {} }) as CodexPort;
   const adapter = new DiscordAdapter(config, store);
-  const sent: Delivery[] = []; const edits: { id: string; delivery: Delivery }[] = [];
+  const sent: Delivery[] = []; const edits: Array<{ id: string; delivery: Delivery }> = [];
   const chat = { checkThread: async () => {}, createThread: async () => 'thread', send: async (_channel: string, delivery: Delivery) => { sent.push(delivery); return `goal-${sent.length}`; },
     edit: async (_channel: string, id: string, delivery: Delivery) => { edits.push({ id, delivery }); } };
   const bridge = new Bridge(config, codex, store, chat, () => {});
@@ -415,11 +415,11 @@ test('the continuation history check pages past bot replies and finds an attachm
     author: { id: i === 102 ? 'other' : 'owner', bot: i < 100 }, webhookId: i === 101 ? 'webhook' : null,
     attachments: new Map(i === 100 ? [] : [['file', {}]]) }));
   const cursors: string[] = [];
-  let permitted = true, repeatFirstPage = false;
+  let permitted = true; let repeatFirstPage = false;
   adapter.client.channels.fetch = (async () => ({ isThread: () => true, guildId: 'guild', parentId: 'parent',
     guild: { members: { me: {} } }, permissionsFor: () => ({ has: () => permitted }), messages: {
     fetch: async ({ after }: { after: string }) => {
-      if (repeatFirstPage && after === cursors.at(-1)) throw Error('Duplicate history request');
+      if (repeatFirstPage && after === cursors.at(-1)) throw new Error('Duplicate history request');
       cursors.push(after);
       return new Map(records.filter(m => repeatFirstPage || BigInt(m.id) > BigInt(after)).slice(0, 100).reverse().map(m => [m.id, m]));
     } } })) as any;
@@ -578,7 +578,7 @@ function recoveryFixture() {
   const thread = { id: 't1', cwd: '/work', status: { type: 'idle' } };
   const channels = new Map<string, any>();
   const sends: any[] = [];
-  const reads: { id: string; force: boolean }[] = [];
+  const reads: Array<{ id: string; force: boolean }> = [];
   const missing = (code: number) => Object.assign(new Error('Not found'), { code, status: 404 });
   const fetchChannel = async (id: string, options: any) => {
     reads.push({ id, force: options?.force });
@@ -714,7 +714,7 @@ test('a Discord receipt records the upload selected before the send resolved', a
   const { adapter, config, store, channels } = recoveryFixture();
   const file = { name: 'reply.txt', content: 'Recorded reply' };
   channels.set('thread', { isThread: () => true, guildId: 'guild', parentId: 'parent',
-    send: async ({ files }: { files: { name: string }[] }) => {
+    send: async ({ files }: { files: Array<{ name: string }> }) => {
       expect(files.map(f => f.name)).toEqual([file.name]);
       config.artifacts = { ...defaultArtifacts, maxFileBytes: 1 };
       return { id: 'receipt', attachments: new Map([['1', { id: '1', name: file.name }]]) };
@@ -730,7 +730,7 @@ test('a Discord receipt records the upload selected before the send resolved', a
 test.each(['send', 'edit'] as const)('a rejected %s upload rechecks the contributor before delivering the text', async operation => {
   const { adapter, config, store, channels } = recoveryFixture();
   config.boardForumId = 'forum';
-  let allowed = true, attempts = 0;
+  let allowed = true; let attempts = 0;
   const rejectUpload = async () => {
     attempts++;
     allowed = false;
@@ -1076,7 +1076,7 @@ test('approval stays unavailable while the edit receipt lacks the required file'
   const f = recoveryFixture();
   const delivery = approvalDelivery({ token: 'prompt', epoch: 'one', rpcId: '1', threadId: 't', channel: 'thread', state: 'pending',
     packet: JSON.stringify({ id: 1, method: 'item/fileChange/requestApproval', params: { discordexDiff: '+change\n'.repeat(700) } }) });
-  let attachments = new Collection<string, any>();
+  const attachments = new Collection<string, any>();
   f.channels.set('thread', { isThread: () => true, guildId: 'guild', parentId: 'parent',
     messages: { edit: async () => ({ id: 'reply', attachments }) } });
   try {

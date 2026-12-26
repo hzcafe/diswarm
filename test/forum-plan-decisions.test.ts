@@ -7,7 +7,7 @@ import type { Respond } from '../src/forum-native.js';
 import { reviewFixture } from './fixtures/forum-review.js';
 import { alice, bob, forum, guild, other, publisher } from './fixtures/forum.js';
 
-const stop: Respond = async () => { throw Error('Unexpected inference'); };
+const stop: Respond = async () => { throw new Error('Unexpected inference'); };
 const approve = async () => 'APPROVE\nMatches the brief.';
 
 async function fixture() {
@@ -18,11 +18,11 @@ async function fixture() {
     const publish = async (request: string, needs: string[] = []) => {
       await Bun.write(file, JSON.stringify([{ text: 'First', needs }, { text: 'Second' }]));
       const result = await creator.plan(file, { base: d.base, request });
-      if (!('plan' in result)) throw Error('Missing release');
+      if (!('plan' in result)) throw new Error('Missing release');
       return result;
     };
     const { plan, release, tasks } = await publish('main');
-    const first = tasks[0]!.id, sibling = tasks[1]!.id;
+    const first = tasks[0]!.id; const sibling = tasks[1]!.id;
     const messages = (post: string) => d.posts.get(post)!.messages;
     const last = (post: string) => messages(post).at(-1)!.id;
     const submit = async (post: string, reviewer = bob) => {
@@ -65,11 +65,11 @@ test('a lost question receipt spends one decision and stale, edited and foreign 
   const submitted = await d.submitHere(d.first);
   await d.submitHere(d.sibling, publisher);
   await d.run(publisher,'reject',d.sibling,d.last(d.sibling),'Fix');
-  const api = d.api(bob), send = api.post;
+  const api = d.api(bob); const send = api.post;
   api.post = async (route, options) => {
     await send(route, options);
-    d.beforeRead.set(d.first, () => { throw Error('Offline before confirmation'); });
-    throw Error('Disconnected');
+    d.beforeRead.set(d.first, () => { throw new Error('Offline before confirmation'); });
+    throw new Error('Disconnected');
   };
   const worker = await ForumAgent.connect(api, forum, d.now);
   await expect(forumCommand(worker,d.args(1),async () => 'QUESTION\nWhich color?')).rejects.toThrow('Offline');
@@ -88,7 +88,7 @@ test('the exact plan release is mandatory before scanning members, with no fallb
   using d = await fixture();
   const otherPlan = await d.publish('other');
   const note = d.send(d.plan,publisher,'Go').id;
-  const api = d.api(bob), get = api.get;
+  const api = d.api(bob); const get = api.get;
   api.get = async (path, options) => {
     expect([Routes.guildActiveThreads(guild),Routes.channelThreads(forum,'public')]).not.toContain(path);
     return get(path, options);
@@ -117,7 +117,7 @@ test.each(['accept', 'withdraw', 'revoke', 'gate', 'retry'])('a sibling or publi
     calls++;
     if (event === 'accept' || event === 'retry') await d.accept(d.sibling,second);
     if (event === 'withdraw') d.messages(d.sibling).pop();
-    if (event === 'revoke') d.beforeRead.set(d.sibling, () => { throw Object.assign(Error('Denied'),{status:403}); });
+    if (event === 'revoke') d.beforeRead.set(d.sibling, () => { throw Object.assign(new Error('Denied'),{status:403}); });
     if (event === 'gate') d.messages(d.plan).pop();
     return event === 'retry' ? 'APPROVE' : approve();
   });
@@ -158,7 +158,7 @@ test('a sibling spending the last slot during checkout prevents even the first i
 
 test('an uninterrupted reviewer adds both receipts, while another reviewer has its own window', async () => {
   using d = await fixture();
-  const a = await d.submitHere(d.first), b = await d.submitHere(d.sibling);
+  const a = await d.submitHere(d.first); const b = await d.submitHere(d.sibling);
   const result = await d.review(2,approve);
   expect(result).toEqual({ reason:'limit', used:2, decisions:[d.last(d.first), d.last(d.sibling)], receipts:[
     { post:d.first, review:a, revision:d.last(d.first), state:'done' },

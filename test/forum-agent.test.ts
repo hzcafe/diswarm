@@ -40,7 +40,7 @@ test('bounded scans preserve post order and share a prerequisite still being rea
   const missing = new Set<string>(broken.map(id => Routes.channelMessages(id)));
   const rest = d.api(alice);
   const get = rest.get;
-  let active = 0, peak = 0, parentReads = 0;
+  let active = 0; let peak = 0; let parentReads = 0;
   const release = Promise.withResolvers<void>();
   rest.get = async (route, options) => {
     if (!route.endsWith('/messages')) return get(route, options);
@@ -53,7 +53,7 @@ test('bounded scans preserve post order and share a prerequisite still being rea
         await Bun.sleep(0);
         release.resolve();
       }
-      if (missing.has(route)) throw Object.assign(Error('gone'), { status: 404 });
+      if (missing.has(route)) throw Object.assign(new Error('gone'), { status: 404 });
       return await get(route, options);
     } finally { active--; }
   };
@@ -83,10 +83,10 @@ test('a single task reads nested branches within one limit, sharing ancestors wi
     const input = finish(d.create('Input ' + i, '!task'));
     return finish(d.create('Branch ' + i, `!task after <#${common}> <#${input}>`));
   });
-  const rest = d.api(alice), get = rest.get;
+  const rest = d.api(alice); const get = rest.get;
   const counts = new Map<string, number>();
   const worker = await ForumAgent.connect(rest, forum);
-  let active = 0, peak = 0;
+  let active = 0; let peak = 0;
   rest.get = async (route, opts) => {
     peak = Math.max(peak, ++active);
     counts.set(route, (counts.get(route) ?? 0) + 1);
@@ -112,8 +112,8 @@ test('prerequisite replay keeps blocked IDs in task order and halts queued reads
   const needs = ids.toReversed();
   const post = d.create('Review', '!task after ' + needs.map(id => '<#' + id + '>').join(' '));
   const worker = await d.open(alice);
-  const denied = needs[0]!, missing = needs[31]!;
-  d.beforeRead.set(denied, () => { throw Object.assign(Error('Denied'), { status: 403 }); });
+  const denied = needs[0]!; const missing = needs[31]!;
+  d.beforeRead.set(denied, () => { throw Object.assign(new Error('Denied'), { status: 403 }); });
   d.posts.delete(missing);
   for (const id of needs.slice(1)) {
     if (id === missing || id === needs[18]) continue;
@@ -123,7 +123,7 @@ test('prerequisite replay keeps blocked IDs in task order and halts queued reads
   expect(await worker.inspect(post)).toMatchObject({ state: 'waiting', waitingFor: [denied, needs[18], missing] });
   await expect(worker.change(post, '!claim')).rejects.toThrow('unavailable');
   d.reads.clear();
-  d.beforeRead.set(denied, () => { throw Object.assign(Error('Retry later'), { status: 503 }); });
+  d.beforeRead.set(denied, () => { throw Object.assign(new Error('Retry later'), { status: 503 }); });
   await expect(worker.change(post, '!claim')).rejects.toThrow('Retry later');
   await Bun.sleep(0);
   expect(d.reads.has(needs.at(-1)!)).toBe(false);
@@ -134,13 +134,13 @@ test('a failed history read aborts automatic claims without taking a later task'
   const d = discord();
   const first = d.create('First', '!task');
   const next = d.create('Next', '!task');
-  d.beforeRead.set(first, () => { throw Object.assign(Error('Temporary failure'), { status: 503 }); });
+  d.beforeRead.set(first, () => { throw Object.assign(new Error('Temporary failure'), { status: 503 }); });
   await expect(d.run(alice, 'claim', '--ready', '--from', owner)).rejects.toThrow('Temporary failure');
   expect(d.posts.get(next)!.messages).toHaveLength(1);
 });
 
 test('a follow checkpoint leaves concurrent replies for the next scan even when the earlier post was read first',async()=>{
-  const d=discord(), first=d.create('First','!task'), second=d.create('Second','!task');
+  const d=discord(); const first=d.create('First','!task'); const second=d.create('Second','!task');
   const {checkpoint}=await d.run(alice,'list');
   d.send(first,owner,'One');
   d.send(second,owner,'Two');
@@ -214,13 +214,13 @@ test('a new worker reconstructs the brief, decision, dependency and handoff from
 });
 
 test('competing bot replies share a parent, and replay accepts one winner and rejects stale writes after reassignment',async()=>{
-  const d=discord(), post=d.create('Work','!task');
+  const d=discord(); const post=d.create('Work','!task');
   const outcomes=await Promise.allSettled([d.run(alice,'claim',post),d.run(bob,'claim',post)]);
   expect(outcomes.filter(x=>x.status==='fulfilled')).toHaveLength(1);
   const first=await d.run(bob,'show',post);
   expect(first.messages.filter(m=>m.text==='!claim' && m.replyTo===post)).toHaveLength(2);
   expect(first.messages.filter(m=>m.text==='!claim' && m.applied)).toHaveLength(1);
-  const winner=first.holder!, otherWorker=winner===alice ? bob : alice;
+  const winner=first.holder!; const otherWorker=winner===alice ? bob : alice;
   d.send(post,other,'!assign <@'+otherWorker+'>');
   d.send(post,winner,'!done',{webhook_id:'not-the-bot'});
   expect((await d.run(alice,'show',post)).holder).toBe(winner);
@@ -274,7 +274,7 @@ test('a plain reply and a file lookup read only the addressed messages even afte
   for (let i = 0; i < 1000; i++) d.send(post, owner, 'Comment ' + i);
   const rest = d.api(alice);
   const agent = await ForumAgent.connect(rest, forum);
-  const get = rest.get, reads: string[] = [];
+  const get = rest.get; const reads: string[] = [];
   rest.get = async (route, options) => {
     reads.push(route);
     return get(route, options);
@@ -311,10 +311,10 @@ test('targeted reads reject a missing, mismatched or unowned starter before any 
 });
 
 test('the only uploaded evidence is the selected local file, and a new worker finds it in the forum',async()=>{
-  const d=discord(), id=d.create('Patch','!task');
+  const d=discord(); const id=d.create('Patch','!task');
   const dir=mkdtempSync(resolve('.agent-test-'));
   try {
-    const patch=join(dir,'fix.patch'), data=Buffer.from('diff --git a/a b/a\n');
+    const patch=join(dir,'fix.patch'); const data=Buffer.from('diff --git a/a b/a\n');
     writeFileSync(patch,data);
     const sent=await d.run(alice,'post',id,'Patch for review','--file',patch);
     const view=await d.run(bob,'search','fix.patch');
@@ -329,9 +329,9 @@ test('the only uploaded evidence is the selected local file, and a new worker fi
 });
 
 test('the standalone CLI uses only the worker bot on Discord and reads an attachment without forwarding its token', async () => {
-  const dir=mkdtempSync(resolve('.agent-test-')), tokenFile=join(dir,'worker.txt');
+  const dir=mkdtempSync(resolve('.agent-test-')); const tokenFile=join(dir,'worker.txt');
   const env={DISWARM_AGENT_TOKEN_FILE:tokenFile,DISWARM_AGENT_FORUM_ID:forum};
-  const id='200000000000000001', reply='200000000000000002', file='200000000000000003';
+  const id='200000000000000001'; const reply='200000000000000002'; const file='200000000000000003';
   const cdnUrl='https://cdn.discordapp.com/attachments/'+id+'/'+file+'/fix.patch';
   const messages=[{id,channel_id:id,author:{id:owner},content:'!task\nUpdate',attachments:[{id:file,url:cdnUrl,filename:'fix.patch',size:5}]}];
   writeFileSync(tokenFile,'dedicated-token',{mode:0o600});
@@ -345,9 +345,9 @@ test('the standalone CLI uses only the worker bot on Discord and reads an attach
     if(route===Routes.channel(forum)) return json({id:forum,guild_id:guild,type:ChannelType.GuildForum});
     if(route===Routes.channel(id)) return json({id,name:'Work',type:ChannelType.PublicThread,guild_id:guild,parent_id:forum,owner_id:owner});
     if(route===Routes.channelMessage(id,id)) return json(messages[0]);
-    if(route!==Routes.channelMessages(id)) throw Error('Unexpected route');
+    if(route!==Routes.channelMessages(id)) throw new Error('Unexpected route');
     if(init.method==='GET') return json(messages.toReversed());
-    if (typeof init.body !== 'string') throw Error('Expected a JSON body');
+    if (typeof init.body !== 'string') throw new Error('Expected a JSON body');
     const body=JSON.parse(init.body);
     expect(body).toMatchObject({content:'!claim',message_reference:{channel_id:id,message_id:id},allowed_mentions:{parse:[]}});
     const sent={id:reply,channel_id:id,author:{id:alice,bot:true},attachments:[],...body};

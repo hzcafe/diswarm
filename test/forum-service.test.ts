@@ -10,7 +10,7 @@ import { phone } from './fixtures/forum-phone.js';
 import { reviewFixture } from './fixtures/forum-review.js';
 
 type Board = ReturnType<typeof discord>;
-type Scan = { events:{ action:string; post:string; plan?:string; release?:string; count?:number; used?:number }[]; unavailable:string[]; suspended:string[] };
+type Scan = { events:Array<{ action:string; post:string; plan?:string; release?:string; count?:number; used?:number }>; unavailable:string[]; suspended:string[] };
 const settings = { bot:inboxBot, allowAnswers:true, forumQuestionOwners:{ [publisher]:owner }, forumPlanPublishers:[publisher] };
 const route = ['--from',owner,'--via',inboxBot];
 const work = ['work','codex','--publisher',publisher];
@@ -18,7 +18,7 @@ const writer = [...work,'--text','--limit','2'];
 const publish = ['publish','--planner','claude'];
 const edit = (s:string) => async () => JSON.stringify({ files:[{ path:'receipt.txt', text:s+'\n' }] });
 const empty = { events:[], unavailable:[], suspended:[] };
-const unexpected = async () => { throw Error('Unexpected inference'); };
+const unexpected = async () => { throw new Error('Unexpected inference'); };
 const prefix = '!plan <@' + publisher + '>';
 const plan = (text:string) => prefix+'\n'+JSON.stringify([{ text }]);
 
@@ -101,7 +101,7 @@ test('a redirected release and a failed read never starve another plan or lead w
   const c = await release(d,plan('Allowed'));
   const bad = d.posts.get(a.post)!.messages.at(-1)!;
   bad.content = d.posts.get(b.post)!.messages.at(-1)!.content;
-  d.beforeRead.set(b.post,() => { throw Error('Read failed'); });
+  d.beforeRead.set(b.post,() => { throw new Error('Read failed'); });
   const unrelated = d.create('Unrelated','!task\nDo something else',publisher);
   const prompts:string[] = [];
   d.reads.clear();
@@ -121,7 +121,7 @@ test('a restart and a rejected patch preserve the author and reviewer limits',as
     const where = ['--post',post,'--project','sample','--base',d.base];
     const author = [...work,...where,...d.repo,'--path','receipt.txt','--reviewer',bob];
     const review = ['review','claude','--by',alice,'--repo',d.second,'--publisher',publisher,...where];
-    const first = ['--limit','1'], more = ['--limit','2'];
+    const first = ['--limit','1']; const more = ['--limit','2'];
     expect(await scan(d,alice,[...author.map(k=>k==='sample' ? 'other' : k),...first])).toEqual(empty);
     expect((await scan(d,alice,[...author,...first],edit('red'))).events[0]?.used).toBe(1);
     expect(await scan(d,bob,[...review.map(k=>k===alice ? other : k),...first])).toEqual(empty);
@@ -179,7 +179,7 @@ test('repeated failure suspends only that proposal, keeping its claim recoverabl
   const tick = serviceScan({ agent:await d.open(alice), id:'work',arg:'codex', values, respond:async (_,prompt) => {
     if (!prompt.includes('Broken')) return 'Finished';
     attempts++;
-    throw Error('Unavailable model');
+    throw new Error('Unavailable model');
   } });
   for (let i=0; i<3; i++) expect((await tick()).unavailable).toEqual([broken.post]);
   const otherPlan = await release(d,plan('Later'));
@@ -202,7 +202,7 @@ test('interrupting the running service releases the claim, and the next process 
   const stop = new AbortController();
   const worker = await d.open(alice);
   await expect(forumCommand(worker,['serve',...args,...route],async () => {
-    stop.abort(Error('SIGTERM'));
+    stop.abort(new Error('SIGTERM'));
     return 'late';
   },stop.signal)).rejects.toThrow('Released task');
   const result = await scan(d,alice,args,async () => 'Resumed');
@@ -218,8 +218,8 @@ test('a worker recovers after three temporary Discord read failures with no rest
   const after=d.create('Anchor','Start');
   const target=await release(d,plan('Delayed'));
   const values={publisher,via:inboxBot,from:[owner],limit:'1',text:true,after};
-  let reads=0, calls=0;
-  d.beforeRead.set(target.id,()=>{reads++;throw Object.assign(Error('Unavailable'),{status:503});});
+  let reads=0; let calls=0;
+  d.beforeRead.set(target.id,()=>{reads++;throw Object.assign(new Error('Unavailable'),{status:503});});
   const tick=serviceScan({agent:await d.open(alice),id:'work',arg:'codex',values,
     respond:async()=>{calls++;return 'Ready';}});
   for(let i=0;i<3;i++){
@@ -236,7 +236,7 @@ test('a worker recovers after three temporary Discord read failures with no rest
   expect(task.messages.filter(m=>m.content.startsWith('!claim '))).toHaveLength(1);
 });
 
-const temporary = () => Object.assign(Error('Temporary error'), {status:503});
+const temporary = () => Object.assign(new Error('Temporary error'), {status:503});
 
 test('a failed discovery read waits for the server delay without starving a newer plan or trusting withdrawn consent',async()=>{
   const d=discord();
@@ -249,7 +249,7 @@ test('a failed discovery read waits for the server delay without starving a newe
     replies.push(JSON.parse(prompt.split('\n').at(-1)!).title);
     return 'Done';
   }});
-  d.beforeRead.set(first.post,()=>{throw Object.assign(Error('Busy'),{status:429,retryAfter:75000});});
+  d.beforeRead.set(first.post,()=>{throw Object.assign(new Error('Busy'),{status:429,retryAfter:75000});});
   expect(await tick()).toMatchObject({events:[{post:second.post}],unavailable:[first.post],suspended:[],
     retrying:[{post:first.post,retryMs:75000}]});
   d.beforeRead.delete(first.post);
@@ -269,11 +269,11 @@ test.each(['model','after model','after write','permission'])('a failure from %s
   const d=discord();
   const {post,id}=await release(d,plan('Hold'));
   const values={publisher,via:inboxBot,from:[owner],limit:'1',text:true,post};
-  const api=d.api(alice), deliver=api.post;
-  let calls=0,writes=0;
+  const api=d.api(alice); const deliver=api.post;
+  let calls=0; let writes=0;
   let failRead=false;
   d.beforeRead.set(id,()=>{
-    if(phase==='permission') throw Object.assign(Error('Forbidden'),{status:403});
+    if(phase==='permission') throw Object.assign(new Error('Forbidden'),{status:403});
     if(failRead){failRead=false;throw temporary();}
   });
   api.post=async(...args)=>{
@@ -305,7 +305,7 @@ test('the same lease survives a temporary read failure on a resumed worker and a
   expect((await first()).unavailable).toEqual([post]);
   expect((await d.run(bob,'show',task)).holder).toBe(alice);
   const next=serviceScan({agent:await d.open(alice),id:'work',arg:'codex',values,respond:unexpected});
-  d.beforeRead.set(id,()=>{throw Object.assign(Error('Disconnected'),{code:'ECONNRESET'});});
+  d.beforeRead.set(id,()=>{throw Object.assign(new Error('Disconnected'),{code:'ECONNRESET'});});
   for(let i=0;i<3;i++){
     expect(await next()).toMatchObject({unavailable:[post],suspended:[],retrying:[{post}]});
     d.advance(60000);
@@ -325,8 +325,8 @@ test('a joined role can shut down during a read outage without claiming or invok
   let reads = 0;
   d.beforeRead.set(target.plan, () => {
     reads++;
-    setTimeout(() => stop.abort(Error('Offline shutdown')), 25);
-    throw Object.assign(Error('Unavailable'),{status:503});
+    setTimeout(() => stop.abort(new Error('Offline shutdown')), 25);
+    throw Object.assign(new Error('Unavailable'),{status:503});
   });
   await expect(forumCommand(await d.open(alice),args,unexpected,stop.signal)).rejects.toThrow('Offline shutdown');
   expect(reads).toBe(1);

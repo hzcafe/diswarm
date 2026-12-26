@@ -103,7 +103,7 @@ function limits(view:RecordView) {
   const {task} = view;
   const labels:string[] = [];
   if (task.deadline && !task.plan && !task.operator && task.state!=='cancelled')
-    labels.push('Deadline <t:'+Math.floor(task.deadline/1000)+':R>');
+    {labels.push('Deadline <t:'+Math.floor(task.deadline/1000)+':R>');}
   const {usageTotals} = taskUsage(view);
   if (usageTotals) {
     const {tokens,measured,turns,missing} = usageTotals;
@@ -181,9 +181,9 @@ export async function tasksPanel(input: PanelInput, reader: Reader, requested: n
 
 function validate(view: RecordView, reader: Reader, draft: ForumResume) {
   const { thread, task, messages } = view;
-  if (thread.owner_id !== reader.owner || thread.thread_metadata?.archived || messages[0]?.webhook_id) throw Error(unavailable);
+  if (thread.owner_id !== reader.owner || thread.thread_metadata?.archived || messages[0]?.webhook_id) throw new Error(unavailable);
   const grant = delegated(view, draft.bot);
-  if (!grant || grant.hold !== draft.hold || grant.version !== draft.version || task.revision !== draft.revision) throw Error(unavailable);
+  if (!grant || grant.hold !== draft.hold || grant.version !== draft.version || task.revision !== draft.revision) throw new Error(unavailable);
   return grant.reason;
 }
 
@@ -230,9 +230,9 @@ export async function interactTask(input: PanelInput, reader: Reader, match: Reg
   let draft: ForumResume;
   try {
     const [, action, token] = match;
-    if (!input.isButton() || !input.message.flags.has(MessageFlags.Ephemeral) || !token) throw Error(unavailable);
+    if (!input.isButton() || !input.message.flags.has(MessageFlags.Ephemeral) || !token) throw new Error(unavailable);
     draft = reader.board.browser.load(reader.owner, reader.channel, token, unavailable, 'forumResume');
-    if (draft.previewed !== (action === 'fConfirm')) throw Error(unavailable);
+    if (draft.previewed !== (action === 'fConfirm')) throw new Error(unavailable);
     current(reader, draft);
   } catch {
     await input.reply({ content: unavailable, flags: MessageFlags.Ephemeral });

@@ -24,17 +24,17 @@ function sourceVersion({ starter, target }: FileSource) {
 export async function saveAttachment(id: string, destination: FileTarget, read: () => Promise<FileSource>) {
   const { output, sha256: expected, version: event } = destination;
   for (const digest of [expected, event]) {
-    if (digest !== undefined && !/^[a-f0-9]{64}$/.test(digest)) throw Error('Supply a lowercase SHA-256 digest.');
+    if (digest !== undefined && !/^[a-f0-9]{64}$/.test(digest)) throw new Error('Supply a lowercase SHA-256 digest.');
   }
   const source = await read();
-  if (event && messageVersion(source.target) !== event) throw Error('The message version changed.');
+  if (event && messageVersion(source.target) !== event) throw new Error('The message version changed.');
   const file = source.target.attachments.find(a => a.id === id);
-  if (!file) throw Error('File unavailable on this post.');
+  if (!file) throw new Error('File unavailable on this post.');
   const version = sourceVersion(source);
   const data = await attachmentBytes(file, source.target.channel_id);
   const sha256 = sha256Hex(data);
-  if (expected && sha256 !== expected) throw Error('Discord attachment digest mismatch.');
-  if (sourceVersion(await read()) !== version) throw Error('The attachment source changed during download.');
+  if (expected && sha256 !== expected) throw new Error('Discord attachment digest mismatch.');
+  if (sourceVersion(await read()) !== version) throw new Error('The attachment source changed during download.');
   await using scratch = await temporaryDirectory(join(dirname(resolve(output)), '.diswarm-download-'));
   const path = join(scratch.path, 'file');
   await writeFile(path, data, { flag: 'wx', mode: 0o600 });
@@ -60,7 +60,7 @@ function resultFile({ task, messages }: RecordView) {
 
 async function resultText(message: ForumMessage, expected?: string) {
   const hash = replyHash(message);
-  if (!hash || (expected && hash !== expected)) throw Error('The full task result is unavailable.');
+  if (!hash || (expected && hash !== expected)) throw new Error('The full task result is unavailable.');
   return readReply(message, hash, textLimit);
 }
 
@@ -68,7 +68,7 @@ export async function verifyResult(view: RecordView, expected?: string) {
   requireEvidence(view);
   const file = resultFile(view);
   if (file) return resultText(file, expected);
-  if (expected) throw Error('The full task result is unavailable.');
+  if (expected) throw new Error('The full task result is unavailable.');
   return view.task.result;
 }
 
@@ -138,7 +138,7 @@ function originalInstructions(view: RecordView, submission: ForumMessage) {
   if (!submission.content.includes(instructionsMarker)) return '';
   const reviewer = submission.content.split(' ', 2)[1]?.match(mention)?.[1];
   const index = view.messages.findIndex(m => m.id === submission.id);
-  if (!reviewer || index < 0) throw Error('Missing original review assignment.');
+  if (!reviewer || index < 0) throw new Error('Missing original review assignment.');
   const task = { ...view.task, holder: submission.author.id, review: undefined };
   return instructionsLine({ ...view, task, messages: view.messages.slice(0, index) }, reviewer);
 }
@@ -151,7 +151,7 @@ function checkGuidance(view: RecordView, submission: ForumMessage) {
   const proof = originalInstructions(view, submission) ||
     (view.guidance && guidanceMarker + '`' + sha256Json(pickupGuidance(view)) + '`');
   if (!proof || start < 0 || notes.slice(start) !== proof)
-    throw new StaleEvidence('instructions');
+    {throw new StaleEvidence('instructions');}
   return notes.slice(0, start);
 }
 
@@ -168,7 +168,7 @@ export function resultsLine({ prerequisiteResults, prerequisiteDecisions }: Reco
 export function submissionBrief(view: RecordView, submission: ForumMessage) {
   const notes = checkGuidance(view, submission);
   const start = notes.indexOf(resultsMarker);
-  if (start < 0 && notes.includes(decisionsMarker)) throw Error('Missing prerequisite results.');
+  if (start < 0 && notes.includes(decisionsMarker)) throw new Error('Missing prerequisite results.');
   if (start < 0) return notes;
   if (notes.slice(start) !== resultsLine(view)) throw new StaleEvidence('results');
   return notes.slice(0, start);
@@ -191,10 +191,10 @@ export function resultIssue(view: RecordView): EvidenceIssue | undefined {
 export async function downloadPatch(view: RecordView, message: string, hash: string) {
   const submission = view.messages.find(m => m.id === message);
   const file = submission?.attachments[0];
-  if (!submission || !file || !view.accepted.has(message)) throw Error('Missing patch evidence.');
+  if (!submission || !file || !view.accepted.has(message)) throw new Error('Missing patch evidence.');
   submissionBrief(view, submission);
   const data = await attachmentBytes(file, view.thread.id);
-  if (sha256Hex(data) !== hash) throw Error('Discord patch digest mismatch.');
+  if (sha256Hex(data) !== hash) throw new Error('Discord patch digest mismatch.');
   return { hash, data };
 }
 
@@ -211,7 +211,7 @@ export function checkoutEvidence(view: RecordView): CheckoutEvidence {
     return file ? { base, resultFile:attachmentVersion(file) } : { base };
   }
   const message = messages.find(m => m.id === candidate.message);
-  if (!message) throw Error('Missing patch evidence.');
+  if (!message) throw new Error('Missing patch evidence.');
   const instructions = view.evidenceIssue ?? originalInstructions(view, message);
   const version = attachmentVersion(message);
   return { base, submission: instructions ? sha256Json([version, instructions]) : version };
@@ -241,7 +241,7 @@ export type PrerequisiteDecisions = NonNullable<ReturnType<typeof inheritedDecis
 // A completed non-code task can carry an entire branch of reviewed patches into another checkout.
 type Prerequisites = Pick<RecordView, 'prerequisiteFiles' | 'prerequisiteResults' | 'prerequisiteDecisions' | 'prerequisiteVersion'>;
 
-export function prerequisiteEvidence(parents: (RecordView | undefined)[], view: RecordView): Prerequisites {
+export function prerequisiteEvidence(parents: Array<RecordView | undefined>, view: RecordView): Prerequisites {
   if (!parents.length) return {};
   const completed = parents.filter((parent): parent is RecordView => parent?.task.state === 'done');
   const ready = completed.length === parents.length;
@@ -260,5 +260,5 @@ export function checkEvidence(view: RecordView, expected: CheckoutEvidence) {
   const actual = checkoutEvidence(view);
   if (actual.base !== expected.base || (expected.submission && actual.submission !== expected.submission) ||
       (expected.resultFile && expected.resultFile !== actual.resultFile))
-    throw Error('Checkout evidence changed during verification. Read the task again.');
+    {throw new Error('Checkout evidence changed during verification. Read the task again.');}
 }

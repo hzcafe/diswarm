@@ -14,8 +14,8 @@ export function authorDelivery(
   selection: ReplySelection,
   member: string
 ): delivery is AuthorDelivery {
-  const task = delivery?.boardTask,
-    author = task?.contributor;
+  const task = delivery?.boardTask;
+    const author = task?.contributor;
   return !!(
     task &&
     task.id === selection.task &&
@@ -44,8 +44,8 @@ export function revisedDelivery(
   text: string | null,
   ticket?: string
 ): Delivery {
-  const task = before.boardTask,
-    author = task.contributor;
+  const task = before.boardTask;
+    const author = task.contributor;
   return {
     ...card(
       text === null ? withdrawnReplyText : text || 'Attached evidence',

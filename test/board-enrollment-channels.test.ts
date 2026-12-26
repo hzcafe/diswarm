@@ -4,8 +4,8 @@ import { join } from 'node:path';
 import { invitationPhone, chooseStartingChannel } from '../scripts/swarm-starting-channels-fixture.js';
 import { alice, bob, config, fixture, forum } from './board-navigation-fixture.js';
 
-const manager = '333333333333333333',
-  otherOperator = '444444444444444444';
+const manager = '333333333333333333';
+  const otherOperator = '444444444444444444';
 test('a multi-Board invitation checks every authority before spending a slot and preserves guest withdrawal after a retry', async () => {
   const f = fixture(undefined, {
     allowedUserIds: [alice, bob, manager, otherOperator],
@@ -13,13 +13,13 @@ test('a multi-Board invitation checks every authority before spending a slot and
     boardSpaces: true,
     boardRequireEnrollmentInvite: true
   });
-  const creator = { member: manager },
-    guest = 'discord:' + alice;
-  const phone = invitationPhone(() => f.board, config.guildId, forum, '81', alice),
-    staff = invitationPhone(() => f.board, config.guildId, forum, '81', otherOperator);
-  const src = join(f.dir, 'i.key'),
-    key = join(f.dir, 'worker.key'),
-    next = join(f.dir, 'next.key');
+  const creator = { member: manager };
+    const guest = 'discord:' + alice;
+  const phone = invitationPhone(() => f.board, config.guildId, forum, '81', alice);
+    const staff = invitationPhone(() => f.board, config.guildId, forum, '81', otherOperator);
+  const src = join(f.dir, 'i.key');
+    const key = join(f.dir, 'worker.key');
+    const next = join(f.dir, 'next.key');
   const worker = (k: string, ...args: string[]) => f.run('space', ...args, '--credential-file', k);
   const enroll = (k: string, name: string) =>
     f.run('enrollment', 'join', name, '--invite-file', src, '--credential-file', k);
@@ -89,11 +89,11 @@ test('a channel manager can enroll their worker on the managed path and remove i
     boardOperatorUserIds: [manager],
     boardSpaces: true
   });
-  const founder = { member: manager },
-    spaces = f.board.spaces!;
+  const founder = { member: manager };
+    const spaces = f.board.spaces!;
   const phone = invitationPhone(() => f.board, config.guildId, forum, '81', alice);
-  const src = join(f.dir, 'invite.key'),
-    key = join(f.dir, 'worker.key');
+  const src = join(f.dir, 'invite.key');
+    const key = join(f.dir, 'worker.key');
   try {
     await spaces.create(founder, 'studio');
     await spaces.channel(founder, 'studio', 'owned', true, 'managed');
@@ -128,12 +128,12 @@ test('a channel manager can enroll their worker on the managed path and remove i
 
 test('a failed guest grant rolls back the worker, every grant and the invitation use together', async () => {
   const f = fixture(undefined, { allowedUserIds: [alice], boardOperatorUserIds: [alice], boardSpaces: true });
-  const founder = { member: alice },
-    spaces = f.board.spaces!;
+  const founder = { member: alice };
+    const spaces = f.board.spaces!;
   const phone = invitationPhone(() => f.board, config.guildId, forum, '81', alice);
-  const src = join(f.dir, 'invite.key'),
-    key = join(f.dir, 'worker.key'),
-    next = join(f.dir, 'other.key');
+  const src = join(f.dir, 'invite.key');
+    const key = join(f.dir, 'worker.key');
+    const next = join(f.dir, 'other.key');
   try {
     const { id } = await f.run('enrollment', 'prepare', alice, '1', 'never', '--invite-file', src);
     for (const name of ['zeta', 'alpha']) {
@@ -176,10 +176,10 @@ test('an enrollment keeps every starting Board locked until it commits, whatever
     boardOperatorUserIds: [manager],
     boardSpaces: true
   });
-  const founder = { member: manager },
-    spaces = f.board.spaces!;
+  const founder = { member: manager };
+    const spaces = f.board.spaces!;
   try {
-    const starting: { board: string; space: string; path: string; writing: boolean }[] = [];
+    const starting: Array<{ board: string; space: string; path: string; writing: boolean }> = [];
     for (const name of ['alpha', 'beta']) {
       await spaces.create(founder, name);
       await spaces.channel(founder, name, 'owned', true, name);
@@ -201,15 +201,15 @@ test('an enrollment keeps every starting Board locked until it commits, whatever
           .immediate()
       );
     // The second write check belongs to beta, after alpha has been checked. The third precedes the commit.
-    let writes = 0,
-      change: Promise<unknown> | undefined;
+    let writes = 0;
+      let change: Promise<unknown> | undefined;
     f.access(async (member, _channel, mode) => {
       if (member !== alice || mode !== 'write') return true;
       writes++;
       if (writes === 2)
-        change = spaces
+        {change = spaces
           .grant(founder, 'alpha', 'owned', 'discord:' + bob, 'reader', 'during-enrollment')
-          .then(() => order.push('permission changed'));
+          .then(() => order.push('permission changed'));}
       if (writes === 3) await Bun.sleep(200);
       return true;
     });
@@ -229,7 +229,7 @@ test('unavailable starting channels keep their positions when paging an existing
   const f = fixture(undefined, { boardSpaces: true, boardOperatorUserIds: [alice], allowedUserIds: [alice] });
   try {
     const { id } = await f.run('enrollment', 'prepare', alice, '1', 'never', '--invite-file', join(f.dir, 'invite.key'));
-    const spaces = f.board.spaces!, reader = { member: alice };
+    const spaces = f.board.spaces!; const reader = { member: alice };
     const board = await spaces.create(reader, 'studio');
     await spaces.channel(reader, board.name, 'c5', false, 'shared-channel');
     const insert = f.store.db.query('INSERT INTO board_enrollment_channels VALUES(?,?,?,?,?,?)');

@@ -16,7 +16,7 @@ export type Source = { commit: string; project?: string; repo?: string };
 type Options = SourceOptions & { plan?: string; from?: string[]; after?: string; output?: string; claim?: string; version?: string };
 
 export function localSource({ base, project, repo }: SourceOptions): Source {
-  if (!base || repo === '') throw Error(agentUsage);
+  if (!base || repo === '') throw new Error(agentUsage);
   const source = { commit:base, project, repo };
   validateSource(source);
   return source;
@@ -38,10 +38,10 @@ function unfinished(view:RecordView) {
 function checkRelease(release:Release, source:Source) {
   const { views } = release;
   const code = views.filter(v => taskKind(v.task) === 'code');
-  if (release.pending) throw Error('Wait for the requested task before assembling this plan.');
+  if (release.pending) throw new Error('Wait for the requested task before assembling this plan.');
   if (!code.length || views.some(unfinished) || code.some(v => !v.task.approved))
-    throw Error('Choose a completed plan with approved patches for every code task.');
-  if (code.some(v => !matchesSource(v.task, source))) throw Error('Check the plan’s project and base commit.');
+    {throw new Error('Choose a completed plan with approved patches for every code task.');}
+  if (code.some(v => !matchesSource(v.task, source))) throw new Error('Check the plan’s project and base commit.');
 }
 
 export async function assemble(cwd: string, release: Release, source: Source) {
@@ -58,7 +58,7 @@ export async function assemble(cwd: string, release: Release, source: Source) {
   const ids = views.map(v => v.thread.id);
   const inputs = await prerequisites(root, ids, async id => {
     const member = members.get(id);
-    if (!member) throw Error('Prerequisite outside this release.');
+    if (!member) throw new Error('Prerequisite outside this release.');
     return member;
   });
   const plan = gate.thread.id;
@@ -68,9 +68,9 @@ export async function assemble(cwd: string, release: Release, source: Source) {
 }
 
 export async function checkoutCommand(agent: ForumAgent, id: string, options: Options) {
-  if (!options.output) throw Error(agentUsage);
+  if (!options.output) throw new Error(agentUsage);
   if (options.plan === undefined) {
-    if (!id || ['from','after','base','project','version'].some(key => key in options)) throw Error(agentUsage);
+    if (!id || ['from','after','base','project','version'].some(key => key in options)) throw new Error(agentUsage);
     const claim = options.claim === undefined ? undefined : discordId(options.claim);
     return checkout(agent, id, options.output, { repo:options.repo, claim });
   }
@@ -79,18 +79,18 @@ export async function checkoutCommand(agent: ForumAgent, id: string, options: Op
 
 async function checkoutPlan(agent: ForumAgent, id: string, options: Options, output: string) {
   const { from, version } = options;
-  if (id || options.claim !== undefined || from?.length !== 1) throw Error(agentUsage);
-  if (version !== undefined && !gitCommit.test(version)) throw Error('Supply the full combined commit ID.');
+  if (id || options.claim !== undefined || from?.length !== 1) throw new Error(agentUsage);
+  if (version !== undefined && !gitCommit.test(version)) throw new Error('Supply the full combined commit ID.');
   const source = localSource(options);
-  const plan = discordId(options.plan), release = discordId(options.after);
+  const plan = discordId(options.plan); const release = discordId(options.after);
   const publishers = new Set([discordId(from[0])]);
   const read = () => readPlan(agent, plan, publishers, { release, internal:true });
   const original = await read();
   const expected = fingerprint(original);
   return inCheckout(output, async cwd => {
     const result = await assemble(cwd, original, source);
-    if (version && result.combined !== version) throw Error('Combined commit differs from the reported version.');
-    if (fingerprint(await read()) !== expected) throw Error('Plan evidence changed during checkout.');
+    if (version && result.combined !== version) throw new Error('Combined commit differs from the reported version.');
+    if (fingerprint(await read()) !== expected) throw new Error('Plan evidence changed during checkout.');
     return result;
   });
 }

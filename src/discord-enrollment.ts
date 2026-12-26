@@ -17,19 +17,19 @@ export const interactEnrollment = savedForumPanel({
     switch (control.kind) {
       case 'enrollmentChannels': return enrollmentChannels(input, board, control, save);
       case 'enrollmentPicker':
-        if (!input.isStringSelectMenu() || !control.ids.includes(input.values[0]!)) throw Error('Open the invitations again.');
+        if (!input.isStringSelectMenu() || !control.ids.includes(input.values[0]!)) throw new Error('Open the invitations again.');
         id = input.values[0];
         break;
       case 'enrollmentInvite':
       case 'enrollmentList':
       case 'enrollmentUsers':
-        if (!input.isButton()) throw Error('Open the invitations again.');
+        if (!input.isButton()) throw new Error('Open the invitations again.');
         if (control.kind === 'enrollmentInvite') await registry.change(member, control);
         if ('id' in control) id = control.id;
         if ('after' in control) after = control.after;
     }
   }
-  const rows: ControlRows = [], buttons: ButtonBuilder[] = [];
+  const rows: ControlRows = []; const buttons: ButtonBuilder[] = [];
   const button = (label: string, control: EnrollmentInviteControl, style = ButtonStyle.Secondary) =>
     buttons.push(discordButton(save(control), label, style));
   let content: string;
@@ -49,7 +49,7 @@ export const interactEnrollment = savedForumPanel({
       button('Starting channels', { kind: 'enrollmentChannels', id, view: 'selected', after: 0, version });
     }
     for (const { state, member: reviewer, time } of decisions)
-      lines.push((state === 'active' ? 'Activated' : 'Revoked') + ` by <@${reviewer}> <t:${Math.floor(time / 1000)}:R>`);
+      {lines.push((state === 'active' ? 'Activated' : 'Revoked') + ` by <@${reviewer}> <t:${Math.floor(time / 1000)}:R>`);}
     for (const agent of agents) lines.push('`' + agent.name + '` · `' + agent.agent + '`');
     if (next !== null) button('More enrolled agents', { kind: 'enrollmentUsers', id, after: next });
     if (status === 'Awaiting owner' && member === invite.owner) {
@@ -57,7 +57,7 @@ export const interactEnrollment = savedForumPanel({
       button('Activate invitation', { ...change, action: 'activate' }, ButtonStyle.Primary);
     }
     if (invite.state !== 'revoked' && status !== 'Expired')
-      button('Revoke invitation', { ...change, action: 'revoke' }, ButtonStyle.Danger);
+      {button('Revoke invitation', { ...change, action: 'revoke' }, ButtonStyle.Danger);}
     content = lines.join('\n');
   } else {
     const page = await registry.list(member, after);

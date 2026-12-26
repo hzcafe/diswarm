@@ -20,10 +20,10 @@ export async function verifyForumDirectMessages(
   task: string,
   patchFile: string
 ) {
-  const dm = board.directMessages!,
-    phone = chatDevice((i) => interactDirectMessages(i, board), config.guildId, config.boardForumId!, post, owner);
-  const primary = join(config.stateDir, 'replacement-agent.key'),
-    other = join(config.stateDir, 'dm-peer.key');
+  const dm = board.directMessages!;
+    const phone = chatDevice((i) => interactDirectMessages(i, board), config.guildId, config.boardForumId!, post, owner);
+  const primary = join(config.stateDir, 'replacement-agent.key');
+    const other = join(config.stateDir, 'dm-peer.key');
   const cli = (key: string, ...args: string[]) =>
     boardCli(config.stateDir, ['dm', ...args, '--credential-file', key]).then(JSON.parse);
   const { agent: peer } = JSON.parse(
@@ -34,14 +34,14 @@ export async function verifyForumDirectMessages(
     const enabled = await phone({ button: settings.control('Enable peer messaging') });
     assert(enabled.content.includes('Enabled'));
   }
-  const marker = 'Private DM review ' + task,
-    referee = 'agent:' + peer,
-    writer = 'agent:' + worker;
+  const marker = 'Private DM review ' + task;
+    const referee = 'agent:' + peer;
+    const writer = 'agent:' + worker;
   const pair = await cli(primary, 'open', referee);
   assert.deepEqual(await cli(other, 'open', writer), pair);
   const initial = await cli(primary, 'read', pair.id);
-  const expected = await readFile(patchFile),
-    sha256 = createHash('sha256').update(expected).digest('hex');
+  const expected = await readFile(patchFile);
+    const sha256 = createHash('sha256').update(expected).digest('hex');
   const send = () =>
     cli(primary, 'send', pair.id, initial.version, marker, '--file', patchFile, '--request-id', 'dm-pilot-file');
   assert.deepEqual(await send(), await send());

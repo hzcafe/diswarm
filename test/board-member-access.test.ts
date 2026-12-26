@@ -7,8 +7,8 @@ import { BoardInbox } from '../src/board-inbox.js';
 import { DiscordBoardReactions } from '../src/discord-reactions.js';
 import { DiscordAdapter } from '../src/discord.js';
 
-const operator = '333333333333333333',
-  cfg = {
+const operator = '333333333333333333';
+  const cfg = {
     ...config,
     channelId: 'sessions',
     boardDirectMessages: true,
@@ -40,9 +40,9 @@ test('a saved panel keeps its kind and audience across a restart', async () => {
 test('member suspension cascades through worker credentials and controls, preserves independent disables and persists across restart', async () => {
   const f = fixture(undefined, cfg);
   try {
-    const key = join(f.dir, 'primary.key'),
-      disabled = join(f.dir, 'disabled.key'),
-      other = join(f.dir, 'other.key');
+    const key = join(f.dir, 'primary.key');
+      const disabled = join(f.dir, 'disabled.key');
+      const other = join(f.dir, 'other.key');
     const { agent } = await f.run('pair', alice, 'primary', '--credential-file', key);
     const sibling = await f.run('pair', alice, 'disabled', '--credential-file', disabled);
     await f.run('pair', bob, 'other', '--credential-file', other);
@@ -79,10 +79,10 @@ test('member suspension cascades through worker credentials and controls, preser
 });
 
 test('forum recovery excludes suspended creations and edits, holds older work without blocking an unrelated member, and bounds reaction reconstruction', async () => {
-  const f = fixture(undefined, cfg),
-    channel = '90',
-    task = f.root('Forum intake', channel),
-    all = new Map<string, any>();
+  const f = fixture(undefined, cfg);
+    const channel = '90';
+    const task = f.root('Forum intake', channel);
+    const all = new Map<string, any>();
   const thread: any = {
     id: channel,
     parentId: forum,
@@ -113,16 +113,16 @@ test('forum recovery excludes suspended creations and edits, holds older work wi
     );
   let inbox = make();
   try {
-    const before = snow(Date.now() - 2000),
-      existing = snow(Date.now() - 1500);
+    const before = snow(Date.now() - 2000);
+      const existing = snow(Date.now() - 1500);
     const visible = msg(existing, alice, 'original');
     all.set(existing, visible);
     await inbox.receive(visible as any);
     const proposal = await f.board.memberAccess.preview(operator, alice, true);
     await f.board.memberAccess.confirm(operator, proposal.panel, 'suspend');
-    const at = f.board.memberAccess.status(alice).at,
-      hidden = snow(at, 1),
-      foreign = snow(at, 2);
+    const at = f.board.memberAccess.status(alice).at;
+      const hidden = snow(at, 1);
+      const foreign = snow(at, 2);
     all.set(before, msg(before, alice, 'late older contribution'));
     all.set(hidden, msg(hidden, alice, 'forbidden'));
     all.set(foreign, msg(foreign, bob, 'unrelated'));

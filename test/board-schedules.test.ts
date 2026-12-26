@@ -8,8 +8,8 @@ import { Store } from '../src/store.js';
 test('recovered timers with the same deadline deliver serially in insertion order', async () => {
   const store = new Store(':memory:');
   store.db.exec('CREATE TABLE board_spaces(forum TEXT,id TEXT,ready INTEGER)');
-  const started = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
-  const finished = Promise.withResolvers<void>(), seen: string[] = [];
+  const started = Promise.withResolvers<void>(); const release = Promise.withResolvers<void>();
+  const finished = Promise.withResolvers<void>(); const seen: string[] = [];
   const start = () => new BoardScheduleTimers(store, 'forum', async space => {
     seen.push(space);
     if (space === 'z') {
@@ -22,7 +22,7 @@ test('recovered timers with the same deadline deliver serially in insertion orde
   try {
     await timers.close();
     for (const space of ['z', 'a', 'c'])
-      store.db.query("INSERT INTO board_space_timers(forum,space,key,due) VALUES('forum',?,'recover',0)").run(space);
+      {store.db.query("INSERT INTO board_space_timers(forum,space,key,due) VALUES('forum',?,'recover',0)").run(space);}
     timers = start();
     await started.promise;
     await Bun.sleep(10);
@@ -43,7 +43,7 @@ test('a timer rereads moved deadlines and shutdown finishes the active delivery 
   const store = new Store(':memory:');
   store.db.exec("CREATE TABLE board_spaces(forum TEXT,id TEXT,ready INTEGER);" +
     "INSERT INTO board_spaces VALUES('forum','moved',1),('forum','active',1),('forum','next',1)");
-  const started = Promise.withResolvers<string>(), release = Promise.withResolvers<void>();
+  const started = Promise.withResolvers<string>(); const release = Promise.withResolvers<void>();
   const timers = new BoardScheduleTimers(store, 'forum', async space => {
     started.resolve(space);
     await release.promise;
@@ -67,8 +67,8 @@ test('a timer rereads moved deadlines and shutdown finishes the active delivery 
 
 async function setup() {
   const f = fixture(undefined, { boardSpaces: true, boardOperatorUserIds: [alice] });
-  const owner = { member: alice },
-    lane = 'reviews/patch';
+  const owner = { member: alice };
+    const lane = 'reviews/patch';
   const key = join(f.dir, 'worker.key');
   const { agent } = await f.run('pair', bob, 'planner', '--credential-file', key);
   const { name } = await f.board.spaces!.create(owner, 'Scheduling');
@@ -81,7 +81,7 @@ async function setup() {
       body: body === undefined ? undefined : JSON.stringify(body)
     });
     const x = await r.json();
-    if (!r.ok) throw Error(r.status + ' ' + JSON.stringify(x));
+    if (!r.ok) throw new Error(r.status + ' ' + JSON.stringify(x));
     return x;
   };
   return {
@@ -103,7 +103,7 @@ async function until<T>(read: () => Promise<T>, done: (v: T) => boolean, ms = 70
   for (;;) {
     const value = await read();
     if (done(value)) return value;
-    if (Date.now() > end) throw Error('Timed out, last read: ' + JSON.stringify(value));
+    if (Date.now() > end) throw new Error('Timed out, last read: ' + JSON.stringify(value));
     await Bun.sleep(60);
   }
 }
@@ -155,7 +155,7 @@ test('schedule delivery rechecks native grants and Discord membership, and a tra
     const recover = await schedule('retry delivery');
     let attempts = 0;
     f.access(async (id) => {
-      if (id === bob && attempts++ === 0) throw Error('temporary membership lookup');
+      if (id === bob && attempts++ === 0) throw new Error('temporary membership lookup');
       return true;
     });
     expect(
@@ -275,7 +275,7 @@ test('separate connections on the same enrollment cannot list, cancel, attach a 
         () => x.call('/schedules', { channel: lane, attachments: [file], in: '1h' }),
         () => x.call('/schedules/' + schedule.id + '/cancel', {})
       ])
-        await expect(action()).rejects.toThrow();
+        {await expect(action()).rejects.toThrow();}
       const ok = (
         await (
           await fetch(conn.url + '/schedules/' + schedule.id + '/cancel', { method: 'POST', headers, body: '{}' })
@@ -292,11 +292,11 @@ test('separate connections on the same enrollment cannot list, cancel, attach a 
 });
 
 test('disabling named Boards suspends timed delivery, reopening catches up once, and a deleted reply thread ends its schedule', async () => {
-  const options = { boardSpaces: true, boardOperatorUserIds: [alice] },
-    f = fixture(undefined, options);
-  const owner = { member: alice },
-    lane = 'work',
-    name = 'timers';
+  const options = { boardSpaces: true, boardOperatorUserIds: [alice] };
+    const f = fixture(undefined, options);
+  const owner = { member: alice };
+    const lane = 'work';
+    const name = 'timers';
   try {
     await f.board.spaces!.create(owner, name);
     const { scheduleDraft } = await import('../src/board-schedule-form.js');
@@ -375,7 +375,7 @@ test('stock vb schedules a labeled repeat with a file, lists it by thread, and c
         new Response(child.stderr).text(),
         child.exited
       ]);
-      if (code) throw Error(err || out);
+      if (code) throw new Error(err || out);
       return JSON.parse(out);
     };
     const file = join(x.f.dir, 'review.txt');

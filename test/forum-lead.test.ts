@@ -23,7 +23,7 @@ const work = [...writer,...route];
 const named = ['Preview','Choose a frame.','--for',alice,...settings];
 const empty = {events:[],unavailable:[],suspended:[]};
 const answer = async ()=>'Still.';
-const denied = async ()=>{throw Error('Unexpected inference');};
+const denied = async ()=>{throw new Error('Unexpected inference');};
 type Board = ReturnType<typeof discord>;
 
 function prepare(d:Board=discord()) {
@@ -67,19 +67,19 @@ test('lead routes reject incomplete or conflicting identities before opening any
     await expect(run(d,alice,args)).rejects.toThrow();
   }
   for (const more of [['--tag',extra],['--join','url'],['--publisher',carol],['--from',owner],['--from-bot',carol],['--via',carol],['--inbox',other]])
-    await expect(run(d,alice,[...base,...more])).rejects.toThrow();
+    {await expect(run(d,alice,[...base,...more])).rejects.toThrow();}
   for (const actor of [publisher,inboxBot,owner]) await expect(run(d,actor,base)).rejects.toThrow();
   for (const flag of [publisher,owner]) await expect(run(d,alice,base.map(v=>v===flag ? inboxBot : v))).rejects.toThrow();
-  for (const actor of [publisher,inboxBot,owner]) await expect(run(d,bob,
-    ['serve','review','codex',...route,'--post',id,'--by',actor,'--base','1'.repeat(40)])).rejects.toThrow();
+  for (const actor of [publisher,inboxBot,owner]) {await expect(run(d,bob,
+    ['serve','review','codex',...route,'--post',id,'--by',actor,'--base','1'.repeat(40)])).rejects.toThrow();}
   expect(d.reads.size).toBe(0);
 });
 
 test('a lead can restart after creating an inert draft and the active worker wakes only on activation',async()=>{
   const d = prepare();
-  const api=d.api(publisher),send=api.post;
+  const api=d.api(publisher); const send=api.post;
   api.post = async (path,options)=>{
-    if (path!==Routes.threads(forum)) throw Error('Disconnected');
+    if (path!==Routes.threads(forum)) throw new Error('Disconnected');
     return send(path,options);
   };
   const args = [...named,'--request','launch'];

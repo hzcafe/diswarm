@@ -22,11 +22,11 @@ export function forumPanelLocation(input: Pick<BaseInteraction, 'channelId' | 'c
   }
 }
 
-type Suggestions = { name: string; value: string }[];
+type Suggestions = Array<{ name: string; value: string }>;
 export async function autocompleteWithin(input: AutocompleteInteraction, milliseconds: number,
   find: (signal: AbortSignal) => Promise<Suggestions>) {
   if (milliseconds <= 0) return input.respond([]);
-  const stop = new AbortController(), expired = Promise.withResolvers<[]>();
+  const stop = new AbortController(); const expired = Promise.withResolvers<[]>();
   const timer = setTimeout(() => { expired.resolve([]); stop.abort(); }, milliseconds);
   let choices: Suggestions;
   try {
@@ -73,7 +73,7 @@ export type PanelInput = ChatInputCommandInteraction | ButtonInteraction | Modal
 
 export async function deferPanel(input: PanelInput, newReply = false) {
   if (newReply || input.isChatInputCommand() || (input.isModalSubmit?.() && !input.isFromMessage?.()))
-    await input.deferReply({ flags: MessageFlags.Ephemeral });
+    {await input.deferReply({ flags: MessageFlags.Ephemeral });}
   else await input.deferUpdate();
 }
 
@@ -100,7 +100,7 @@ export function savedForumPanel<K extends Control['kind'], S>(
       const service = board && spec.service(board);
       const location = service && forumPanelLocation(input, board.tasks.forum);
       if (!board || !service || !input.guildId || !location)
-        throw Error('Open ' + spec.location + ' in the Board forum or one of its posts.');
+        {throw new Error('Open ' + spec.location + ' in the Board forum or one of its posts.');}
       const { actor, member, channel } = location;
       const save = (control: Extract<Control, { kind: K }>) => spec.prefix + board.browser.save(actor, channel, control);
       let source: PanelSource<Extract<Control, { kind: K }>>;
@@ -130,6 +130,6 @@ export const formPanel = accepts((input): input is Exclude<PanelInput, StringSel
   input.isChatInputCommand() || input.isButton() || input.isModalSubmit());
 export const componentForm = accepts(input => input.isButton() || input.isModalSubmit());
 type PanelKey = BoardSlashRoute | `${'board' | 'task' | 'run'}/*` | `dx:${string}`;
-export function panelRoutes(entries: [keys: PanelKey[], handle: Handler][]) {
+export function panelRoutes(entries: Array<[keys: PanelKey[], handle: Handler]>) {
   return new Map<string, Handler>(entries.flatMap(([keys, handle]) => keys.map(key => [key, handle] as const)));
 }

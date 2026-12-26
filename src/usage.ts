@@ -13,7 +13,7 @@ export function tokenUsageSnapshot(value: unknown, reportedAt = Math.floor(Date.
   const total = usage?.total;
   if (!total || !count(total.totalTokens) || !count(total.inputTokens) || !count(total.outputTokens)) return null;
   // The latest response's tokens are what the context window holds now.
-  const last = usage.last?.totalTokens, window = usage.modelContextWindow;
+  const last = usage.last?.totalTokens; const window = usage.modelContextWindow;
   const context = count(last) && count(window) && window > 0 ? { usedPercent: Math.min(100, last / window * 100), windowTokens: window } : undefined;
   return { total: { totalTokens: total.totalTokens, inputTokens: total.inputTokens, outputTokens: total.outputTokens }, ...(context ? { context } : {}), reportedAt };
 }

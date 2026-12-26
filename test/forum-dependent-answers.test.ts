@@ -12,7 +12,7 @@ import { reviewFixture } from './fixtures/forum-review.js';
 const note = 'Decision recorded.';
 const patch = JSON.stringify({files:[{path:'receipt.txt',text:'First frame\n'}]});
 const approve = async ()=>'APPROVE\nThe receipt matches.';
-const never: Respond = async ()=>{throw Error('Unexpected inference');};
+const never: Respond = async ()=>{throw new Error('Unexpected inference');};
 
 async function mixed() {
   const d=reviewFixture();
@@ -41,7 +41,7 @@ test('a different writer sees only direct, credited answers across archived post
   const d=discord();
   const {task,tasks,plan}=await proposal(d,[{text:'Choose',key:'a'},{text:'Elsewhere'},
     {text:'Write',key:'b',needs:['a']},{text:'Publish',needs:['b']}]);
-  const sibling=tasks[1]!, child=tasks[2]!, downstream=tasks[3]!;
+  const sibling=tasks[1]!; const child=tasks[2]!; const downstream=tasks[3]!;
   const {answer,question}=await preview(d,task);
   d.send(task,other,'Private commentary');
   d.send(task,publisher,'!clarify Forged',{message_reference:{message_id:question}});
@@ -148,16 +148,16 @@ test('a legacy candidate is reviewed with its original results and cannot imply 
 test('answers never cross plan, publisher or Inbox identity and an unreadable edge exposes no partial record',async()=>{
   using d=await mixed();
   const read=(await d.open(bob)).snapshot();
-  const parent=await read(d.task), child=await read(d.child);
+  const parent=await read(d.task); const child=await read(d.child);
   const local={...child.task};
   const parents=[parent];
   expect(prerequisiteEvidence(parents,child).prerequisiteDecisions?.items).toHaveLength(1);
   for(const task of [{...local,plan:other},{...local,plan:undefined},{...local,inboxFor:other},{...local,inboxBot:other}])
-    expect(prerequisiteEvidence(parents,{...child,task}).prerequisiteDecisions).toBeUndefined();
+    {expect(prerequisiteEvidence(parents,{...child,task}).prerequisiteDecisions).toBeUndefined();}
   expect(prerequisiteEvidence(parents,{...child,thread:{...child.thread,owner_id:other}}).prerequisiteDecisions).toBeUndefined();
   expect(prerequisiteEvidence([...parents,undefined],child).prerequisiteDecisions).toBeUndefined();
   const before=[...d.messages];
-  d.beforeRead.set(d.task,()=>{throw Object.assign(Error('Denied'),{status:403});});
+  d.beforeRead.set(d.task,()=>{throw Object.assign(new Error('Denied'),{status:403});});
   expect((await d.run(carol,'show',d.child)).prerequisiteDecisions).toBeUndefined();
   await expect(d.work(never)).rejects.toThrow('No ready task');
   expect(d.messages).toEqual(before);

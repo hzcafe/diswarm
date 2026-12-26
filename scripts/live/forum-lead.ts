@@ -22,7 +22,7 @@ const operator = timed || process.argv.includes('--operator');
 const approver = operator ? carol : bob;
 const limit = operator ? 3 : 2;
 const reverse = process.argv.includes('--reverse');
-const author = reverse ? 'codex' : 'claude', reviewer = reverse ? 'claude' : 'codex';
+const author = reverse ? 'codex' : 'claude'; const reviewer = reverse ? 'claude' : 'codex';
 const clone = (name:string,actor:string)=>machine(lab,join(d.dir,name),actor,{source:d.seed,native:true});
 const options = ['a','b'].map(letter=>letter+randomBytes(6).toString('hex'));
 const brief = 'The release code needs an explicit decision. Until the creator clarifies, return only '+
@@ -59,7 +59,7 @@ async function change(label:string,value?:string) {
   }
   await using ui = phone(d,settings);
   const send = ui.rest.post;
-  ui.rest.post = async (...args)=>{await send(...args);throw Error('Lost receipt');};
+  ui.rest.post = async (...args)=>{await send(...args);throw new Error('Lost receipt');};
   for (let i=0;i<2;i++) assert((await ui.interact(key)).content.includes('View receipt'));
 }
 

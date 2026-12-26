@@ -123,8 +123,8 @@ export function goalCard(binding: Binding, state: GoalCardState, ended?: 'Cleare
     } else {
       lines.push(`-# ${number.format(goal.tokensUsed)} tokens used · ${elapsed(goal.timeUsedSeconds)} · No token budget`);
     }
-    if (!final && goal.status === 'paused') lines.push(state.selfChecked ? '-# Claude stops at its next tool boundary. Choose Resume to continue the goal.'
-      : '-# Current work may still be running. Use `/diswarm stop` to interrupt it.');
+    if (!final && goal.status === 'paused') {lines.push(state.selfChecked ? '-# Claude stops at its next tool boundary. Choose Resume to continue the goal.'
+      : '-# Current work may still be running. Use `/diswarm stop` to interrupt it.');}
     if (!final && goal.status === 'budgetLimited') lines.push('-# Increase or remove the budget, then choose Resume.');
     if (!final && goal.status === 'blocked' && state.selfChecked) lines.push('-# Claude stopped after its goal check kept the turn going too many times in a row. Send a message to continue, or create a new goal.');
     if (final === 'Complete' && state.selfChecked) lines.push('-# Claude’s goal check let the session stop: the condition was met or judged unreachable. The last reply says which.');
@@ -146,7 +146,7 @@ const movedGoal: Delivery = { content: '↪ Goal card moved further down.', card
 const unavailableGoal = 'Goal data is unavailable. Use Refresh to try again.';
 
 export class Goals {
-  constructor(private store: Store, private backend: GoalBackend) {}
+  constructor(private readonly store: Store, private readonly backend: GoalBackend) {}
 
   /** What happens to work already running when a goal is paused or cleared. */
   private stopHint(): string {

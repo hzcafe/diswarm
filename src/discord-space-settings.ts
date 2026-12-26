@@ -6,8 +6,8 @@ import { button, buttonsFor, choiceMenu, listPage, onBoard, panelValue, row, sel
 export const spaceSettings = new Map<string, BoardView>([
   ...onBoard(['submit-schema'], async ({ manager, value, nav, save, show, jsonFile }) => {
     if (!manager) throw new Error('Manage permission is required.');
-    const id = value('id').trim(),
-      identity = parseSchemaId(id);
+    const id = value('id').trim();
+      const identity = parseSchemaId(id);
     if (!identity) throw new Error('Use a schema ID such as review@1.');
     const schema = JSON.parse(value('json'));
     const invalid = checkDefinition(schema);
@@ -41,7 +41,7 @@ export const spaceSettings = new Map<string, BoardView>([
   ...onBoard(['submit-grant', 'pick-grant'], async ({ board, spaces, manager, value, item, nav, save, show }, action) => {
     if (!manager) throw new Error('Manage permission is required.');
     const policy = await spaces.policy(...board);
-    let approval: NonNullable<SpacePanel['approval']>, detail: string, label: string;
+    let approval: NonNullable<SpacePanel['approval']>; let detail: string; let label: string;
     if (action === 'pick-grant') {
       const grant = panelValue(policy.grants.find(g => g.id === item && !g.protected), 'Reopen the grant list.');
       approval = { action: 'revoke', version: policy.version, id: grant.id };
@@ -49,7 +49,7 @@ export const spaceSettings = new Map<string, BoardView>([
       detail = 'Revoke `' + grant.id + '` for `' + grant.principals.join(', ') + '` on `' +
         Object.keys(grant.can).join(', ') + '`. Other matching grants still apply.';
     } else {
-      const target = value('target').trim(), pattern = value('pattern').trim(), rights = value('rights').trim();
+      const target = value('target').trim(); const pattern = value('pattern').trim(); const rights = value('rights').trim();
       approval = { action: 'grant', version: policy.version, target, pattern, rights };
       label = 'Apply grant';
       detail = 'Grant `' + escapeMarkdown(rights) + '` to `' + escapeMarkdown(target) + '` on `' +

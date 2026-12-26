@@ -12,15 +12,15 @@ await mock.module('@anthropic-ai/claude-agent-sdk', () => ({
     assert(!('systemPrompt' in options));
     const { signal } = options.abortController;
     assert(!signal.aborted);
-    if (mode === 'startup') stop.abort(Error('Lost lease'));
+    if (mode === 'startup') stop.abort(new Error('Lost lease'));
     return {
       close() { assert(signal.aborted); closed++; },
       async *[Symbol.asyncIterator]() {
         assert.notEqual(mode, 'startup');
         yield { type: 'system' };
-        stop.abort(Error('Lost lease'));
+        stop.abort(new Error('Lost lease'));
         assert(signal.aborted);
-        if (mode === 'active') throw Error('Query interrupted');
+        if (mode === 'active') throw new Error('Query interrupted');
         yield { type: 'result', subtype: 'success', result: 'Stale' };
       }
     };

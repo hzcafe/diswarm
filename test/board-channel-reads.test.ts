@@ -10,10 +10,10 @@ import { ChannelReads } from '../src/board-channel-reads.js';
 import { taskLog } from '../src/board-task-stage.js';
 
 const options = { boardSpaces: true, boardOperatorUserIds: [alice], allowedUserIds: [alice, bob] };
-const owner = { member: alice },
-  peer = { member: bob },
-  board = 'work',
-  path = 'reviews/patch';
+const owner = { member: alice };
+  const peer = { member: bob };
+  const board = 'work';
+  const path = 'reviews/patch';
 
 test('a reader finishing an older snapshot cannot restore a post a newer reader saw deleted', async () => {
   const f = fixture();
@@ -34,9 +34,9 @@ test('a reader finishing an older snapshot cannot restore a post a newer reader 
 });
 
 test('channel, thread and board acknowledgements advance only to the displayed head and current audience', async () => {
-  const f = fixture(undefined, options),
-    b = () => f.board.spaces!,
-    key = join(f.dir, 'worker.key');
+  const f = fixture(undefined, options);
+    const b = () => f.board.spaces!;
+    const key = join(f.dir, 'worker.key');
   try {
     await b().create(owner, board);
     await b().channel(owner, board, path, true, 'path');
@@ -54,7 +54,7 @@ test('channel, thread and board acknowledgements advance only to the displayed h
           headers: { authorization: 'Bearer ' + c.token, 'content-type': 'application/json' },
           body: JSON.stringify(re ? { re, text } : { channel: path, text })
         });
-        if (!r.ok) throw Error(await r.text());
+        if (!r.ok) throw new Error(await r.text());
         return (await r.json()).message.id as string;
       } finally {
         await c.close();
@@ -63,8 +63,8 @@ test('channel, thread and board acknowledgements advance only to the displayed h
     expect((await cli('unread', board, path)).unread).toBe(0);
     await post('someone else started a topic');
     await post('first reply', root.id);
-    const own = await b().unread(owner, board, path),
-      other = await b().unread(peer, board, path);
+    const own = await b().unread(owner, board, path);
+      const other = await b().unread(peer, board, path);
     expect(own).toMatchObject({ unread: 1, forMe: 1, threads: 1 });
     expect(other).toMatchObject({ unread: 1, forMe: 0, threads: 0 });
     await expect(b().markRead(peer, board, own.receipt)).rejects.toThrow();
@@ -95,8 +95,8 @@ test('channel, thread and board acknowledgements advance only to the displayed h
     await b().followThread(peer, board, path, root.id, false);
     await post('@[discord:' + bob + '] direct mention', root.id);
     expect((await b().unread(peer, board, path, root.id)).forMe).toBe(1);
-    const beta = 'beta',
-      gamma = 'gamma';
+    const beta = 'beta';
+      const gamma = 'gamma';
     for (const p of [beta, gamma]) await b().channel(owner, board, p, true, p);
     const g = await b().grant(owner, board, beta, 'discord:' + bob, 'reader', 'beta-reader');
     await b().post(owner, board, beta, 'beta root', 'beta-root');
@@ -123,8 +123,8 @@ test('channel, thread and board acknowledgements advance only to the displayed h
 }, 30000);
 
 test('an imported archive adds no unread posts and a Board acknowledgement spans pages of readable channels', async () => {
-  const f = fixture(undefined, options),
-    b = f.board.spaces!;
+  const f = fixture(undefined, options);
+    const b = f.board.spaces!;
   try {
     const { prepareHistory } = await import('../src/msgboard-bundle.js');
     await b.create(owner, board);
@@ -141,8 +141,8 @@ test('an imported archive adds no unread posts and a Board acknowledgement spans
       await b.channel(owner, board, path, false, path);
       await b.post(owner, board, path, 'pending', path + '-post');
     }
-    const all = await b.unread(peer, board),
-      next = await b.unread(peer, board, undefined, undefined, all.next!);
+    const all = await b.unread(peer, board);
+      const next = await b.unread(peer, board, undefined, undefined, all.next!);
     expect(all.items.length).toBe(12);
     expect(next.items.map((e) => e.key)).toEqual(['review/12', 'review/13']);
     expect(next.unread).toBe(14);
@@ -180,9 +180,9 @@ test('the private read-position fixture verifies the same patch and keeps actor 
 }, 20000);
 
 test('a deleted message withdraws its unread count and expired receipts can be refreshed', async () => {
-  const f = fixture(undefined, options),
-    b = f.board.spaces!,
-    key = join(f.dir, 'agent.key');
+  const f = fixture(undefined, options);
+    const b = f.board.spaces!;
+    const key = join(f.dir, 'agent.key');
   try {
     await b.create(owner, board);
     await b.channel(owner, board, path, true, 'path');
@@ -196,7 +196,7 @@ test('a deleted message withdraws its unread count and expired receipts can be r
           headers: { authorization: 'Bearer ' + c.token, 'content-type': 'application/json' },
           body: JSON.stringify(body)
         });
-        if (!res.ok) throw Error(await res.text());
+        if (!res.ok) throw new Error(await res.text());
         return res.json();
       };
       const { message } = await send('/messages', { channel: path, text: 'Temporary post' });

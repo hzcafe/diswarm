@@ -35,7 +35,7 @@ const seconds = (iso: string) => Date.parse(iso) / 1000;
 
 export function visibleArchive(source: Source, archive?: ImportedArchive): ChannelManifest {
   if (!archive)
-    return {
+    {return {
       format: 'msgboard-channel',
       version: 1,
       source,
@@ -45,7 +45,7 @@ export function visibleArchive(source: Source, archive?: ImportedArchive): Chann
       storage_files: [],
       doc: null,
       reactions: []
-    };
+    };}
   const m = archive.manifest;
   const linked = linkedFiles(m);
   const used = new Set<string>();
@@ -85,10 +85,10 @@ export async function* channelMessagePages(api: API, path: string) {
   const query = new URLSearchParams({channel:path,limit:'200',after:'0'});
   for (;;) {
     const page=await api<{messages:MessageView[];cursor:string}>('/messages?'+query);
-    if(page.messages.some(msg=>msg.channel!==path)) throw Error('Board returned a message from another channel.');
+    if(page.messages.some(msg=>msg.channel!==path)) throw new Error('Board returned a message from another channel.');
     yield page.messages.filter(msg=>!msg.deleted);
     if(page.messages.length<200) return;
-    if(query.get('after')===page.cursor) throw Error('The Board history cursor stopped advancing.');
+    if(query.get('after')===page.cursor) throw new Error('The Board history cursor stopped advancing.');
     query.set('after',page.cursor);
   }
 }
@@ -97,7 +97,7 @@ export async function exportMessages(api:API,path:string) {
   const messages:MessageView[]=[];
   for await(const page of channelMessagePages(api,path)){
     messages.push(...page);
-    if(messages.length > historyLimits.messages) throw Error('msgboard supports up to 10,000 messages in a channel transfer.');
+    if(messages.length > historyLimits.messages) throw new Error('msgboard supports up to 10,000 messages in a channel transfer.');
   }
   return messages;
 }
@@ -116,13 +116,13 @@ export async function visitChannelEvents(api: API, channel: string, visit: (even
 export async function exportReactionTimes(api: API, path: string, live: MessageView[]) {
   const ids = new Set(live.filter(message => Object.keys(message.reactions).length).map(message => message.id));
   const result = new Map<string, number>();
-  if (ids.size) await visitChannelEvents(api, path, event => {
+  if (ids.size) {await visitChannelEvents(api, path, event => {
     if ((event.type !== 'reaction.added' && event.type !== 'reaction.removed') || !ids.has(event.payload.id)) return;
     const { id, by, emoji } = event.payload;
     const key = JSON.stringify([id, by.actor, reactionName(emoji)]);
     if (event.type === 'reaction.removed') result.delete(key);
     else if (!result.has(key)) result.set(key, seconds(event.createdAt));
-  });
+  });}
   return result;
 }
 
@@ -136,14 +136,14 @@ function availableRange(existing: number[], length: number) {
     if (id - before > length) return before;
     before = id;
   }
-  throw Error('The message IDs exceed the portable numeric range.');
+  throw new Error('The message IDs exceed the portable numeric range.');
 }
 
 async function snapshot(scope: Scope, archive: Archive | undefined, scratch: string) {
   const m = visibleArchive(scope.source, archive);
   const { live, times } = scope;
   if (m.messages.length + live.length > historyLimits.messages)
-    throw Error('msgboard supports up to 10,000 messages in a channel transfer.');
+    {throw new Error('msgboard supports up to 10,000 messages in a channel transfer.');}
   const handles = new Set(m.principals.map((p) => p.external_id.toLowerCase()));
   const actors = new Map<string, number>();
   const personIds = new Set(m.principals.map((p) => p.id));
@@ -181,10 +181,10 @@ async function snapshot(scope: Scope, archive: Archive | undefined, scratch: str
     const dest = join(scratch, 'incoming');
     const { size: length, sha } = await writeHashedStream(input, createWriteStream(dest, { flags: 'wx', mode: 0o600 }),
       Math.min(size, historyCapacity), 'Channel files exceed transfer limits.');
-    if (size !== length || (expected && sha !== expected)) throw Error('A channel file changed during export.');
+    if (size !== length || (expected && sha !== expected)) throw new Error('A channel file changed during export.');
     if (blobs.has(sha)) await rm(dest);
     else {
-      if (total + size > historyCapacity) throw Error('Channel files exceed transfer limits.');
+      if (total + size > historyCapacity) throw new Error('Channel files exceed transfer limits.');
       await rename(dest, join(scratch, sha));
       blobs.add(sha);
       total += size;
@@ -202,7 +202,7 @@ async function snapshot(scope: Scope, archive: Archive | undefined, scratch: str
     const parent = msg.replyTo ?? msg.re;
     const replyTo = parent ? ids.get(parent) : null;
     if (replyTo === undefined)
-      throw Error('A visible reply has an unavailable parent. msgboard requires its reply chain.');
+      {throw new Error('A visible reply has an unavailable parent. msgboard requires its reply chain.');}
     const created_at = seconds(msg.createdAt);
     const sender_id = person(scope.actorName(msg.by.actor));
     const attachments: string[] = [];
@@ -210,12 +210,12 @@ async function snapshot(scope: Scope, archive: Archive | undefined, scratch: str
       let ref = nativeFiles.get(f.id);
       if (!ref) {
         if (used.size + m.storage_files.length >= historyLimits.files || f.size > historyLimits.attachmentBytes)
-          throw Error('Channel files exceed msgboard limits.');
+          {throw new Error('Channel files exceed msgboard limits.');}
         const base = 'att_diswarm_' + f.id;
         ref = base;
         for (let i = 1; used.has(ref); i++) ref = base + '_' + i;
         const response = await scope.file(msg.id, f.id);
-        if (!response.ok || !response.body) throw Error('A published Board attachment is unavailable.');
+        if (!response.ok || !response.body) throw new Error('A published Board attachment is unavailable.');
         const sha256 = await stage(Readable.from(response.body), f.size);
         const upload = scope.upload(f.id);
         if (!upload) unavailableUploadDates++;
@@ -246,10 +246,10 @@ async function snapshot(scope: Scope, archive: Archive | undefined, scratch: str
     });
     for (const [name, people] of Object.entries(msg.reactions)) {
       const emoji = reactionDisplay(reactionName(name));
-      if (/[\sA-Za-z0-9]/u.test(emoji)) throw Error('msgboard cannot represent the Board reaction ' + name + '.');
+      if (/[\sA-Za-z0-9]/u.test(emoji)) throw new Error('msgboard cannot represent the Board reaction ' + name + '.');
       for (const actor of [...people].sort()) {
         const when = times.get(JSON.stringify([msg.id, actor, reactionName(name)]));
-        if (when === undefined) throw Error('The original Board reaction date is unavailable.');
+        if (when === undefined) throw new Error('The original Board reaction date is unavailable.');
         m.reactions.push({ message_id: id, principal_id: person(scope.actorName(actor)), emoji, created_at: when });
       }
     }
@@ -257,7 +257,7 @@ async function snapshot(scope: Scope, archive: Archive | undefined, scratch: str
   const manifest = channelManifest(m);
   const bytes = Buffer.from(JSON.stringify(manifest));
   if (bytes.length > historyLimits.manifestBytes || bytes.length + total > historyCapacity)
-    throw Error('Channel history exceeds msgboard limits.');
+    {throw new Error('Channel history exceeds msgboard limits.');}
   return { bytes, blobs, digest: sha256Hex(bytes), counts: bundleCounts(manifest), unavailableUploadDates };
 }
 
@@ -268,7 +268,7 @@ export async function exportChannel(scope: Scope, archive: Archive | undefined, 
     const expected = sha256Json([scope.source, actor, digest]);
     const report = { source: scope.source, counts, expected, digest, unavailableUploadDates };
     if (confirmation === undefined) return { report };
-    if (confirmation !== expected) throw Error('This channel or actor changed. Preview the current export first.');
+    if (confirmation !== expected) throw new Error('This channel or actor changed. Preview the current export first.');
     const zip = new ZipFile();
     const options = { mtime: new Date(2000, 0, 1), forceDosTimestamp: true, mode: 0o100600 };
     zip.addBuffer(bytes, 'manifest.json', options);
@@ -282,7 +282,7 @@ export async function exportChannel(scope: Scope, archive: Archive | undefined, 
     // The caller owns this descriptor until it hands the stream to the response or closes it on access loss.
     return { report, file: { handle: await open(path, 'r'), ...receipt } };
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw Error('A file in this channel is unavailable.');
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw new Error('A file in this channel is unavailable.');
     throw error;
   }
 }

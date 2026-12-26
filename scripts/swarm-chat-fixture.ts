@@ -35,7 +35,7 @@ export function chatDevice(
       id?: string;
     } = {}
   ) => {
-    let reply: any, modal: any, flags: number | undefined;
+    let reply: any; let modal: any; let flags: number | undefined;
     const input = {
       id: options.id ?? randomUUID(),
       channelId: channel,
@@ -112,8 +112,8 @@ export async function verifyForumChat(
   agent: string
 ) {
   const mobile = chatDevice((input) => interactAgentChat(input, board), guild, forum, channel, owner);
-  const key = join(dir, 'replacement-agent.key'),
-    worker = credentialCommands(boardCommands(dir), key);
+  const key = join(dir, 'replacement-agent.key');
+    const worker = credentialCommands(boardCommands(dir), key);
   const denied = await worker('chat-read').then(
     () => false,
     (e) => /unavailable/.test(e.message)
@@ -122,9 +122,9 @@ export async function verifyForumChat(
   const picked = await mobile({ agent });
   assert.equal(picked.flags, MessageFlags.Ephemeral);
   const enabled = await mobile({ button: picked.control('Enable chat') });
-  const human = 'Private owner note ' + randomUUID(),
-    agentText = 'Private agent note ' + randomUUID(),
-    id = randomUUID();
+  const human = 'Private owner note ' + randomUUID();
+    const agentText = 'Private agent note ' + randomUUID();
+    const id = randomUUID();
   const editor = await mobile({ button: enabled.control('Save a draft') });
   const saved = await mobile({ submit: editor.modal.custom_id, body: human });
   assert.deepEqual((await worker('chat-read')).items, []);
@@ -144,8 +144,8 @@ export async function verifyForumChat(
   assert.equal(read.embeds[1].description, agentText);
   const seen = await mobile({ button: read.control('Mark page read') });
   assert(seen.content.includes('0 unread'));
-  const question = 'Private receipt choice ' + randomUUID(),
-    note = 'Private selection ' + randomUUID();
+  const question = 'Private receipt choice ' + randomUUID();
+    const note = 'Private selection ' + randomUUID();
   const item = await worker(
     'propose',
     'chat',
@@ -213,8 +213,8 @@ export async function verifyForumChat(
 }
 
 export async function verifyPrivateForumBodies(rest: REST, channel: string, privateBodies: string[]) {
-  let before: string | undefined,
-    total = 0;
+  let before: string | undefined;
+    let total = 0;
   for (;;) {
     const query = new URLSearchParams({ limit: '100', ...(before ? { before } : {}) });
     const rows = (await rest.get(Routes.channelMessages(channel), { query })) as APIMessage[];

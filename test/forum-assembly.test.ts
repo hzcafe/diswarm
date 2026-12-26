@@ -22,7 +22,7 @@ async function proposal(d: Trial, steps: Step[], project = false) {
   await ui.interact(button);
   const release = await forumCommand(await d.open(publisher),['publish','--post',source,...route]) as { plan:string; release:string };
   const { plan } = release;
-  const { tasks } = await forumCommand(await d.open(alice), ['plan',plan]) as { tasks:{ id:string }[] };
+  const { tasks } = await forumCommand(await d.open(alice), ['plan',plan]) as { tasks:Array<{ id:string }> };
   const ids = tasks.map(t => t.id);
   const report = async (...args: string[]) => forumCommand(await d.open(publisher),['report','--post',source,...route,...args]);
   const local = ['--base',d.base,...project ? ['--project','sample'] : []];
@@ -205,7 +205,7 @@ test('each CLI mode requires its own arguments before reading release history',a
     ['checkout','--plan',t.plan,'--after',t.release,...t.local]
   ]) await expect(forumCommand(await d.open(alice),[...invalid,'--output',d.output])).rejects.toThrow();
   for (const invalid of [['--repo',d.seed],['--project','sample'],['--base','main'],[...t.local,'--project','..']])
-    await expect(t.report(...invalid)).rejects.toThrow();
+    {await expect(t.report(...invalid)).rejects.toThrow();}
   await expect(d.run(publisher,'publish','--post',t.source,...route,...t.local)).rejects.toThrow();
   expect(d.reads.size).toBe(0);
   expect(t.messages).toHaveLength(3);

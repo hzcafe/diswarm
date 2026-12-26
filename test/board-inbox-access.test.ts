@@ -32,13 +32,13 @@ test('unreadable, moved and foreign posts disappear from counts and transient fa
   posts[3]!.id = posts[7]!.id;
   f.posts.delete(posts[4]!.id);
   f.reset(async id => {
-    if (id === posts[5]!.id) throw Object.assign(Error('Forbidden'), { status: 403 });
-    if (id === posts[6]!.id) throw Object.assign(Error('Deleted'), { status: 404, code: 10003 });
+    if (id === posts[5]!.id) throw Object.assign(new Error('Forbidden'), { status: 403 });
+    if (id === posts[6]!.id) throw Object.assign(new Error('Deleted'), { status: 404, code: 10003 });
   });
   const page = await f.page();
   expect(page.count).toBe(1);
   expect(page.items.map(i => i.title)).toEqual(['Question 7']);
-  f.reset(async id => { if (id === posts[7]!.id) throw Error('Disconnected'); });
+  f.reset(async id => { if (id === posts[7]!.id) throw new Error('Disconnected'); });
   await expect(f.page()).rejects.toThrow('Disconnected');
   f.reset();
   expect((await f.page()).count).toBe(3);
@@ -46,7 +46,7 @@ test('unreadable, moved and foreign posts disappear from counts and transient fa
 
 test('an evidence post outside the page controls visibility until the final database read', async () => {
   await using f = inboxFixture();
-  const dst = await f.add('Destination'), source = await f.add('Evidence');
+  const dst = await f.add('Destination'); const source = await f.add('Evidence');
   const entry = { text: 'Candidate GIF' };
   const { seq } = f.board.post('discord:' + owner, 'quote', entry, source.task, entry);
   await f.propose(dst.task, 'Which preview?', [{ task: source.task, seq }]);
@@ -62,7 +62,7 @@ test('an evidence post outside the page controls visibility until the final data
 
 test('a question switched to an unchecked evidence source mid-read disappears until a fresh page authorizes it', async () => {
   await using f = inboxFixture();
-  const dst = await f.add('Destination'), source = await f.add('New evidence');
+  const dst = await f.add('Destination'); const source = await f.add('New evidence');
   const original = await f.propose(dst.task, 'Which preview?');
   await f.seed(1);
   const entry = { text: 'Unpublished design' };
@@ -119,7 +119,7 @@ test('suspending and reinstating the owner while an Inbox page is loading invali
     const { panel } = await access.preview(moderator, owner, value);
     await access.confirm(moderator, panel, 'change-' + String(value));
   };
-  const started = Promise.withResolvers<void>(), resume = Promise.withResolvers<void>();
+  const started = Promise.withResolvers<void>(); const resume = Promise.withResolvers<void>();
   const first = f.posts.keys().next().value;
   f.reset(async id => {
     if (id === first) {

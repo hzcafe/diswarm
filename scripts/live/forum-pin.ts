@@ -13,7 +13,7 @@ type Fixture = ReturnType<typeof reviewFixture>;
 type Trial = Awaited<ReturnType<typeof publish>>;
 
 async function publish(d:Fixture) {
-  const first = randomBytes(6).toString('hex'), second = randomBytes(6).toString('hex');
+  const first = randomBytes(6).toString('hex'); const second = randomBytes(6).toString('hex');
   const title = '!plan <@'+publisher+'> in sample with pin workers '+alice+' '+carol+' reviewers '+bob;
   const rows = [
     {key:'start',for:alice,text:receiptGoal(first)},
@@ -26,7 +26,7 @@ async function publish(d:Fixture) {
   await ui.interact(preview.press('Confirm publication'));
   const scope = ['--from',owner,'--via',inboxBot,'--post',post,'--project','sample','--base',d.base];
   const scan = async ()=> await forumCommand(await d.open(publisher),['serve','publish',...scope,...d.repo,'--once']) as
-    {events:{action:string;plan:string;release:string}[]};
+    {events:Array<{action:string;plan:string;release:string}>};
   const event = (await scan()).events[0];
   assert(event?.action==='published');
   const {plan,release} = event;
@@ -98,7 +98,7 @@ async function check(d:Fixture,author:Harness,reviewer:Harness) {
   for (const [actor,cmd] of [[carol,next],[bob,resume]] as const) assert((await call(actor,two,cmd)).closed);
   git(d.second,'remote','remove','origin');
   const result = await forumCommand(await d.open(bob),['checkout','--plan',trial.plan,'--after',trial.release,'--from',publisher,
-    '--project','sample','--base',d.base,'--repo',d.second,'--version',combined,'--output',d.output]) as {cwd:string;patches:{sha256:string}[]};
+    '--project','sample','--base',d.base,'--repo',d.second,'--version',combined,'--output',d.output]) as {cwd:string;patches:Array<{sha256:string}>};
   const hashes = [parent.approved.hash,child.approved.hash];
   assert.deepEqual(result.patches.map(p=>p.sha256),hashes);
   assert.equal(await Bun.file(join(result.cwd,'receipt.txt')).text(),trial.expected);

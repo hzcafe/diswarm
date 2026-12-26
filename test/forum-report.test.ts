@@ -20,7 +20,7 @@ async function released(d = discord(), base?: string) {
   const release = await forumCommand(await d.open(publisher),['publish','--post',source,...route]) as { plan:string; release:string };
   const { plan } = release;
   const status = async () => forumCommand(await d.open(alice),['plan',plan]);
-  const { tasks } = await status() as { tasks:{id:string}[] };
+  const { tasks } = await status() as { tasks:Array<{id:string}> };
   const report = async (agent?: ForumAgent) => forumCommand(agent ?? await d.open(publisher),['report','--post',source,...route]);
   const scan = async () => forumCommand(await d.open(publisher),['report','--ready',...route]);
   const stop = () => d.send(plan,owner,'!stop-plan',{ message_reference:{ message_id:release.release } });
@@ -82,16 +82,16 @@ test('the publisher recovers a lost stop report on the exact post without readin
   const { d } = t;
   await using neighbor = await released(d);
   const rest = d.api(publisher);
-  const post = rest.post, get = rest.get;
+  const post = rest.post; const get = rest.get;
   let writes = 0;
   rest.get = async (path,opts) => {
-    if (path === Routes.guildActiveThreads(guild)) throw Error('Directory scan');
+    if (path === Routes.guildActiveThreads(guild)) throw new Error('Directory scan');
     return get(path,opts);
   };
   rest.post = async (...input) => {
     writes++;
     await post(...input);
-    throw Error('Lost acknowledgement');
+    throw new Error('Lost acknowledgement');
   };
   d.reads.clear();
   const report = await t.report(await ForumAgent.connect(rest,forum,d.now));
@@ -124,9 +124,9 @@ test('report is read-only for drafts, a different bot, member, bridge or expired
   await using t = await released();
   t.stop();
   for (const [bot,member,via] of [[bob,owner,inboxBot],[publisher,other,inboxBot],[publisher,owner,alice]] as const)
-    expect(await t.d.run(bot,'report','--post',t.source,'--from',member,'--via',via)).toMatchObject({terminal:false});
+    {expect(await t.d.run(bot,'report','--post',t.source,'--from',member,'--via',via)).toMatchObject({terminal:false});}
   for (const invalid of [route,['--ready'],['--post',t.source,'--ready',...route],['--ready',...route,'--from',other]])
-    await expect(t.d.run(publisher,'report',...invalid)).rejects.toThrow();
+    {await expect(t.d.run(publisher,'report',...invalid)).rejects.toThrow();}
   for (const count of [2,1]) {
     t.messages.splice(count);
     expect(await t.report()).toMatchObject({ terminal:false });
@@ -228,15 +228,15 @@ test('a report interrupted after its write leaves later requests for a separate 
   t.stop();
   next.stop();
   const rest = t.d.api(publisher);
-  const post = rest.post, get = rest.get;
+  const post = rest.post; const get = rest.get;
   let disconnected = false;
   rest.post = async (...args) => {
     await post(...args);
     disconnected = true;
-    throw Error('Interrupted after posting');
+    throw new Error('Interrupted after posting');
   };
   rest.get = async (path,opts) => {
-    if (disconnected && path.includes(t.source)) throw Error('Offline');
+    if (disconnected && path.includes(t.source)) throw new Error('Offline');
     return get(path,opts);
   };
   const actor = await ForumAgent.connect(rest,forum,t.d.now);

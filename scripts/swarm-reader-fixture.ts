@@ -32,8 +32,8 @@ export async function verifyReaderAgent(
     post,
     operator
   );
-  const key = join(config.stateDir, 'reader-agent.key'),
-    sibling = join(config.stateDir, 'ordinary-observer-sibling.key');
+  const key = join(config.stateDir, 'reader-agent.key');
+    const sibling = join(config.stateDir, 'ordinary-observer-sibling.key');
   const { agent } = await cli(key, 'pair', operator, 'archive-reader');
   const ordinary = await cli(sibling, 'pair', operator, 'ordinary-sibling');
   const sha256 = createHash('sha256').update(patch).digest('hex');
@@ -106,7 +106,7 @@ export async function verifyReaderAgent(
       () => true
     );
     for (let i = 0; !JSON.parse(await boardCli(config.stateDir, ['health'])).host.waits; i++) {
-      if (i === 100) throw Error('Reader did not park on its conversation.');
+      if (i === 100) throw new Error('Reader did not park on its conversation.');
       await Bun.sleep(25);
     }
     const restore = await phone({ command: 'agent-access', agent, strings: { action: 'restore-worker' } });

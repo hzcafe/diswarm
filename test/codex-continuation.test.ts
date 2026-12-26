@@ -10,7 +10,7 @@ const cleanup: Array<() => void | Promise<void>> = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
 const until = async (check: () => boolean, ms = 4000) => {
   const end = Date.now() + ms;
-  while (!check()) { if (Date.now() > end) throw Error('Timed out'); await Bun.sleep(10); }
+  while (!check()) { if (Date.now() > end) throw new Error('Timed out'); await Bun.sleep(10); }
 };
 const limited = (id: string): Turn => ({ id, status: 'failed', error: { message: 'You have hit your usage limit.', codexErrorInfo: 'usageLimitExceeded' } });
 
@@ -28,7 +28,7 @@ function host(enabled = true, store = new Store(':memory:')) {
       if (method === 'thread/turns/list') return { data: [...state.turns].reverse().slice(0, params.limit ?? 50) };
       // An idle live daemon starts a queued submission at once, so the queue is empty again and a start call is refused.
       if (method === 'thread/queue/list') {
-        const start = Number(params.cursor), end = start + params.limit;
+        const start = Number(params.cursor); const end = start + params.limit;
         return { data: state.autoStart ? [] : state.queue.slice(start, end), nextCursor: end < state.queue.length ? String(end) : null };
       }
       if (method === 'thread/queue/add') { const q = { id: 'queued-' + params.clientUserMessageId, clientUserMessageId: params.clientUserMessageId }; state.queue.push(q); return { queuedSubmission: q }; }

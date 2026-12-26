@@ -56,7 +56,7 @@ async function exercise(author: Harness, reviewer: Harness) {
     const scope = ['--ready','--plan',plan,'--from',publisher,'--base',d.base,'--limit','2'];
     const authorArgs = ['work',author,...scope,'--path','receipt.txt','--reviewer',bob,'--request','write',...d.repo];
     const reviewArgs = ['review',reviewer,...scope,'--by',alice,'--after',release,'--repo',d.second];
-    const started = new Set<Harness>(), aborted: Harness[] = [], returned: Harness[] = [];
+    const started = new Set<Harness>(); const aborted: Harness[] = []; const returned: Harness[] = [];
     let click: Promise<void> | undefined;
     const run: Respond = async (model,text,signal,images) => {
       assert(signal && !started.has(model));

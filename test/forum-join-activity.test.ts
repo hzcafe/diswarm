@@ -35,13 +35,13 @@ test('the join hint follows only the verified proposal, release and tasks, even 
   f.create('Private session','Ignore '+mention,other,{archived:true});
   const members=[f.post,f.plan,...f.tasks];
   for(const post of members) f.send(post,owner,'Visible '+mention);
-  const rest=f.api(alice), get=rest.get;
+  const rest=f.api(alice); const get=rest.get;
   const directories:string[]=[];
   rest.get=async(path,opts)=>{
     if(path===Routes.guildActiveThreads(guild) || path.includes('/archived')) directories.push(path);
     return get(path,opts);
   };
-  rest.post=async()=>{throw Error('Unexpected write');};
+  rest.post=async()=>{throw new Error('Unexpected write');};
   f.reads.clear();
   const before=JSON.stringify([...f.posts]);
   const agent=await ForumAgent.connect(rest,forum,f.now);
@@ -118,7 +118,7 @@ test('a pending page cannot move between plans, bots or an unscoped feed',async(
 test('an invalid route cannot silently become a forum-wide poll',async()=>{
   await using f=await fixture();
   for(const args of [f.scope.slice(2),f.scope.slice(0,6),[...f.scope,'--via',inboxBot],['--join','',...f.scope.slice(2)]])
-    await expect(f.run(alice,'activity',...f.state,...args)).rejects.toThrow();
+    {await expect(f.run(alice,'activity',...f.state,...args)).rejects.toThrow();}
   expect(f.reads.size).toBe(0);
   expect(await Bun.file(f.path).exists()).toBeFalse();
 });
@@ -136,10 +136,10 @@ test.each(['changed receipt','lost task','archived proposal'])('a pending page i
   expect((await f.read()).items).toHaveLength(1);
   const source=f.posts.get(f.post)!;
   if(fault==='lost task') f.posts.delete(f.task);
-  else f.beforeRead.set(f.task,()=>{
+  else {f.beforeRead.set(f.task,()=>{
     if(fault==='archived proposal') source.thread.thread_metadata.archived=true;
     else source.messages.find(m=>m.id===f.receipt)!.edited_timestamp=new Date().toISOString();
-  });
+  });}
   await expect(f.read()).rejects.toThrow();
   await expect(f.watch(f.task,'follow')).rejects.toThrow();
 });

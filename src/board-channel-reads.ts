@@ -14,7 +14,7 @@ type Change = { idx: number } & (
 
 // Read positions use only the native message log. Imported archives have a separate ID space.
 export class ChannelReads {
-  constructor(private store: Store) {
+  constructor(private readonly store: Store) {
     store.db
       .exec(`CREATE TABLE IF NOT EXISTS board_read_messages(space TEXT NOT NULL,path TEXT NOT NULL,id INTEGER NOT NULL,root INTEGER,principal TEXT NOT NULL,PRIMARY KEY(space,id));
       CREATE INDEX IF NOT EXISTS board_read_channel ON board_read_messages(space,path,id);
@@ -64,12 +64,12 @@ export class ChannelReads {
   follow(space: string, actor: string, root: number, follow: boolean, head: number) {
     const current = this.subscription(space, actor, root);
     if (current.mode !== (follow ? 'follow' : 'mute'))
-      this.store.db
+      {this.store.db
         .query(
           `INSERT INTO board_read_threads(space,actor,root,follow,start) VALUES(?,?,?,?,?)
         ON CONFLICT(space,actor,root) DO UPDATE SET follow=excluded.follow,start=excluded.start`
         )
-        .run(space, actor, root, Number(follow), follow && current.following ? -1 : head);
+        .run(space, actor, root, Number(follow), follow && current.following ? -1 : head);}
     return this.subscription(space, actor, root);
   }
   private groups(space: string, actor: string, capture: ReadCapture) {
@@ -117,7 +117,7 @@ export class ChannelReads {
     return { ...totals, ...cursorPage(items, 12, item => item.key) };
   }
   mark(space: string, actor: string, capture: ReadCapture, visible: Set<string>) {
-    if (capture.path && !visible.has(capture.path)) throw Error('This Board or channel is unavailable.');
+    if (capture.path && !visible.has(capture.path)) throw new Error('This Board or channel is unavailable.');
     const paths = capture.paths.filter((path) => visible.has(path));
     this.store.db
       .transaction(() => {

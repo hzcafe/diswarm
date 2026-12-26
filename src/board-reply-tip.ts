@@ -19,13 +19,13 @@ export function replyTip(db: Database, forum: string, task: Task, partition = fo
     )
     .get(...scope);
   if (!adoption || adoption.channel !== task.channel || adoption.boundary !== (task.recordAfter ?? null))
-    throw new Error('The recorded task post changed.');
+    {throw new Error('The recorded task post changed.');}
   const start = adoption.seq;
   const row =
     selected === 'root'
       ? undefined
       : db
-          .query<{ seq: number; actor: string; fact: string }, (string | number | null)[]>(
+          .query<{ seq: number; actor: string; fact: string }, Array<string | number | null>>(
             `SELECT seq,actor,fact FROM board_events WHERE forum IN (?,?) AND root=? AND seq>?
        AND json_extract(fact,'$.type')='message.replied' AND COALESCE(json_extract(fact,'$.hostOnly'),0)=0
        AND (json_extract(fact,'$.source') IS NULL OR json_extract(fact,'$.source.channel')=?)
@@ -46,7 +46,7 @@ export function replyTip(db: Database, forum: string, task: Task, partition = fo
   }
   const original: BoardEntry = JSON.parse(row.fact);
   const edit = db
-    .query<{ seq: number; fact: string }, (string | number | null)[]>(
+    .query<{ seq: number; fact: string }, Array<string | number | null>>(
       `SELECT seq,fact FROM board_events WHERE forum IN (?,?) AND root=? AND seq>?
      AND json_extract(fact,'$.type') IN ('message.edited','message.deleted') AND COALESCE(json_extract(fact,'$.hostOnly'),0)=0
      AND (json_extract(fact,'$.revises')=? OR (json_extract(fact,'$.source.channel')=?
@@ -55,7 +55,7 @@ export function replyTip(db: Database, forum: string, task: Task, partition = fo
     .get(...scope, row.seq, row.seq, original.source?.channel ?? null, original.source?.message ?? null);
   const change = edit && JSON.parse(edit.fact);
   if (change?.type === 'message.deleted')
-    return { entry: row.seq, revision: edit!.seq, actor: row.actor, text: '', files: [], notices: [], removed: true };
+    {return { entry: row.seq, revision: edit!.seq, actor: row.actor, text: '', files: [], notices: [], removed: true };}
   const current: BoardEntry = change ?? original;
   return {
     removed: false,

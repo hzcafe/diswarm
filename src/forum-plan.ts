@@ -36,7 +36,7 @@ function parse(document: unknown) {
   const positions = new Map<string, number>();
   for (const [i, row] of steps.entries()) {
     if (!row.key) continue;
-    if (positions.has(row.key)) throw Error('Duplicate plan key.');
+    if (positions.has(row.key)) throw new Error('Duplicate plan key.');
     positions.set(row.key, i);
   }
   const local = steps.map(row => row.needs.map(ref => positions.get(ref) ?? discordId(ref)));
@@ -48,7 +48,7 @@ function parse(document: unknown) {
 function planKinds(steps: ReturnType<typeof parse>['steps'], { base, project }: PlanOptions) {
   const hasSource = base !== undefined || project !== undefined;
   const kinds = steps.map(row => row.kind ?? (hasSource ? 'code' : 'text'));
-  if (kinds.includes('code') !== hasSource) throw Error('Choose a Git commit or project only for plans containing code tasks.');
+  if (kinds.includes('code') !== hasSource) throw new Error('Choose a Git commit or project only for plans containing code tasks.');
   const mixed = mixedDigest(kinds);
   const kindsLine = mixed ? '\n-# Task kinds SHA-256 ' + mixed : '';
   return { kinds, mixed, kindsLine };
@@ -61,8 +61,8 @@ const usageLine = (usage?:boolean) => usage ? '\n-# Usage · public worker token
 const followLine = (allowed?:boolean) => allowed ? '\n-# Follow-ups · operator' : '';
 
 function relayLine(publisher: string, operator: string | undefined, { inbox, via, stopVia, guidance, usage, minutes, additions, manage, pausable, team }: Preparation) {
-  if (stopVia && (inbox !== operator || via !== stopVia)) throw Error('Use the same operator and bridge for questions.');
-  if ([team,pausable,manage,additions,guidance,usage,minutes].some(Boolean) && !stopVia) throw Error('Choose a confirmed operator and bridge.');
+  if (stopVia && (inbox !== operator || via !== stopVia)) throw new Error('Use the same operator and bridge for questions.');
+  if ([team,pausable,manage,additions,guidance,usage,minutes].some(Boolean) && !stopVia) throw new Error('Choose a confirmed operator and bridge.');
   const relay = stopRelay(publisher, operator, stopVia && discordId(stopVia));
   return relay + (guidance ? '\n-# Guidance · next pickup' : '') + deadlineLine(minutes) + usageLine(usage) + followLine(additions) + controlLine(manage) + pauseLine(pausable) + teamLine(team);
 }
@@ -72,7 +72,7 @@ function grant(operator:string,{stopVia,guidance,minutes,usage,additions,manage,
 }
 
 function pinLine({project,projectBase,stopVia}:Preparation) {
-  if (projectBase!==undefined && (!project || !stopVia)) throw Error(conflict);
+  if (projectBase!==undefined && (!project || !stopVia)) throw new Error(conflict);
   return projectBaseLine(projectBase);
 }
 
@@ -85,7 +85,7 @@ export function prepare(agent: Pick<ForumAgent, 'me' | 'forum'>, document: unkno
   const access = operator ? '\n-# Stop access · <@' + operator + '>' : '';
   const relay = relayLine(agent.me, operator, options) + pinLine(options);
   const tags = [...new Set((options.tag ?? []).map(discordId))].toSorted();
-  if (tags.length > 5) throw Error('Choose up to five tags.');
+  if (tags.length > 5) throw new Error('Choose up to five tags.');
   const digest = sha256Json([steps, options.projectBase ?? base, project, tags, ...inbox ? [inbox, via] : [], ...operator ? [grant(operator,options)] : []]);
   const name = 'plan/' + requestKey(options.request) + '/';
   const gate = requestFor(agent, {
@@ -96,7 +96,7 @@ export function prepare(agent: Pick<ForumAgent, 'me' | 'forum'>, document: unkno
   const markers = new Map([[gate.marker, gate.title]]);
   const request = (i: number, needs: string[]) => {
     const row = steps[i];
-    if (!row) throw Error(conflict);
+    if (!row) throw new Error(conflict);
     const source = kinds[i] === 'code' ? { base, project } : {};
     const opening = { for: row.for, ...source, needs, inbox, via, governed:!!operator };
     return requestFor(agent, { title: row.title, brief: row.text, options:opening }, tags, name + i);
@@ -112,7 +112,7 @@ type Scope = { gate:RecordView; views:RecordView[] };
 export function followUp({ gate,views }:Scope, addition:Pending) {
   const { text,assignee,needs,id,kind } = addition;
   const task = views.find(view=>taskKind(view.task)===kind)?.task;
-  if (!task) throw Error(conflict);
+  if (!task) throw new Error(conflict);
   const source = task.project ? { project:task.project } : { base:task.commit };
   const title = text.split('\n')[0]?.trim().slice(0,80).toWellFormed() || 'Follow-up task';
   const options = { ...source, request:'follow-up.'+gate.task.revision+'.'+id, governed:true,
@@ -125,42 +125,42 @@ export function verifyAddition(scope:Scope, view:RecordView, added:Added) {
   const draft = followUp(scope,added.request);
   const site = { me:thread.owner_id,forum:discordId(thread.parent_id ?? undefined) };
   verifyOpening(view,requestFor(site,draft,[],draft.options.request));
-  if (view.task.adoption?.message!==added.opening || view.task.adoption.version!==added.version) throw Error(conflict);
+  if (view.task.adoption?.message!==added.opening || view.task.adoption.version!==added.version) throw new Error(conflict);
 }
 
 async function checkExternal(agent: ForumAgent, plan: Plan) {
   const read = agent.snapshot();
   for (const id of plan.external) {
     const { task } = await read(id);
-    if (task.state === 'cancelled' || task.state === 'discussion') throw Error('Choose an existing, uncancelled prerequisite.');
+    if (task.state === 'cancelled' || task.state === 'discussion') throw new Error('Choose an existing, uncancelled prerequisite.');
   }
 }
 
 function member(plan: Plan, i: number, gate: string, items: Item[]) {
   const refs = plan.local[i];
-  if (!refs) throw Error(conflict);
+  if (!refs) throw new Error(conflict);
   const needs = refs.map(ref => typeof ref === 'string' ? ref : discordId(items[ref]?.id));
   return plan.request(i, [gate, ...needs]);
 }
 
 function sameOpening(view: RecordView, request: Request, index: Index) {
   const entry = index.get(request.marker);
-  if (!entry || entry.thread.id !== view.thread.id) throw Error(conflict);
+  if (!entry || entry.thread.id !== view.thread.id) throw new Error(conflict);
   verifyOpening(view, request);
 }
 
 export function verifyOpening(view: RecordView, request: Request) {
   const root = view.messages[0];
-  if (!root) throw Error(conflict);
+  if (!root) throw new Error(conflict);
   const { version } = checkDraft(request, { thread: view.thread, root });
   const opening = view.task.adoption;
   if (!opening || opening.version !== version ||
-      !view.messages.some(m => m.id === opening.message && m.content === request.header + starterLine(version))) throw Error(conflict);
+      !view.messages.some(m => m.id === opening.message && m.content === request.header + starterLine(version))) throw new Error(conflict);
 }
 
 export function verifyPublished(plan: Plan, gate: RecordView, views: RecordView[]) {
   const tasks = views.map((view, i) => ({ key:plan.steps[i]?.key, id:view.thread.id }));
-  if (tasks.length !== plan.steps.length || gate.task.result !== publication(plan.digest, tasks).result) throw Error(conflict);
+  if (tasks.length !== plan.steps.length || gate.task.result !== publication(plan.digest, tasks).result) throw new Error(conflict);
   for (const [i, view] of views.entries()) verifyOpening(view, member(plan, i, gate.thread.id, tasks));
 }
 
@@ -170,12 +170,12 @@ async function verifyMembers({ agent, plan, index }: Context, gate: string, rele
   for (const i of plan.order) {
     const request = member(plan, i, gate, tasks);
     const entry = index.get(request.marker);
-    if (!entry) throw Error(conflict);
+    if (!entry) throw new Error(conflict);
     const post = entry.thread.id;
     const view = await read(post);
     sameOpening(view, request, index);
     if (!released && (view.task.revision !== view.task.adoption?.message || view.thread.thread_metadata?.archived ||
-        !view.waitingFor.includes(gate))) throw Error(conflict);
+        !view.waitingFor.includes(gate))) throw new Error(conflict);
     tasks[i] = { key: plan.steps[i]?.key, id: post };
   }
   return tasks;
@@ -188,13 +188,13 @@ function pending(gate: Awaited<ReturnType<typeof planEntry>>, actor: string) {
 
 async function stage(agent: ForumAgent, rest: Transport, plan: Plan, index: Index) {
   const existing = index.get(plan.gate.marker);
-  if (!existing && index.size) throw Error(conflict);
+  if (!existing && index.size) throw new Error(conflict);
   const gate = await planEntry(agent, rest, plan.gate, existing);
   if (gate.state === 'done') return gate;
-  if (gate.archived || gate.assignee !== agent.me) throw Error(conflict);
+  if (gate.archived || gate.assignee !== agent.me) throw new Error(conflict);
   if (gate.state === 'ready' && gate.adoption?.message === gate.revision)
-    return agent.change(gate.id, '!claim', { owner: agent.me, expected: gate.revision });
-  if (!pending(gate, agent.me)) throw Error(conflict);
+    {return agent.change(gate.id, '!claim', { owner: agent.me, expected: gate.revision });}
+  if (!pending(gate, agent.me)) throw new Error(conflict);
   return gate;
 }
 
@@ -213,7 +213,7 @@ async function reserve({ agent, rest, plan, index }: Context, gate: string) {
 }
 
 function receipt(plan: Plan, gate: string, tasks: Item[], task: Pick<RecordView['task'], 'operator' | 'revision' | 'stopped' | 'deadline'>) {
-  if (task.operator !== plan.operator) throw Error(conflict);
+  if (task.operator !== plan.operator) throw new Error(conflict);
   return { plan:gate, release:task.revision, tasks, ...task.deadline && { deadline:task.deadline }, ...task.stopped && { stopped:task.stopped } };
 }
 
@@ -223,19 +223,19 @@ async function publish(context: Context, gate: string, revision: string) {
   const staged = await drafts(agent, rest, plan.markers);
   const current = await agent.snapshot()(gate);
   sameOpening(current, plan.gate, staged);
-  if (current.task.revision !== revision) throw Error(conflict);
+  if (current.task.revision !== revision) throw new Error(conflict);
   const { result, pages } = publication(plan.digest, tasks);
   await stagePages(rest, current, pages);
   for (const i of plan.order) {
     const request = member(plan, i, gate, tasks);
     const draft = staged.get(request.marker);
-    if (!draft || draft.thread.id !== tasks[i]?.id) throw Error(conflict);
+    if (!draft || draft.thread.id !== tasks[i]?.id) throw new Error(conflict);
     const item = await planEntry(agent, rest, request, draft);
-    if (item.revision !== item.adoption?.message || !item.waitingFor.includes(gate)) throw Error(conflict);
+    if (item.revision !== item.adoption?.message || !item.waitingFor.includes(gate)) throw new Error(conflict);
   }
   const fresh = await drafts(agent, rest, plan.markers);
   const checked = await verifyMembers({ ...context, index: fresh }, gate, false);
-  if (result !== publication(plan.digest, checked).result) throw Error(conflict);
+  if (result !== publication(plan.digest, checked).result) throw new Error(conflict);
   await checkExternal(agent, plan);
   const done = await agent.change(gate, '!done ' + result, {
     expected: revision, owner: agent.me, check: view => { sameOpening(view, plan.gate, fresh); checkPages(view, pages); }
@@ -247,7 +247,7 @@ async function replay(context: Context, gate: string, revision: string) {
   const tasks = await verifyMembers(context, gate, true);
   const view = await context.agent.snapshot()(gate);
   sameOpening(view, context.plan.gate, context.index);
-  if (view.task.revision !== revision || view.task.result !== publication(context.plan.digest, tasks).result) throw Error(conflict);
+  if (view.task.revision !== revision || view.task.result !== publication(context.plan.digest, tasks).result) throw new Error(conflict);
   return receipt(context.plan, gate, tasks, view.task);
 }
 

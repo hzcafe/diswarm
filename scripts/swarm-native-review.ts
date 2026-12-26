@@ -106,10 +106,10 @@ export async function runNativeDependent(
 if (import.meta.main) {
   const [directory, binary] = process.argv.slice(2);
   assert(directory && binary, 'Supply a completed native review pilot and its release executable.');
-  const input = resolve(directory),
-    result = JSON.parse(await readFile(join(input, 'result.json'), 'utf8'));
-  const live = await readConfig(),
-    forum = await PilotForum.connect(live.guildId, live.boardForumId);
+  const input = resolve(directory);
+    const result = JSON.parse(await readFile(join(input, 'result.json'), 'utf8'));
+  const live = await readConfig();
+    const forum = await PilotForum.connect(live.guildId, live.boardForumId);
   const isolation = observeProduction(live.stateDir);
   assert.equal(forum.forum, result.forumReceipt.forum);
   const db = new Database(registryPath(input), { readonly: true });
@@ -154,14 +154,14 @@ if (import.meta.main) {
         assert(run && run.phase==='completed' && run.task===r.task && run.actor===forum.bot);
         const memberThreads=copy.query<{thread:string},string[]>('SELECT w.thread FROM board_run_workers l JOIN board_workers w ON w.id=l.worker WHERE l.run=?').all(guidance.run);
         assert.deepEqual(memberThreads.map(row=>row.thread).sort(),[r.workerThread,r.reviewerThread].sort());
-        const origin=copy.query<{text:string;seq:number},(string|number)[]>(`
+        const origin=copy.query<{text:string;seq:number},Array<string|number>>(`
           SELECT json_extract(e.fact,'$.text') AS text,e.seq FROM board_run_guidance g
           JOIN board_requests receipt ON receipt.forum=g.forum AND receipt.actor=g.actor AND receipt.request=g.request
           JOIN board_events e ON e.forum=g.forum AND e.seq=json_extract(receipt.response,'$.seq') AND e.root=g.task AND e.actor=g.actor
           WHERE g.run=? AND g.task=? AND e.seq=? AND g.actor=?`).get(guidance.run,r.task,guidance.entry,'discord:'+forum.bot);
         assert(origin?.text.includes(guidance.marker));
         assert.equal(copy.query<{message:string},string[]>('SELECT message FROM outbox WHERE key=?').get('board-run:'+forum.forum+':'+guidance.run)?.message,guidance.card);
-        const card=await forum.read(r.post,guidance.card),note=await forum.read(r.post,guidance.guidanceMessage);
+        const card=await forum.read(r.post,guidance.card); const note=await forum.read(r.post,guidance.guidanceMessage);
         assert(JSON.stringify(card.components).includes('dx:run:view:'+guidance.run) && JSON.stringify(card.components).includes('Completed'));
         assert(JSON.stringify(note.components).includes(guidance.marker));
         const workerVerdict=copy.query<{result:string},string[]>(`SELECT json_extract(view,'$.result') AS result FROM board_tasks WHERE forum=? AND id=?`).get(forum.forum,r.task);
@@ -176,7 +176,7 @@ if (import.meta.main) {
         assert.deepEqual(saved,{thread:r.reviewerThread,turn:steer.turn,worker:steer.worker,digest:steer.digest,
           outcome:'Accepted',published:'Accepted',post:r.post,actor:forum.bot});
         const audit = 'Run '+steer.run+' · Reviewer '+steer.worker+' · Steer active turn · Accepted';
-        const fact = copy.query<{text:string;actor:string},(string|number)[]>(
+        const fact = copy.query<{text:string;actor:string},Array<string|number>>(
           "SELECT json_extract(fact,'$.text') AS text,actor FROM board_events WHERE forum=? AND root=? AND seq=?"
         ).get(forum.forum,r.task,steer.entry);
         assert.deepEqual(fact,{text:audit,actor:'discord:'+forum.bot});

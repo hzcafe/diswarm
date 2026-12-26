@@ -17,9 +17,9 @@ function plan(view: RecordView, options: Options) {
   const selected = discussion(view, reviewer);
   checkFiles(selected);
   return selected.map(message => {
-    if (message.components.length || (message.embeds.length && !(view.accepted.has(message.id) && measurement(view.task,message)))) throw Error('Review non-text discussion with checkout.');
+    if (message.components.length || (message.embeds.length && !(view.accepted.has(message.id) && measurement(view.task,message)))) throw new Error('Review non-text discussion with checkout.');
     if (message.attachments.length && !participants.has(message.author.id))
-      throw Error('Review files from earlier participants with checkout.');
+      {throw new Error('Review files from earlier participants with checkout.');}
     const files = message.attachments.map(file => mediaFile(file, view.thread.id, !!options.images));
     return { message, files };
   });
@@ -43,13 +43,13 @@ function authorProof(view: RecordView, proofs: Proof[]) {
   if (!review) return proofs.length ? sha256Json(proofs) : undefined;
   const index = view.messages.findIndex(m => m.id === review.message);
   const submission = view.messages[index];
-  if (!submission) throw Error('Missing task submission.');
+  if (!submission) throw new Error('Missing task submission.');
   const prior = new Set(view.messages.slice(0, index).map(m => m.id));
   const files = proofs.filter(p => prior.has(p.message));
   const expected = files.length ? briefLine(sha256Json(files)) : '';
   const saved = submissionBrief(view, submission);
   if ((expected || saved.includes('Brief SHA-256')) && saved !== expected)
-    throw Error('The attached brief differs from the submission. Inspect the task before reviewing.');
+    {throw new Error('The attached brief differs from the submission. Inspect the task before reviewing.');}
   return undefined;
 }
 
@@ -57,17 +57,17 @@ async function verify(view: RecordView, proofs: Proof[], options: Options) {
   const messages = new Map(view.messages.map(m => [m.id, m]));
   for (const proof of proofs) {
     const message = messages.get(proof.message);
-    if (!message || attachmentVersion(message) !== proof.version) throw Error('Task attachments changed.');
+    if (!message || attachmentVersion(message) !== proof.version) throw new Error('Task attachments changed.');
     for (const [i, file] of message.attachments.entries()) {
       options.signal?.throwIfAborted();
       const data = await mediaFile(file, view.thread.id, !!options.images).read();
-      if (sha256Hex(data) !== proof.hashes[i]) throw Error('Task attachment digest changed.');
+      if (sha256Hex(data) !== proof.hashes[i]) throw new Error('Task attachment digest changed.');
     }
   }
 }
 
 export async function taskBrief(view: RecordView, options: Options = {}) {
-  const history = [], proofs: Proof[] = [];
+  const history = []; const proofs: Proof[] = [];
   const images = previews();
   for (const { message, files } of plan(view, options)) {
     const entry = taskMessage(view, message);

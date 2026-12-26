@@ -78,7 +78,7 @@ function* contributions<T extends Contribution>(query: Statement<T, Recording>, 
   }
 }
 function readProfile(db: Database, query: ProfileQuery) {
-  const { target } = query, activity = new ProfileActivity(target);
+  const { target } = query; const activity = new ProfileActivity(target);
   const rows = db.query<Contribution, Recording>(currentVersions +
     ` SELECT first.actor,first.at,json_extract(first.fact,'$.source.message') AS sourceMessage ${currentRows} WHERE ${liveMessages}`);
   for (const task of query.tasks) {
@@ -104,8 +104,8 @@ function readAnalytics(db: Database, query: ReportQuery) {
     )
     .all(forum, member);
   for (const { agent } of chats) {
-    const author = 'agent:' + agent,
-      owner = 'discord:' + member;
+    const author = 'agent:' + agent;
+      const owner = 'discord:' + member;
     const messages = db
       .query<{ at: number; order: number; actor: string; body: string }, [string, string, string, number, number]>(
         `
@@ -135,7 +135,7 @@ function discussion(db: Database, scope: AnalyticsScope, metrics: ConversationAn
       db.query<{ value: string }, [string]>('SELECT value FROM meta WHERE key=?').get(key)?.value ?? null
   };
   const authors = new Map<string, string>();
-  const messages: (AnalyticsMessage & { replyTo?: string })[] = [];
+  const messages: Array<AnalyticsMessage & { replyTo?: string }> = [];
   const rows = db.query<Item, Recording>(currentDiscussion);
   for (const { row, at } of contributions(rows, scope, task)) {
     const current = JSON.parse(row.fact) as BoardEntry;

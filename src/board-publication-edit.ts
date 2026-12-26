@@ -39,7 +39,7 @@ export function nativeEdits(db: Database, native: string, thread: string, actor:
       !p.text.trim() ||
       p.text.length > 4000
     )
-      throw new Error('The native correction is unavailable for this author or message.');
+      {throw new Error('The native correction is unavailable for this author or message.');}
     changes.push({ revision: row.idx, journal: editJournal(row), at: row.created_at, text: p.text });
   }
   return changes;
@@ -87,11 +87,11 @@ export function recordCopyEdit(
   return entry;
 }
 export function revisedCopy(before: Delivery, change: Change, text: string, entry: number): Delivery {
-  const boardTask = before.boardTask,
-    publication = boardTask?.publication,
-    previousFooter = before.card?.footer;
+  const boardTask = before.boardTask;
+    const publication = boardTask?.publication;
+    const previousFooter = before.card?.footer;
   if (!boardTask || !publication?.marker || !previousFooter || !before.card)
-    throw new Error('Missing original publication identity.');
+    {throw new Error('Missing original publication identity.');}
   const footer =
     'Board reply · Revision ' + change.revision + ' · ' + change.journal.slice(0, 12) + ' · ' + publication.marker;
   return {
@@ -113,7 +113,7 @@ export function publishEdits(
     const step = changes[i];
     return !step || !matchesFields(step, { revision, journal });
   }))
-    throw new Error('This writer has stale or divergent native revisions.');
+    {throw new Error('This writer has stale or divergent native revisions.');}
   const added = changes.slice(known.length);
   if (!added.length && copy.state !== 'incomplete') return;
   const key = 'board-entry:' + board.forum + ':' + copy.entry;
@@ -128,7 +128,7 @@ export function publishEdits(
     return;
   }
   if (copy.state !== 'delivered')
-    throw new Error('Settle the original Discord copy before publishing another revision.');
+    {throw new Error('Settle the original Discord copy before publishing another revision.');}
   const row = store.db
     .query<
       { payload: string },
@@ -142,7 +142,7 @@ export function publishEdits(
       files.map(({ data, ...a }) => a)
     )
   )
-    throw new Error('The native correction changed its original evidence.');
+    {throw new Error('The native correction changed its original evidence.');}
   const before: CopySnapshot = {
     delivery,
     files: JSON.parse(store.getMeta('attachments:' + copy.post + ':' + copy.message) ?? '[]')
@@ -151,6 +151,6 @@ export function publishEdits(
   const next = revisedCopy(delivery, updated, updated.text, copy.entry);
   retain();
   for (const [i, step] of added.entries())
-    recordCopyEdit(store, board, copy, step, delivery, step === updated, i === 0 ? before : undefined);
+    {recordCopyEdit(store, board, copy, step, delivery, step === updated, i === 0 ? before : undefined);}
   store.revise(key, next);
 }

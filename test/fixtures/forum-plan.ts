@@ -24,8 +24,8 @@ const makeRequest: typeof DefaultRestOptions.makeRequest = async (url, init) => 
   const target = new URL(url);
   assert.equal(target.origin, 'https://discord.com');
   const path = target.pathname.replace('/api/v10', '') as RouteLike;
-  for (const { thread } of d.posts.values()) if (thread.owner_id === other)
-    assert(!path.includes(thread.id), 'Read an unrelated post');
+  for (const { thread } of d.posts.values()) {if (thread.owner_id === other)
+    {assert(!path.includes(thread.id), 'Read an unrelated post');}}
   if (init.method === 'GET') return Response.json(await rest.get(path, { query: target.searchParams })) as unknown as ResponseLike;
   assert(!checkout, 'Checkout tried to write to Discord');
   assert(init.method === 'POST' && typeof init.body === 'string');

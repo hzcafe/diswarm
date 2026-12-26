@@ -8,9 +8,9 @@ type Alarm = { space: string; key: string; due: number; attempts: number; body: 
 export class BoardScheduleTimers {
   private readonly queue: DueQueue<Alarm>;
   constructor(
-    private store: Store,
-    private forum: string,
-    private deliver: (space: string, task: LocalTimerTask | null) => Promise<void>
+    private readonly store: Store,
+    private readonly forum: string,
+    private readonly deliver: (space: string, task: LocalTimerTask | null) => Promise<void>
   ) {
     store.db.exec(`CREATE TABLE IF NOT EXISTS board_space_timers(
       forum TEXT NOT NULL,space TEXT NOT NULL,key TEXT NOT NULL,due INTEGER NOT NULL,body TEXT,

@@ -7,7 +7,7 @@ export type SessionUsage = {
   threadId: string;
   nativeUsageUsdMicros?: unknown;
   estimatedUsageUsdMicros?: unknown;
-  groups?: ({ totalTokens?: unknown } | null)[];
+  groups?: Array<{ totalTokens?: unknown } | null>;
 };
 /**
  * Reads what a provider's worker sessions have used. `epoch` changes when earlier readings can no
@@ -50,7 +50,7 @@ export function usd(micros: number) {
   return '$' + (micros / 1e6).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 6 });
 }
 
-export function budgetUsage(readings: ReturnType<RunBudgets['visible']>[]) {
+export function budgetUsage(readings: Array<ReturnType<RunBudgets['visible']>>) {
   const usage = { tokens: 0, usdMicros: 0, tokenWorkers: 0, dollarWorkers: 0, estimated: 0, workers: readings.length, settled: 0 };
   for (const row of readings) {
     if (!row) continue;
@@ -70,15 +70,15 @@ export function budgetUsage(readings: ReturnType<RunBudgets['visible']>[]) {
 
 export class RunBudgets {
   private readonly instance = crypto.randomUUID();
-  private meterOf: (thread: string) => WorkerMeter;
+  private readonly meterOf: (thread: string) => WorkerMeter;
   private epochOf(thread: string) {
     return this.instance + ':' + this.meterOf(thread).epoch;
   }
   /** `meter` is one provider's meter, or chooses the meter of the provider that runs a worker session. */
   constructor(
-    private db: Database,
+    private readonly db: Database,
     meter: WorkerMeter | ((thread: string) => WorkerMeter),
-    private forum: string
+    private readonly forum: string
   ) {
     this.meterOf = typeof meter === 'function' ? meter : () => meter;
     db.exec(`CREATE TABLE IF NOT EXISTS board_run_budgets(run TEXT PRIMARY KEY,tokens INTEGER,usdMicros INTEGER);
@@ -93,7 +93,7 @@ export class RunBudgets {
   }
   register(run: string, limits: RunLimits) {
     if ((!limits.tokens && !limits.usdMicros) || Object.values(limits).some((v) => !count(v) || v === 0))
-      throw new Error('Choose a positive run budget.');
+      {throw new Error('Choose a positive run budget.');}
     this.db
       .query('INSERT INTO board_run_budgets VALUES(?,?,?)')
       .run(run, limits.tokens ?? null, limits.usdMicros ?? null);
@@ -151,8 +151,8 @@ export class RunBudgets {
     await this.requireEmptySession(thread);
     const saved = this.prepared(worker);
     if (saved && saved.thread !== thread) throw new UnmeteredRun('The worker meter lost its original session.');
-    let basis: Basis | null = null,
-      baseline = 0;
+    let basis: Basis | null = null;
+      let baseline = 0;
     if (limits.usdMicros !== null) {
       const price = await this.price(thread);
       if (count(price?.nativeUsageUsdMicros)) {
@@ -231,24 +231,24 @@ export class RunBudgets {
     const m = this.prepared(j.id);
     if (!m || !j.thread || !j.turn) return;
     if (m.thread !== j.thread) throw new UnmeteredRun('Worker usage belongs to another session.');
-    const epoch = this.epochOf(m.thread),
-      previous = this.reading(j.id, j.turn);
+    const epoch = this.epochOf(m.thread);
+      const previous = this.reading(j.id, j.turn);
     if (previous?.settled) return;
     const recover = m.epoch !== epoch;
     if (!final && !recover && (!m.basis || Date.now() - m.checked < 5000)) return;
     const limits = this.limits(m.run)!;
-    let tokens: number | null = null,
-      amount: number | null = null;
+    let tokens: number | null = null;
+      let amount: number | null = null;
     const check = async (exclusive: boolean) => {
-      const h = await this.history(m.thread),
-        t = h.data[0];
+      const h = await this.history(m.thread);
+        const t = h.data[0];
       if (
         (exclusive && (h.nextCursor || h.data.length !== 1)) ||
         t?.id !== j.turn ||
         !Array.isArray(t?.items) ||
         !t.items.some((i) => i?.type === 'userMessage' && i.clientId === j.id)
       )
-        throw new UnmeteredRun('The provider could not attribute the worker session meter to this run’s turn.');
+        {throw new UnmeteredRun('The provider could not attribute the worker session meter to this run’s turn.');}
     };
     const missingTokens = limits.tokens !== null && (previous?.tokens == null || previous.epoch !== epoch);
     if (m.basis || missingTokens) {
@@ -274,7 +274,7 @@ export class RunBudgets {
       (final || recover) &&
       (latest?.tokens == null || latest.epoch !== epoch)
     )
-      throw new UnmeteredRun('The provider could not confirm token usage for the owned turn. Further budgeted work stopped.');
+      {throw new UnmeteredRun('The provider could not confirm token usage for the owned turn. Further budgeted work stopped.');}
     this.db
       .transaction(() => {
         this.db

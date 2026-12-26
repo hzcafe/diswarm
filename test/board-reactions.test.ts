@@ -11,11 +11,11 @@ import {DiscordBoardReactions,discordReactionSnapshot} from '../src/discord-reac
 import type {Config} from '../src/config.js';
 import {Store} from '../src/store.js';
 
-const guild='1000',forum='1001',channel='1002',alice='111111111111111111',bob='222222222222222222';
+const guild='1000'; const forum='1001'; const channel='1002'; const alice='111111111111111111'; const bob='222222222222222222';
 const config={guildId:guild,boardForumId:forum,allowedUserIds:[alice,bob]} as Config;
 function fixture() {
-  const dir=mkdtempSync(join(tmpdir(),'board-reactions-')),path=join(dir,'db.sqlite');
-  let store=new Store(path),allowed=true;
+  const dir=mkdtempSync(join(tmpdir(),'board-reactions-')); const path=join(dir,'db.sqlite');
+  let store=new Store(path); let allowed=true;
   const start=()=>{
     const service=new BoardService(store,forum,()=>{},undefined,async()=>allowed);
     service.listen(dir);
@@ -219,7 +219,7 @@ test('offline repair restores current reactions from multiple pages without revi
   try {
     const native={guild_id:guild,channel_id:channel,message_id:f.source.message,user_id:alice,emoji:{name:'👀',id:null}};
     new DiscordBoardReactions(f.store,f.board,config,async()=>[]).notice('add',native,'1100');
-    const card='1110',key='board:'+forum+':'+f.task.id+':'+channel;
+    const card='1110'; const key='board:'+forum+':'+f.task.id+':'+channel;
     f.store.db.query('UPDATE outbox SET message=? WHERE key=?').run(card,key);
     await f.run('react',f.task.id,'wave');
     for (let i=0;i<103;i++) {

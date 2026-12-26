@@ -107,7 +107,7 @@ test('a linked thread opens with the same card on both harnesses, naming the con
   expect(first(codex.threadId)).toBe('Messages here reach this agent. Use `/diswarm steer` to guide an active turn, or `/diswarm stop` to interrupt it.');
   expect(first(claudeBinding.threadId)).toBe(first(codex.threadId));
   // A harness without turn controls, such as a swarm worker's session, does not advertise them.
-  bridge.runtimes.register({ id: 'plain', name: 'Plain', status: () => 'ok', list: () => [], link: async () => { throw Error('unused'); }, drain: async () => {} });
+  bridge.runtimes.register({ id: 'plain', name: 'Plain', status: () => 'ok', list: () => [], link: async () => { throw new Error('unused'); }, drain: async () => {} });
   expect(first((await bridge.bindSession('plain', { id: 'p1', cwd: '/work/app', name: 'App' })).threadId)).toBe('Messages here reach this agent.');
 });
 
@@ -238,13 +238,13 @@ test('the store allows exactly the input and approval transitions its tables dec
   const store = new Store(':memory:');
   cleanup.push(() => store.close());
   const inputStates = Object.keys(inputTransitions) as InputState[];
-  for (const from of inputStates) for (const to of inputStates) {
+  for (const from of inputStates) {for (const to of inputStates) {
     const id = from + '>' + to;
     store.db.query('INSERT INTO inputs (id, threadId, text, images, state) VALUES (?,?,?,?,?)').run(id, 't1', 'text', '[]', from);
     const allowed = (inputTransitions[from] as readonly InputState[]).includes(to);
     expect([id, store.inputState(id, to)]).toEqual([id, allowed]);
     expect(store.input(id)?.state).toBe(allowed ? to : from);
-  }
+  }}
   // A delivery that may already have run is not offered again, and a delivered input does not reopen.
   expect(inputTransitions.unknown).not.toContain('new');
   expect(inputTransitions.unknown).not.toContain('submitting');
@@ -252,14 +252,14 @@ test('the store allows exactly the input and approval transitions its tables dec
 
   const approvalStates = Object.keys(approvalTransitions) as ApprovalState[];
   let n = 0;
-  for (const from of approvalStates) for (const to of approvalStates) {
+  for (const from of approvalStates) {for (const to of approvalStates) {
     if (to === 'pending') continue;
     const approval = store.addApproval('epoch', { id: ++n, method: 'harness/permission', params: { threadId: 't1' } }, 'c1');
     store.db.query('UPDATE approvals SET state=? WHERE token=?').run(from, approval.token);
     const allowed = (approvalTransitions[from] as readonly ApprovalState[]).includes(to);
     expect([from, to, store.approvalState(approval.token, to)]).toEqual([from, to, allowed]);
     expect(store.approval(approval.token)?.state).toBe(allowed ? to : from);
-  }
+  }}
   expect([approvalTransitions.resolved, approvalTransitions.expired]).toEqual([[], []]);
 });
 
@@ -276,7 +276,7 @@ test('the swarm treats both worker providers alike: it names a provider only to 
   const found = Object.fromEntries(readdirSync(src).filter(name => name.endsWith('.ts') && !harnessModules.includes(name))
     .map(name => [name, readFileSync(join(src, name), 'utf8').split('\n').filter(line => asksProvider.test(line)).length] as const).filter(([, count]) => count));
   expect(found).toEqual(allowed);
-  const launchers: WorkerLauncher[] = [codexWorkers(harnesses().bridge), new ClaudeWorkers(harnesses().bridge, { query: async () => { throw Error('unused'); }, saved: async () => false, models: async () => [] })];
+  const launchers: WorkerLauncher[] = [codexWorkers(harnesses().bridge), new ClaudeWorkers(harnesses().bridge, { query: async () => { throw new Error('unused'); }, saved: async () => false, models: async () => [] })];
   expect(launchers.map(l => l.kind)).toEqual(['codex', 'claude']);
 });
 
@@ -336,7 +336,7 @@ async function sideBySide(autoContinueAtUsageLimit = false) {
   const goal: { now: ThreadGoal | null } = { now: null };
   const sent: string[] = [];
   const limit: { usedPercent: number; resetsAt: number | null } = { usedPercent: 35, resetsAt: null };
-  const queue: Array<{ id: string; clientUserMessageId: string; input?: Array<{ type: string; text?: string; url?: string }> }> = [], started = { count: 0 };
+  const queue: Array<{ id: string; clientUserMessageId: string; input?: Array<{ type: string; text?: string; url?: string }> }> = []; const started = { count: 0 };
   const config: Config = { stateDir: '/unused', guildId: 'guild', channelId: 'parent', sessionForumId: 'parent', projectRoots: ['/work'], allowedUserIds: ['owner', 'member'],
     approverUserIds: ['owner', 'member'], autoDiscover: false, socketPath: '/unused', harnesses: { codex: { autoContinueAtUsageLimit } } };
   const codex = Object.assign(new EventEmitter(), { epoch: 'e1', connected: true, respond: async () => {},
@@ -380,11 +380,11 @@ async function sideBySide(autoContinueAtUsageLimit = false) {
 test('the same steps read the same on a Codex card and a Claude card', async () => {
   const h = await sideBySide();
   const steps: Array<[string, unknown, unknown]> = [];
-  const codexCard = () => h.card('turn:t1:T1'), claudeCard = () => h.card('harness-reply:101');
+  const codexCard = () => h.card('turn:t1:T1'); const claudeCard = () => h.card('harness-reply:101');
   const both = async (label: string) => { await Bun.sleep(30); steps.push([label, codexCard(), claudeCard()]); };
 
   await h.bridge.serial(() => h.bridge.submit(h.claudeChannel, '101', 'owner', 'Alice', 'Fix it'));
-  const q = h.sdk.queries[0]!, u = messageUuid('101');
+  const q = h.sdk.queries[0]!; const u = messageUuid('101');
   const claude = (message: object) => q.emit({ parent_tool_use_id: null, user_message_uuids: [u], ...message } as never);
   await h.note('turn/started', { turn: { id: 'T1', status: 'inProgress' } });
   q.emit({ type: 'system', subtype: 'init', model: 'claude-opus-5-5', user_message_uuids: [u] } as never);
@@ -445,7 +445,7 @@ test('controls answer in the same words on both harnesses, and the declared diff
     message: (user: string) => h.said(() => h.bridge.submit(channel, 'm-' + channel + user, user, 'Eve', 'hi')),
     usage: () => h.bridge.usage(channel, 'owner').then(d => d.content),
   });
-  const codex = on(h.codexChannel), claude = on(h.claudeChannel);
+  const codex = on(h.codexChannel); const claude = on(h.claudeChannel);
   // Nothing is running: both say so in the same words.
   expect(await codex.stop()).toBe('Error: This session has no active turn.');
   expect(await claude.stop()).toBe(await codex.stop());
@@ -534,7 +534,7 @@ test('a command, an edit and a question are asked the same way on both harnesses
   expect(card(codexQuestion.token)).toEqual({ title: 'Your input is needed', buttons: ['Choose', 'Type answer', 'Review privately'], content: '**Which color?**\n- **Red** — Warm\n- **Blue** — Cool' });
   expect(card(claudeQuestion.approval.token)).toEqual(card(codexQuestion.token));
   (h.bridge.codexSessions as unknown as { expireApprovals(): void }).expireApprovals();
-  q.fail(Error('process exited'));
+  q.fail(new Error('process exited'));
   await claudeQuestion.answer;
   for (let i = 0; i < 200 && h.store.approval(claudeQuestion.approval.token)?.state !== 'expired'; i++) await Bun.sleep(5);
   expect(card(codexQuestion.token)).toMatchObject({ title: 'Prompt expired', buttons: [] });
@@ -548,7 +548,7 @@ test('a failure, a stop, a long answer and an empty answer end the same way on b
   let n = 0;
   /** One turn on each side, ended as given. Returns the Codex card and the Claude card. */
   const ends = async (codex: object, claude: object, stop = false) => {
-    const id = String(700 + ++n), turn = { id: 'T' + n, ...codex } as Turn;
+    const id = String(700 + ++n); const turn = { id: 'T' + n, ...codex } as Turn;
     await h.bridge.serial(() => h.bridge.submit(h.claudeChannel, id, 'owner', 'Alice', 'Go'));
     await h.note('turn/started', { turn: { id: turn.id, status: 'inProgress' } });
     for (let i = 0; i < 200 && h.sdk.queries[0]?.received.length !== n; i++) await Bun.sleep(5);
@@ -612,7 +612,7 @@ test('a usage limit announces the same wait on both harnesses; where it shows is
   };
   await h.bridge.serial(() => h.bridge.submit(h.claudeChannel, '901', 'owner', 'Alice', 'Go'));
   await h.note('turn/started', { turn: { id: 'T1', status: 'inProgress' } });
-  const q = h.sdk.queries[0]!, reset = Math.floor(Date.now() / 1000) + 600;
+  const q = h.sdk.queries[0]!; const reset = Math.floor(Date.now() / 1000) + 600;
   q.emit({ type: 'system', subtype: 'init', model: 'claude-opus-5-5', user_message_uuids: [messageUuid('901')] } as never);
   Object.assign(h.limit, { usedPercent: 100, resetsAt: reset });
   const limited = { id: 'T1', status: 'failed', error: { message: 'You have hit your usage limit.', codexErrorInfo: 'usageLimitExceeded' } } as unknown as Turn;
@@ -688,7 +688,7 @@ test('sub-agents show in the session’s thread under their own name on both har
   const h = await sideBySide();
   await h.bridge.serial(() => h.bridge.submit(h.claudeChannel, '950', 'owner', 'Alice', 'Go'));
   await h.note('turn/started', { turn: { id: 'T1', status: 'inProgress' } });
-  const q = h.sdk.queries[0]!, u = [messageUuid('950')];
+  const q = h.sdk.queries[0]!; const u = [messageUuid('950')];
   q.emit({ type: 'system', subtype: 'init', model: 'claude-opus-5-5', user_message_uuids: u } as never);
   await h.note('item/started', { turnId: 'T1', item: { id: 'c', type: 'collabAgentToolCall' } });
   q.emit({ type: 'assistant', parent_tool_use_id: null, user_message_uuids: u, message: { id: 'm1', content: [{ type: 'tool_use', id: 'a1', name: 'Agent', input: { subagent_type: 'Explore', description: 'Scout' } }] } } as never);

@@ -28,7 +28,7 @@ const post = d.create('Receipt',tagged ? firstLine : '!task in sample'+grant+'\n
 const messages = d.posts.get(post)!.messages;
 const scope = ['--direct',...filter,'--from',owner,'--project','sample','--base',d.base,'--limit','2'];
 const reversed = process.argv.includes('--reverse');
-const author = reversed ? 'codex' : 'claude', reviewer = reversed ? 'claude' : 'codex';
+const author = reversed ? 'codex' : 'claude'; const reviewer = reversed ? 'claude' : 'codex';
 const worker = ['serve','work',author,...scope,'--after',after,'--path','receipt.txt','--reviewer',bob];
 const review = ['serve','review',reviewer,...scope,'--post',post,'--by',alice,'--once'];
 const clone = (name:string,actor=alice)=>machine(lab,join(d.dir,name),actor,{source:d.seed,native:true});

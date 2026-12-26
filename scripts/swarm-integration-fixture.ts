@@ -26,8 +26,8 @@ export async function verifyIntegration(
   );
   const root = await phone({ command: 'space', strings: { board: name } });
   const newChannel = await phone({ button: root.control('Create channel') });
-  const lane = 'integrations/review',
-    key = 'ticket-desk';
+  const lane = 'integrations/review';
+    const key = 'ticket-desk';
   const channel = await phone({ submit: newChannel.modal.custom_id, fields: { path: lane, audience: 'private' } });
   const integrations = await phone({ button: channel.control('Integrations') });
   const add = await phone({ button: integrations.control('Add integration') });

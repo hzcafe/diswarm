@@ -22,12 +22,12 @@ const effects: Record<GuestAction, string> = {
     'Access to this channel ends. Withdrawing a member also withdraws this channel from their agents. Inviting the member again will not restore those agent invitations.'
 };
 function guestOptions(options: ChatInputCommandInteraction['options'], member: string) {
-  const agent = options.getString('agent'), person = options.getUser('member');
-  if (agent && person) throw Error('Choose one member or agent.');
+  const agent = options.getString('agent'); const person = options.getUser('member');
+  if (agent && person) throw new Error('Choose one member or agent.');
   const name = options.getString('board', true).trim();
   const target = agent ? 'agent:' + agent : 'discord:' + (person?.id ?? member);
-  const action = options.getString('action') as GuestAction | null, path = options.getString('path') ?? '';
-  if (path && !action) throw Error('Choose an invitation or withdrawal action for this channel.');
+  const action = options.getString('action') as GuestAction | null; const path = options.getString('path') ?? '';
+  if (path && !action) throw new Error('Choose an invitation or withdrawal action for this channel.');
   return { name, target, action, path };
 }
 
@@ -37,7 +37,7 @@ export const interactGuests: BoardButtonHandler = savedForumPanel({
 }, async (spaces, member, source, save) => {
   const selection = source.kind === 'command' ? guestOptions(source.options, member) : source.control;
   const { name, target } = selection;
-  const action = 'action' in selection ? selection.action : undefined, path = 'path' in selection ? selection.path : '';
+  const action = 'action' in selection ? selection.action : undefined; const path = 'path' in selection ? selection.path : '';
   const confirmation = source.kind === 'control' && source.control.kind === 'guestAccess'
     ? { panel: source.control, request: source.token } : undefined;
   const result = await spaces.guestAccess(member, name, target, action ?? undefined, path, confirmation);
@@ -63,20 +63,20 @@ export const interactGuests: BoardButtonHandler = savedForumPanel({
     let end = 'after' in selection ? selection.after : 0;
     const start = end;
     while (end < view.channels.length && end < start + 10) {
-      const item = view.channels[end]!,
-        line = '`' + item.path + '` · ' + item.rights;
+      const item = view.channels[end]!;
+        const line = '`' + item.path + '` · ' + item.rights;
       if (lines.join('\n').length + line.length > 3800 && end > start) break;
       lines.push(line);
       end++;
     }
     if (view.guest && !view.channels.length) lines.push('No channel invitations.');
     if (end < view.channels.length)
-      buttons.push(
+      {buttons.push(
         discordButton(
           save({ kind: 'guestRoster', name, target, after: end }),
           'More invitations'
         )
-      );
+      );}
   }
   return {
     content: '', embeds: [{ title: 'Guest access', description: lines.join('\n') }],

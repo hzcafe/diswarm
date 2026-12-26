@@ -40,15 +40,15 @@ export function submittedProfile(input: ModalSubmitInteraction, names?: string[]
   // Forms opened before this version have just the message field.
   if (!names || !input.fields.fields?.has('as')) return undefined;
   const [as] = input.fields.getStringSelectValues('as');
-  const name = input.fields.getTextInputValue('name').trim(),
-    avatar = input.fields.getTextInputValue('avatar').trim();
+  const name = input.fields.getTextInputValue('name').trim();
+    const avatar = input.fields.getTextInputValue('avatar').trim();
   if (as === 'self') {
-    if (name || avatar) throw Error('Choose a display profile to set its name or picture.');
+    if (name || avatar) throw new Error('Choose a display profile to set its name or picture.');
     return undefined;
   }
   const picture = avatar === 'remove' ? null : avatar || undefined;
   if (as === 'custom') return displayProfile(name, picture);
   const saved = names.find(profile => as === 'profile:' + profile);
-  if (!saved || name) throw Error('Choose a listed profile or select Custom display name.');
+  if (!saved || name) throw new Error('Choose a listed profile or select Custom display name.');
   return displayProfile(saved, picture);
 }

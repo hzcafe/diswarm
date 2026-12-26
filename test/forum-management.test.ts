@@ -19,7 +19,7 @@ async function setup(suffix=standard,d=discord()) {
   const route = ['--from',owner,'--via',inboxBot,'--post',source];
   const { plan,release } = await forumCommand(await d.open(publisher),['publish',...route]) as {plan:string;release:string};
   const {tasks} = await d.run(alice,'plan',plan);
-  const first = tasks[0]!.id, second = tasks[1]!.id;
+  const first = tasks[0]!.id; const second = tasks[1]!.id;
   const panel = () => ui.interact('plan');
   const menu = async (n=1)=>ui.interact((await panel()).press('Manage '+n));
   const preview = async (action:string,value?:string,n=1)=>{
@@ -170,7 +170,7 @@ test('a lost response and a restarted bridge recover the same confirmed public r
       const modal = await ui.interact(menu.press('Hold'));
       token = (await ui.interact(modal.modal,owner,true,'Pending')).press('Confirm change');
       const send = ui.rest.post;
-      ui.rest.post = async (...args)=>{ await send(...args); throw Error('Lost response'); };
+      ui.rest.post = async (...args)=>{ await send(...args); throw new Error('Lost response'); };
       expect((await ui.interact(token)).content).toContain('View receipt');
     }
     const before = t.snapshot();

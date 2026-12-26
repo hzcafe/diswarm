@@ -65,12 +65,12 @@ export async function interactTaskHistory(
   await deferPanel(input);
   try {
     if (!board || !threadIn(input.channel, forum))
-      throw new Error('Open history in a task post.');
+      {throw new Error('Open history in a task post.');}
     const [, , id, boundary, cursor] = input.isButton() ? input.customId.split(':') : [];
     if (input.isButton() && (!id || !boundary || !cursor)) throw new Error('Open task history again.');
     const selected = input.isChatInputCommand() ? input.options.getInteger('entry') : null;
     if (selected !== null && (!Number.isSafeInteger(selected) || selected < 1 || selected >= Number.MAX_SAFE_INTEGER))
-      throw new Error('Supply a recorded entry number from this post.');
+      {throw new Error('Supply a recorded entry number from this post.');}
     const page = await board.postHistory(
       input.user.id,
       input.channelId!,
@@ -138,7 +138,7 @@ function leaseReply(task:Task, token:string) {
 }
 
 export async function interactTaskBrowser(input:ChatInputCommandInteraction|ButtonInteraction|ModalSubmitInteraction,board:BoardService|undefined,forum?:string,mirror?:DiscordBoardReactions) {
-  const member = input.user.id, channel = input.channelId!;
+  const member = input.user.id; const channel = input.channelId!;
   let editing = false;
   try {
     if (!board || !forum || !inBoardForum(input, forum)) throw new Error('Open the configured task forum.');
@@ -170,7 +170,7 @@ export async function interactTaskBrowser(input:ChatInputCommandInteraction|Butt
       return;
     }
     if (input.isModalSubmit() && action==='save' && token) {
-      const key = input.fields.getTextInputValue('key'), value = input.fields.getTextInputValue('value');
+      const key = input.fields.getTextInputValue('key'); const value = input.fields.getTextInputValue('value');
       const result = await board.browser.edit(member,channel,token,input.id,key,value || null);
       await input.editReply({content: value ? 'Saved '+inline(key+'='+result.labels[key]) : 'Removed '+inline(key),allowedMentions:{parse:[]}});
       return;

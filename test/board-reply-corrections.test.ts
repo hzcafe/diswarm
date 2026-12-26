@@ -78,14 +78,14 @@ async function press(
 }
 
 test('author corrects and withdraws the same bot reply, with stale draft, lost acknowledgement and scoped file access', async () => {
-  const f = fixture(),
-    scratch = await mkdtemp(join(tmpdir(), 'dx-correction-'));
+  const f = fixture();
+    const scratch = await mkdtemp(join(tmpdir(), 'dx-correction-'));
   try {
-    const task = f.root('Media work', '90'),
-      neighbor = f.root('Elsewhere', '91');
+    const task = f.root('Media work', '90');
+      const neighbor = f.root('Elsewhere', '91');
     const before = await f.run('reply-tip', task.id);
-    const data = Buffer.from('unique attachment'),
-      hash = Bun.SHA256.hash(data, 'hex');
+    const data = Buffer.from('unique attachment');
+      const hash = Bun.SHA256.hash(data, 'hex');
     const file: UploadFile = { name: 'poster.txt', hash, kind: 'file', size: data.length, data };
     const { data: _, ...artifact } = file;
     const entry = f.board.post(
@@ -96,8 +96,8 @@ test('author corrects and withdraws the same bot reply, with stale draft, lost a
       { text: 'initial caption', after: before.entry, files: [artifact] },
       [file]
     ).seq;
-    const key = 'board-entry:' + forum + ':' + entry,
-      message = '400';
+    const key = 'board-entry:' + forum + ':' + entry;
+      const message = '400';
     const first = f.store.outgoing().find((r) => r.key === key)!;
     const initial: Delivery = JSON.parse(first.payload);
     f.board.tasks.label('discord:' + alice, 'mark', task.id, entry, { annotation: 'withdrawn label value' }, {});
@@ -108,20 +108,20 @@ test('author corrects and withdraws the same bot reply, with stale draft, lost a
       'discord:' + bob
     );
     for (const row of f.store.outgoing())
-      f.store.delivered(row, row.key === key ? message : String(500 + row.revision));
+      {f.store.delivered(row, row.key === key ? message : String(500 + row.revision));}
     const originalReceipt = [{ name: file.name, hash, id: '401' }];
     f.store.setMeta('attachments:90:' + message, JSON.stringify(originalReceipt));
     const show = async () => press(f, control(await inspect(f, entry)));
     expect((await inspect(f, entry, bob)).components).toEqual([]);
     const native = f.post(task.id, { text: 'from Discord', source: { channel: '90', message: '650' } });
     expect((await inspect(f, native)).components).toEqual([]);
-    const panel = await show(),
-      second = await show();
+    const panel = await show();
+      const second = await show();
     expect(panel.content).toContain('initial caption');
     expect((await press(f, control(panel), { member: bob })).custom_id).toBeUndefined();
     expect((await press(f, control(panel), { channel: '91' })).custom_id).toBeUndefined();
-    const edit = await press(f, control(panel)),
-      stale = await press(f, control(second));
+    const edit = await press(f, control(panel));
+      const stale = await press(f, control(second));
     expect(edit.components[0].components[0].value).toBe('initial caption');
     const changed = await press(f, edit.custom_id, { text: 'updated caption' });
     expect(changed.content).toMatch(/Correction recorded at entry/);
@@ -218,7 +218,7 @@ test('author corrects and withdraws the same bot reply, with stale draft, lost a
     expect((await inspect(f, correction, bob)).content).not.toContain('updated caption');
     expect((await inspect(f, entry, bob)).content).toContain('withdrawn');
     for (const seq of [entry, correction])
-      await expect(f.board.readEvidence(task.id, seq, hash, true)).rejects.toThrow(/removed|No such/);
+      {await expect(f.board.readEvidence(task.id, seq, hash, true)).rejects.toThrow(/removed|No such/);}
     expect((await f.board.readEvidence(task.id, entry, hash, false)).toString()).toBe(data.toString());
     const visible = f.board.tasks.events(child - 1, task.id, true)[0];
     expect(visible).toMatchObject({ seq: child, source: { replyTo: message }, text: 'child keeps its parent' });
@@ -282,7 +282,7 @@ test('author corrects and withdraws the same bot reply, with stale draft, lost a
         'unique attachment',
         'withdrawn label value'
       ])
-        expect(nativeLog).not.toContain(secret);
+        {expect(nativeLog).not.toContain(secret);}
     } finally {
       journal.close();
     }
@@ -539,9 +539,9 @@ async function checkRecoveredAuthor(
 test('a native reaction preserves the content revision and the accepted author edit remains identifiable after restart', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'dx-author-native-'));
   let native = await openBoardAuthority(dir);
-  const author = 'discord:' + alice,
-    reader = 'discord:' + bob,
-    grants = { 'x-board-can': 'tasks/7=read,post,react' };
+  const author = 'discord:' + alice;
+    const reader = 'discord:' + bob;
+    const grants = { 'x-board-can': 'tasks/7=read,post,react' };
   const post = (actor: string, path: string, body: unknown) =>
     native.request(actor, path, {
       method: 'POST',
@@ -617,8 +617,8 @@ test('a native reaction preserves the content revision and the accepted author e
 });
 
 test('managed author controls preserve staged and new replies, scoped evidence, and the confirmed Discord edits across cold recovery', async () => {
-  const f = fixture(),
-    scratch = await mkdtemp(join(tmpdir(), 'dx-live-correction-'));
+  const f = fixture();
+    const scratch = await mkdtemp(join(tmpdir(), 'dx-live-correction-'));
   try {
     const task = f.root('Release notes', '90');
     const bytes = Buffer.from('Retained by author through a writer transfer.');
@@ -679,7 +679,7 @@ test('managed author controls preserve staged and new replies, scoped evidence, 
     await expect(f.run('seal-native', ticket)).rejects.toThrow();
     type Display = {
       parts: ReturnType<typeof prepareDiscordPayload>['payload']['components'];
-      files: { id: string; name: string }[];
+      files: Array<{ id: string; name: string }>;
     };
     const copies = new Map<string, Display>([
       ['810', { parts: prepareDiscordPayload(original, [file]).payload.components, files: receipt }]

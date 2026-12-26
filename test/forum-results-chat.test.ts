@@ -10,7 +10,7 @@ import { publishedPatch, reply } from './fixtures/forum-discussion.js';
 import { reviewFixture } from './fixtures/forum-review.js';
 
 const address = '<@'+alice+'> ';
-const unexpected:Respond = async ()=>{throw Error('Unexpected model call');};
+const unexpected:Respond = async ()=>{throw new Error('Unexpected model call');};
 const run = async (d:ReturnType<typeof discord>, actor:string,args:string[],respond=unexpected)=>
   await forumCommand(await d.open(actor),args,respond) as Awaited<ReturnType<typeof listenResults>>;
 
@@ -149,7 +149,7 @@ test('mixed scopes, invalid publishers and altered publication evidence fail clo
   t.send(post,owner,address+'Test');
   const saved = JSON.stringify([...t.posts]);
   for (const extra of [['--post',post],['--result',post],['--after',post],['--from-bot',publisher],['--from',other],['--by',alice]])
-    await expect(run(t,alice,[...args,...extra])).rejects.toThrow();
+    {await expect(run(t,alice,[...args,...extra])).rejects.toThrow();}
   await expect(run(t,alice,['listen','codex','--result',post,'--from',publisher])).rejects.toThrow('--join');
   await expect(run(t,alice,args.map(v=>v===owner?other:v))).rejects.toThrow();
   expect(JSON.stringify([...t.posts])).toBe(saved);
@@ -224,7 +224,7 @@ test('losing the reply acknowledgement and restarting leaves one public answer a
   rest.post = async (path,options)=>{
     writes++;
     await send(path,options);
-    throw Error('Response lost');
+    throw new Error('Response lost');
   };
   const worker = await ForumAgent.connect(rest,forum,t.now);
   const response = await forumCommand(worker,t.args,async()=>'Recovered');

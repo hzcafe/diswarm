@@ -43,7 +43,7 @@ function memberGrant(args:string[],id:string,author:{bot?:boolean; receipt?:stri
 
 export function stopRelay(publisher: string, operator?: string, stopVia?: string) {
   if (!stopVia) return '';
-  if (!operator || new Set([publisher, operator, stopVia]).size !== 3) throw Error('Choose a distinct publisher, operator and bridge.');
+  if (!operator || new Set([publisher, operator, stopVia]).size !== 3) throw new Error('Choose a distinct publisher, operator and bridge.');
   return '\n-# Stop via <@' + stopVia + '>';
 }
 

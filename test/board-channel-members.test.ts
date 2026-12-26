@@ -7,9 +7,9 @@ import { verifyForumChannelMembers } from '../scripts/swarm-channel-members-fixt
 import { ChannelMembers } from '../src/board-channel-members.js';
 import { taskLog } from '../src/board-task-stage.js';
 
-const options = { boardSpaces: true, boardOperatorUserIds: [alice] },
-  owner = { member: alice },
-  writer = { member: bob };
+const options = { boardSpaces: true, boardOperatorUserIds: [alice] };
+  const owner = { member: alice };
+  const writer = { member: bob };
 test('a membership sync stops at the log head it found on entry and leaves a later event to the next sync', async () => {
   const f = fixture();
   try {
@@ -35,8 +35,8 @@ test('a membership sync stops at the log head it found on entry and leaves a lat
   }
 });
 test('Discord, paired CLI and existing SDK share membership across replay, invitation, access withdrawal and restart', async () => {
-  const f = fixture(undefined, options),
-    name = 'participants';
+  const f = fixture(undefined, options);
+    const name = 'participants';
   try {
     const task = f.root('Review member roster', '81');
     await f.board.spaces!.create(owner, name);
@@ -73,12 +73,12 @@ test('Discord, paired CLI and existing SDK share membership across replay, invit
 }, 20000);
 
 test('membership is separate from grants, auto-join ignores failed posts, and former adders stay private', async () => {
-  const f = fixture(undefined, options),
-    spaces = f.board.spaces!,
-    name = 'handoff',
-    path = 'design',
-    other = '333333333333333333',
-    fourth = '444444444444444444';
+  const f = fixture(undefined, options);
+    const spaces = f.board.spaces!;
+    const name = 'handoff';
+    const path = 'design';
+    const other = '333333333333333333';
+    const fourth = '444444444444444444';
   try {
     await spaces.create(owner, name);
     await spaces.channel(owner, name, path, true, 'channel');
@@ -119,10 +119,10 @@ test('membership is separate from grants, auto-join ignores failed posts, and fo
 });
 
 test('pages disclose only authorized participants and isolate identically named paths', async () => {
-  const f = fixture(undefined, options),
-    spaces = f.board.spaces!,
-    name = 'pages',
-    path = 'general';
+  const f = fixture(undefined, options);
+    const spaces = f.board.spaces!;
+    const name = 'pages';
+    const path = 'general';
   try {
     await spaces.create(owner, name);
     await spaces.channel(owner, name, path, false, 'create');
@@ -153,18 +153,18 @@ test('pages disclose only authorized participants and isolate identically named 
 }, 20000);
 
 test('a change repeats both Discord access checks before recording a private invitation', async () => {
-  const f = fixture(undefined, options),
-    spaces = f.board.spaces!,
-    path = 'secure',
-    name = 'race';
+  const f = fixture(undefined, options);
+    const spaces = f.board.spaces!;
+    const path = 'secure';
+    const name = 'race';
   const target = 'discord:' + bob;
   try {
     await spaces.create(owner, name);
     await spaces.channel(owner, name, path, true, 'channel');
     await spaces.grant(owner, name, path, target, 'reader', 'read-only');
     const preview = await spaces.memberChange(owner, name, path, target, true);
-    let allowed = true,
-      checks = 0;
+    let allowed = true;
+      let checks = 0;
     f.access(async (member, _channel, mode) => {
       if (member === alice && mode === 'write' && ++checks === 2) allowed = false;
       return member !== bob || allowed;

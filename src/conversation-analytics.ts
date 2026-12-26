@@ -20,8 +20,8 @@ function responses(data: Responses) {
   const times = data.seconds.sort((a, b) => a - b);
   const percentile = (p: number) => {
     if (!times.length) return null;
-    const pos = (times.length - 1) * p,
-      base = Math.floor(pos);
+    const pos = (times.length - 1) * p;
+      const base = Math.floor(pos);
     return times[base]! + (times[Math.ceil(pos)]! - times[base]!) * (pos - base);
   };
   return {
@@ -43,20 +43,20 @@ function edge(edges: Map<string, Edge>, source: string, target: string) {
   return bucket(edges, JSON.stringify([source, target]), () => ({ source, target, dms: 0, replies: 0, mentions: 0, total: 0 }));
 }
 function interactions(edges: Iterable<Edge>) {
-  const counts = new Map<string, number>(),
-    links = [...edges];
+  const counts = new Map<string, number>();
+    const links = [...edges];
   for (const item of links)
-    for (const actor of [item.source, item.target]) counts.set(actor, (counts.get(actor) ?? 0) + item.total);
+    {for (const actor of [item.source, item.target]) counts.set(actor, (counts.get(actor) ?? 0) + item.total);}
   const ranked = [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
-  const top = ranked.slice(0, 10),
-    selected = new Set(top.map(([actor]) => actor));
+  const top = ranked.slice(0, 10);
+    const selected = new Set(top.map(([actor]) => actor));
   const nodes = top.map(([id, total]) => ({ id, total, members: 1 }));
   const rest = ranked.slice(10);
   if (rest.length) nodes.push({ id: 'other', total: rest.reduce((sum, row) => sum + row[1], 0), members: rest.length });
   const combined = new Map<string, Edge>();
   for (const item of links) {
-    const a = selected.has(item.source) ? item.source : 'other',
-      b = selected.has(item.target) ? item.target : 'other';
+    const a = selected.has(item.source) ? item.source : 'other';
+      const b = selected.has(item.target) ? item.target : 'other';
     const [source, target] = a === 'other' ? [b, a] : b === 'other' || a < b ? [a, b] : [b, a];
     const targetEdge = edge(combined, source, target);
     for (const prop of ['dms', 'replies', 'mentions', 'total'] as const) targetEdge[prop] += item[prop];
@@ -71,24 +71,24 @@ function interactions(edges: Iterable<Edge>) {
 }
 
 export class ConversationAnalytics {
-  private days = new Map<number, Totals>();
-  private agents = new Map<string, Responses>();
-  private edges = new Map<string, Edge>();
-  private published = new Set<string>();
-  private channels = new Map<
+  private readonly days = new Map<number, Totals>();
+  private readonly agents = new Map<string, Responses>();
+  private readonly edges = new Map<string, Edge>();
+  private readonly published = new Set<string>();
+  private readonly channels = new Map<
     string,
     { total: number; lastAt: number | null; messages: number; posters: Set<string> }
   >();
-  private posters = new Map<
+  private readonly posters = new Map<
     string,
     { messages: number; lastAt: number; channels: Set<string>; days: Map<number, number> }
   >();
-  private uploaders = new Map<string, { count: number; bytes: number }>();
+  private readonly uploaders = new Map<string, { count: number; bytes: number }>();
   constructor(
     readonly from: number,
     readonly to: number,
-    private enrolled: ReadonlySet<string>,
-    private historicalPeople: ReadonlySet<string> = new Set()
+    private readonly enrolled: ReadonlySet<string>,
+    private readonly historicalPeople: ReadonlySet<string> = new Set()
   ) {
     for (let at = Math.floor(from / day) * day; at < to; at += day) this.days.set(at, totals());
   }
@@ -122,7 +122,7 @@ export class ConversationAnalytics {
     for (const message of messages) {
       if (!this.inWindow(message.at)) continue;
       const { actor, at, body } = message;
-      const utcDay = Math.floor(at / day) * day, dayTotals = this.days.get(utcDay)!;
+      const utcDay = Math.floor(at / day) * day; const dayTotals = this.days.get(utcDay)!;
       const poster = bucket(this.posters, actor, () => ({
         messages: 0, lastAt: at, channels: new Set<string>(), days: new Map<number, number>()
       }));
@@ -165,7 +165,7 @@ export class ConversationAnalytics {
   result() {
     const daily = [...this.days].map(([at, counts]) => ({ at, ...counts }));
     const total = totals();
-    for (const item of daily) for (const key of Object.keys(total) as (keyof Totals)[]) total[key] += item[key];
+    for (const item of daily) for (const key of Object.keys(total) as Array<keyof Totals>) total[key] += item[key];
     const all: Responses = { requests: 0, seconds: [] };
     for (const data of this.agents.values()) {
       all.requests += data.requests;

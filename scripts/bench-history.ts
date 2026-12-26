@@ -36,7 +36,7 @@ async function poll(reader: Reader, checkpoint: string, previous: boolean) {
     if (turn.id === checkpoint) return pending;
     pending.push(turn);
   }
-  throw Error('Lost checkpoint');
+  throw new Error('Lost checkpoint');
 }
 
 async function measure(client: CodexClient) {
@@ -62,18 +62,18 @@ async function measure(client: CodexClient) {
     for (let i = 0; i < 10; i++) await poll(client, all[0]!.id, previous);
     return (performance.now() - start) / 10;
   };
-  const before: number[] = [], after: number[] = [];
+  const before: number[] = []; const after: number[] = [];
   for (let i = 0; i < 9; i++) {
     if (i % 2) before.push(await sample(true));
     after.push(await sample(false));
     if (!(i % 2)) before.push(await sample(true));
   }
-  const oldMs = median(before), newMs = median(after);
+  const oldMs = median(before); const newMs = median(after);
   console.log(JSON.stringify({ oldMs, newMs, speedup: oldMs / newMs, oldPageBytes: bytes[0], newPageBytes: bytes[1] }, null, 2));
 }
 
 await using home = await temporaryDirectory(join(tmpdir(), 'history-'));
-const cwd = home.path, socket = join(cwd, 's');
+const cwd = home.path; const socket = join(cwd, 's');
 await seed(cwd);
 const server = Bun.spawn(['codex', 'app-server', '--listen', 'unix://' + socket], {
   cwd, env: { PATH: process.env.PATH, HOME: cwd, CODEX_HOME: cwd, TMPDIR: cwd },

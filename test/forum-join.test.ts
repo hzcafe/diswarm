@@ -10,7 +10,7 @@ import { reviewFixture } from './fixtures/forum-review.js';
 
 const settings = { bot:inboxBot, allowAnswers:true, forumQuestionOwners:{ [publisher]:owner }, forumPlanPublishers:[publisher] };
 const goal = 'Match this $(example) and avoid private data';
-const never:Respond = async ()=>{ throw Error('Unexpected turn'); };
+const never:Respond = async ()=>{ throw new Error('Unexpected turn'); };
 const argv = (command:string) => command.split(' ').slice(2);
 
 async function setup(d=discord(), suffix=' with usage', rows:unknown[]=[{text:goal}]) {
@@ -52,9 +52,9 @@ test('the private join check uses the exact published reply, returns no credenti
   const saved = t.saved();
   const rest = t.api(alice);
   const read = rest.get;
-  rest.post = async ()=>{ throw Error('Unexpected write'); };
+  rest.post = async ()=>{ throw new Error('Unexpected write'); };
   rest.get = async (path,options)=>{
-    if (path===Routes.guildActiveThreads(guild) || path.includes('/archived')) throw Error('Unexpected scan');
+    if (path===Routes.guildActiveThreads(guild) || path.includes('/archived')) throw new Error('Unexpected scan');
     return read(path,options);
   };
   t.reads.clear();
@@ -109,7 +109,7 @@ test('host, guild, forum, member, publisher, bridge and worker identity remain e
     await expect(t.launch(alice,t.args.map(a=>a===id ? other : a))).rejects.toThrow();
   }
   for (const more of [['--from',other],['--after',t.neighbor],['--post',t.post],['--join',t.link],['--join='+t.link],['--via',inboxBot],['--publisher',publisher],['--ready']])
-    await expect(t.launch(alice,[...t.work,...more])).rejects.toThrow();
+    {await expect(t.launch(alice,[...t.work,...more])).rejects.toThrow();}
   await expect(t.launch(publisher,['serve','publish','--join',...t.args.slice(1),'--once'])).rejects.toThrow();
   await expect(t.launch(alice,[...t.args,'--publisher='+publisher])).rejects.toThrow('only once');
   expect(t.saved()).toBe(saved);
@@ -138,7 +138,7 @@ test('member-bound controls recheck permissions and reject a linked task before 
   await using t = await setup();
   const open = (channelId:string)=>t.ui.interact(t.button,owner,true,{channelId});
   for (const card of [await open(t.plan),await open(t.task),await t.ui.interact(t.button,other),await t.ui.interact(t.button,owner,false)])
-    expect(card.content).not.toContain('diswarm agent join');
+    {expect(card.content).not.toContain('diswarm agent join');}
   const refresh = t.card.press('Refresh');
   t.beforeRead.set(t.task,()=>{t.ui.access.member=false;});
   expect((await t.ui.interact(refresh)).content).not.toContain(t.link);
@@ -164,9 +164,9 @@ test('an invitation gives separate code, review and text choices but no authorit
     const review = argv(info.commands[2]!.replace('HARNESS','claude').replace('AUTHOR_ID',alice));
     const saved = t.saved();
     for (const id of [publisher,alice,owner,inboxBot])
-      await expect(t.launch(alice,[...edit.map(v=>v===bob ? id : v),...d.repo])).rejects.toThrow();
+      {await expect(t.launch(alice,[...edit.map(v=>v===bob ? id : v),...d.repo])).rejects.toThrow();}
     for (const id of [publisher,bob,owner,inboxBot])
-      await expect(t.launch(bob,[...review.map(v=>v===alice ? id : v),...d.repo])).rejects.toThrow();
+      {await expect(t.launch(bob,[...review.map(v=>v===alice ? id : v),...d.repo])).rejects.toThrow();}
     await expect(t.launch(alice,[...edit.map(v=>v===d.base ? 'a'.repeat(40) : v),...d.repo])).rejects.toThrow('source');
     await expect(t.launch(alice,[...edit,'--repo',d.dir+'/absent'])).rejects.toThrow('local repository');
     await expect(t.launch(bob,[...review,...d.repo,'--project','other'])).rejects.toThrow('source');

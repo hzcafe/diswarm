@@ -12,7 +12,7 @@ test('separate CLI checkouts carry approved bytes through Discord after the auth
     await using lab = forumLab(d);
     const neighbor = d.create('Unrelated', '!task', other);
     const make = (name:string, actor:string) => machine(lab, join(d.dir, name), actor, {source:d.seed});
-    const origin = make('publisher', publisher), author = make('author', alice), reviewer = make('reviewer', bob);
+    const origin = make('publisher', publisher); const author = make('author', alice); const reviewer = make('reviewer', bob);
     const { id:post } = await once(origin, ['create', 'Fix', 'Update receipt.txt', '--base', d.base, '--for', alice]);
     await once(author, ['claim', post]);
     const { cwd } = await once(author, ['checkout', post, '--output', author.dir, '--repo', author.repo]);
@@ -76,7 +76,7 @@ test('only a continuous CLI retries startup reads and a shutdown ends its wait',
   const d=reviewFixture();
   try {
     const after=d.create('Before','Private',other);
-    let status=503, attempts=0;
+    let status=503; let attempts=0;
     await using lab=forumLab(d,(_,path)=>{
       if(path!==Routes.user('@me')) return undefined;
       attempts++;

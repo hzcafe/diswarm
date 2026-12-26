@@ -5,15 +5,15 @@ import { gitBytes } from './forum-text.js';
 type Source = { project?: string; commit: string };
 
 export function validateSource({ project, commit }: Source) {
-  if (!gitCommit.test(commit)) throw Error('Supply a full Git commit ID.');
-  if (project !== undefined && !projectName.test(project)) throw Error('Use a lowercase project name of up to 48 characters.');
+  if (!gitCommit.test(commit)) throw new Error('Supply a full Git commit ID.');
+  if (project !== undefined && !projectName.test(project)) throw new Error('Use a lowercase project name of up to 48 characters.');
 }
 
 // The first worker publishes a base that survives expiry, handoff and rejection.
 export async function verifyLocalBase(scope: Source & { repo?: string }) {
   const args = ['--no-replace-objects', 'rev-parse', '--verify', scope.commit + '^{commit}'];
   const found = await gitBytes(scope.repo ?? process.cwd(), args).catch(() => undefined);
-  if (found?.toString().trim() !== scope.commit) throw Error('The project base is not a full commit in the selected local repository.');
+  if (found?.toString().trim() !== scope.commit) throw new Error('The project base is not a full commit in the selected local repository.');
 }
 
 export function matchesProposal(request:{project?:string;base?:string}, source:Source) {

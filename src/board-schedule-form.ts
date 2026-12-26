@@ -22,36 +22,36 @@ export function scheduleDraft(
   delivery: string,
   now = Date.now()
 ): ScheduleDraft {
-  if (!text.trim() || text.length > 4000) throw Error('Enter a message of 1–4000 characters.');
-  const interval = duration(repeat),
-    delay = duration(first);
+  if (!text.trim() || text.length > 4000) throw new Error('Enter a message of 1–4000 characters.');
+  const interval = duration(repeat);
+    const delay = duration(first);
   if (repeat && (!Number.isFinite(interval) || interval < 60_000 || interval > year))
-    throw Error('Use a repeat interval from 1m to 366d.');
+    {throw new Error('Use a repeat interval from 1m to 366d.');}
   const at = first ? (Number.isFinite(delay) ? now + delay : instant(first)) : now + interval;
   if (!Number.isFinite(at) || at <= now || at > now + year)
-    throw Error('Enter a future time with a UTC offset or a delay such as 30m, within a year.');
-  if (!['', 'board', 'synced'].includes(delivery)) throw Error('Enter board or synced for delivery.');
+    {throw new Error('Enter a future time with a UTC offset or a delay such as 30m, within a year.');}
+  if (!['', 'board', 'synced'].includes(delivery)) throw new Error('Enter board or synced for delivery.');
   const firstSend = { text, at: new Date(at).toISOString(), noSync: delivery !== 'synced' };
   if (!repeat) {
-    if (end) throw Error('Add a repeat interval before choosing an end.');
+    if (end) throw new Error('Add a repeat interval before choosing an end.');
     return firstSend;
   }
   const recurring = { ...firstSend, every: repeat };
   if (!end) return recurring;
   if (/^\d+\s+sends?$/i.test(end)) {
     const count = Number(end.split(/\s/)[0]);
-    if (!Number.isSafeInteger(count) || count < 1) throw Error('Use a positive number of sends.');
+    if (!Number.isSafeInteger(count) || count < 1) throw new Error('Use a positive number of sends.');
     return { ...recurring, times: count };
   }
   if (end.startsWith('for ')) {
     const time = end.slice(4);
     const span = duration(time);
-    if (!(span > 0) || at + span > now + year) throw Error('Enter a repeat duration within a year.');
+    if (!(span > 0) || at + span > now + year) throw new Error('Enter a repeat duration within a year.');
     return { ...recurring, for: time };
   }
   const until = instant(end.replace(/^until /, ''));
   if (!Number.isFinite(until) || until < at || until > now + year)
-    throw Error('Use 3 sends, for 2d, or until a time with a UTC offset.');
+    {throw new Error('Use 3 sends, for 2d, or until a time with a UTC offset.');}
   return { ...recurring, until: new Date(until).toISOString() };
 }
 

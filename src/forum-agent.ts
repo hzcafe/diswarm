@@ -32,7 +32,7 @@ export type RecordView = {
   prerequisiteDecisions?: PrerequisiteDecisions;
   prerequisiteFiles?: ForumMessage[];
   prerequisiteBase?: string | null;
-  guidance?: import('./forum-guidance.js').Guidance[];
+  guidance?: Array<import('./forum-guidance.js').Guidance>;
 };
 export { missing, scanConcurrency };
 
@@ -109,7 +109,7 @@ export class ForumAgent {
   readonly forum: string;
   readonly me: string;
   readonly chatTags: readonly string[];
-  private constructor(private rest: Transport, site: Pick<ForumAgent,'guild'|'forum'|'me'|'chatTags'>, readonly now: () => number, private beforeChange?:()=>Promise<void>) {
+  private constructor(private readonly rest: Transport, site: Pick<ForumAgent,'guild'|'forum'|'me'|'chatTags'>, readonly now: () => number, private readonly beforeChange?:()=>Promise<void>) {
     this.guild = site.guild;
     this.forum = site.forum;
     this.me = site.me;
@@ -174,7 +174,7 @@ export class ForumAgent {
       if (beforeRead) await beforeRead(id);
       try { return await this.discussion(id, known); }
       catch (error) {
-        if (requireHistory && missing(error)) throw Error('Plan review history is unavailable.', { cause:error });
+        if (requireHistory && missing(error)) throw new Error('Plan review history is unavailable.', { cause:error });
         throw error;
       }
     });
@@ -241,34 +241,34 @@ export class ForumAgent {
 
   async adopt(post: string, options: Opening & { version?: string }, check = ordinaryStarter) {
     const { needs = [], version } = options;
-    if (!version) throw Error('Supply --version with starterVersion from show.');
+    if (!version) throw new Error('Supply --version with starterVersion from show.');
     const read = this.snapshot();
     const view = await read(post);
-    if (view.thread.owner_id !== this.me) throw Error('Only the creator can adopt a post.');
+    if (view.thread.owner_id !== this.me) throw new Error('Only the creator can adopt a post.');
     check(view);
     const content = taskHeader(options, this.me) + starterLine(version);
     if (matchesAdoption(view, content)) return summary(view);
-    if (view.task.state !== 'discussion') throw Error('This post is already a task.');
-    if (needs.some(id => compareIds(id, post) >= 0)) throw Error('Choose older task posts as prerequisites.');
-    if (!await validNeeds(post, needs, id => read(id))) throw Error('Choose eligible prerequisites without cycles.');
+    if (view.task.state !== 'discussion') throw new Error('This post is already a task.');
+    if (needs.some(id => compareIds(id, post) >= 0)) throw new Error('Choose older task posts as prerequisites.');
+    if (!await validNeeds(post, needs, id => read(id))) throw new Error('Choose eligible prerequisites without cycles.');
     return this.change(post, content, { expected: post, owner: this.me, check: fresh => {
       check(fresh);
-      if (starterVersion(fresh) !== version) throw Error('The starter changed. Check the post again.');
+      if (starterVersion(fresh) !== version) throw new Error('The starter changed. Check the post again.');
     } });
   }
 
   async changeNeeds(post: string, needs: string[], expected?: string) {
     const read = this.snapshot();
     const view = await read(post);
-    if (view.thread.owner_id !== this.me) throw Error('Only the creator can change prerequisites.');
+    if (view.thread.owner_id !== this.me) throw new Error('Only the creator can change prerequisites.');
     const content = '!needs ' + (needs.map(id => '<#' + id + '>').join(' ') || 'none');
     if (expected && expected !== view.task.revision) {
-      if (!matchesEdit(view, expected, content)) throw Error('The task changed. Check its current prerequisites.');
+      if (!matchesEdit(view, expected, content)) throw new Error('The task changed. Check its current prerequisites.');
       return summary(view);
     }
     if (!control(view.task, view.thread, { actor: this.me, bot: true, content, now:this.now(), ready: true }))
-      throw Error('Changing prerequisites is unavailable for this task.');
-    if (!await validNeeds(post, needs, id => read(id))) throw Error('Use tasks that are not cancelled and do not form a cycle.');
+      {throw new Error('Changing prerequisites is unavailable for this task.');}
+    if (!await validNeeds(post, needs, id => read(id))) throw new Error('Use tasks that are not cancelled and do not form a cycle.');
     return this.change(post, content, { expected: view.task.revision, owner: this.me });
   }
 
@@ -278,9 +278,9 @@ export class ForumAgent {
   }
 
   async post(id: string, text: string, file?: string, request?: string) {
-    if (controlText(text) || isNote(text)) throw Error('Use a task command for the first line of this reply.');
+    if (controlText(text) || isNote(text)) throw new Error('Use a task command for the first line of this reply.');
     if (request !== undefined && (!file || !/^[A-Za-z0-9_.-]{1,128}$/.test(request)))
-      throw Error('Use --request KEY with --file PATH.');
+      {throw new Error('Use --request KEY with --file PATH.');}
     const body = messageBody(text);
     await this.starter(id);
     const upload = file ? await readUpload(file) : undefined;
@@ -295,7 +295,7 @@ export class ForumAgent {
   }
 
   async answer(post: string, input: string, text: string, check?: Check) {
-    if (controlText(text) || isNote(text)) throw Error('Use a task command for the first line of this reply.');
+    if (controlText(text) || isNote(text)) throw new Error('Use a task command for the first line of this reply.');
     const target = discordId(input);
     const version = typeof check === 'string' ? check : undefined;
     const read = async () => {
@@ -326,7 +326,7 @@ export class ForumAgent {
     if (this.beforeChange && content!=='!release') await this.beforeChange();
     const {thread, task, readyAfter} = view;
     if (!control(task, thread, { actor: this.me, bot: true, content, now:this.now(), ready: readyAfter !== null }))
-      throw Error('Task control unavailable for this agent or task state.');
+      {throw new Error('Task control unavailable for this agent or task state.');}
     const payload = changePayload(id,task,content,proof);
     const sent = await this.rest.post(Routes.channelMessages(id),payload).then(
       reply => ({ id: postReceipt.parse(reply).id }), (error: unknown) => ({ error }));

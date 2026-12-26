@@ -7,8 +7,8 @@ import { ForumAgent } from '../src/forum-agent.js';
 import { messageSchema, type Transport } from '../src/forum-api.js';
 import { forumCommand } from '../src/forum-cli.js';
 
-const guild = '100000000000000001', forum = '100000000000000002', bot = '100000000000000003', owner = '100000000000000004';
-const post = '200000000000000000', content = 'The preview is ready.';
+const guild = '100000000000000001'; const forum = '100000000000000002'; const bot = '100000000000000003'; const owner = '100000000000000004';
+const post = '200000000000000000'; const content = 'The preview is ready.';
 const body = { content, allowed_mentions: { parse: [], replied_user: false } };
 const mode = Bun.argv[3] ?? 'post';
 assert(mode === 'post' || mode === 'answer', 'Choose post or answer');
@@ -39,10 +39,10 @@ function fixture(replies: number) {
       if (route === Routes.channel(forum)) return { id: forum, guild_id: guild, type: ChannelType.GuildForum };
       if (route === Routes.user('@me')) return { id: bot, bot: true };
       if (route === Routes.currentApplication()) return { id: bot, flags: ApplicationFlags.GatewayMessageContentLimited };
-      if (route === Routes.channel(post)) return {
+      if (route === Routes.channel(post)) {return {
         id: post, name: 'Preview', type: ChannelType.PublicThread, guild_id: guild, parent_id: forum, owner_id: owner,
         last_message_id: messages.at(-1)!.id, message_count: replies
-      };
+      };}
       if (route === Routes.channelMessage(post, post)) {
         stats.messagesRead++;
         return messages[0];
@@ -91,14 +91,14 @@ async function run(replies: number, replay: boolean) {
 
 async function compare(replies: number) {
   type Sample = Awaited<ReturnType<typeof run>>;
-  const before: Sample[] = [], after: Sample[] = [];
+  const before: Sample[] = []; const after: Sample[] = [];
   for (let i = 0; i < 7; i++) {
     if (i % 2 === 0) before.push(await run(replies, true));
     after.push(await run(replies, false));
     if (i % 2 !== 0) before.push(await run(replies, true));
   }
   const median = (samples: Sample[]) => samples.toSorted((a, b) => a.ms - b.ms)[3]!;
-  const replay = median(before), command = median(after);
+  const replay = median(before); const command = median(after);
   console.log(JSON.stringify({ mode, replies, delayMs, replay, command, speedup: replay.ms / command.ms }));
 }
 

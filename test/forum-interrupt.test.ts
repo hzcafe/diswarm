@@ -11,7 +11,7 @@ import { reviewFixture } from './fixtures/forum-review.js';
 const listen = (post: string) => ['listen', 'codex', '--post', post, '--from', owner, '--from', other];
 const quote = (message_id: string) => ({ message_reference: { message_id } });
 const empty = { me: alice, harness: 'codex', receipts: [] };
-const unexpected: Respond = async () => { throw Error('Unexpected model turn'); };
+const unexpected: Respond = async () => { throw new Error('Unexpected model turn'); };
 
 test('the author and creator can stop a specific pending chat input without closing the conversation', async () => {
   const d = discord();
@@ -30,7 +30,7 @@ test('the author and creator can stop a specific pending chat input without clos
   d.send(post, owner, '!stop', { ...quote(current.id), edited_timestamp: 'late' });
   d.send(post, owner, '!stop', { ...quote(current.id), webhook_id: other });
   for (const invalid of [{ channel_id: other }, { guild_id: other }, { type: 1 }])
-    d.send(post, owner, '!stop', { message_reference: { ...ref, ...invalid } });
+    {d.send(post, owner, '!stop', { message_reference: { ...ref, ...invalid } });}
   const result = await forumCommand(await d.open(alice), listen(post), async (_, text) => {
     expect(text).toContain('First question\nAssistant — First answer');
     expect(text).toContain('Keep this');
@@ -63,12 +63,12 @@ test('a stop arriving at delivery suppresses the late answer and a fresh process
 });
 
 test('the model finishing during a pending stop check cannot overtake the result of that read', async () => {
-  const d = discord(), api = d.api(alice);
+  const d = discord(); const api = d.api(alice);
   const post = d.create('Chat', 'Cancel me');
   const read = api.get;
   const checking = Promise.withResolvers<void>();
   const resume = Promise.withResolvers<void>();
-  let active = false, pending = false, overlaps = 0;
+  let active = false; let pending = false; let overlaps = 0;
   api.get = async (path, opts) => {
     if (pending) overlaps++;
     if (active && path === Routes.channelMessages(post)) {
@@ -99,7 +99,7 @@ test('local shutdown prevents inference, suppresses late replies, and interrupts
   const worker = await d.open(alice);
   const stop = new AbortController();
   const result = forumCommand(worker, listen(post), async (_, _text, signal) => {
-    stop.abort(Error('Shutdown'));
+    stop.abort(new Error('Shutdown'));
     expect(signal?.aborted).toBe(true);
     return 'Late answer';
   }, stop.signal);
@@ -134,7 +134,7 @@ test('a running review aborts on lost access, discards a late result and can be 
   const result = forumCommand(await d.open(bob), args, async (_, _prompt, signal) => {
     d.beforeRead.set(d.post, () => {
       checks++;
-      throw Object.assign(Error('Access revoked'), { status: 403 });
+      throw Object.assign(new Error('Access revoked'), { status: 403 });
     });
     await new Promise<void>(resolve => signal?.addEventListener('abort', () => resolve(), { once: true }));
     return 'APPROVE\nToo late';

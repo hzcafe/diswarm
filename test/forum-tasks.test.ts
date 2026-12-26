@@ -106,7 +106,7 @@ test('resume requires a private preview, survives a restart and lost reply, and 
   }
   await using ui = phone(d, config);
   const send = ui.rest.post;
-  ui.rest.post = async (...args) => { await send(...args); throw Error('Lost response'); };
+  ui.rest.post = async (...args) => { await send(...args); throw new Error('Lost response'); };
   const [one, two] = await Promise.all([ui.interact(confirm), ui.interact(confirm)]);
   expect(rows).toHaveLength(3);
   const message = rows.at(-1)!;
@@ -230,7 +230,7 @@ test('lost access clears old links, missing posts mark partial results and publi
   expect(revoked.content).toContain('unavailable');
   expect(revoked.buttons).toEqual([]);
   ui.access.bot = true;
-  d.beforeRead.set(post, () => { throw Object.assign(Error('Gone'), { status: 404 }); });
+  d.beforeRead.set(post, () => { throw Object.assign(new Error('Gone'), { status: 404 }); });
   const partial = await ui.interact('tasks');
   expect(partial.content).toContain('could not be checked');
   expect(partial.content).not.toContain('Hidden');

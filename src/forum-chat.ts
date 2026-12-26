@@ -73,7 +73,7 @@ function select(questions: Map<string, Turn>, target?: string) {
     if (stopped) continue;
     history.push(input);
     if (target ? input.id === target : !answers.length)
-      return { input, history, digest: sha256Json(history.map(attachmentVersion)) };
+      {return { input, history, digest: sha256Json(history.map(attachmentVersion)) };}
     history.push(...answers);
   }
   return undefined;

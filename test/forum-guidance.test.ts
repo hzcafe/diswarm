@@ -60,7 +60,7 @@ test('an opt-in operator previews and edits a public note. A lost response and a
       token = updated.press('Post guidance');
       expect(t.snapshot()).toBe(before);
       const send = ui.rest.post;
-      ui.rest.post = async (...args) => { await send(...args); throw Error('Lost response'); };
+      ui.rest.post = async (...args) => { await send(...args); throw new Error('Lost response'); };
       expect((await ui.interact(token)).content).toContain('Guidance recorded');
     }
     const saved = t.snapshot();
@@ -128,7 +128,7 @@ test('competing previews keep the first note and reject an old draft. Replays ar
 
 test('only verified notes from before the claim reach a worker, with no effect on a sibling or current lease',async () => {
   await using t = await setup();
-  const task = t.id('Decide'), sibling = t.id('Report');
+  const task = t.id('Decide'); const sibling = t.id('Report');
   const grant = { member:owner,bot:inboxBot,release:t.release };
   const body = guidanceBody(grant,task,'FORGED');
   const message_reference = { message_id:task };
@@ -234,7 +234,7 @@ test('loss of guidance after submission prevents a review under a different brie
     await forumCommand(await t.open(alice),[...t.author,'--request','one'],async () => patch('aqua'));
     const messages = t.posts.get(t.task)!.messages;
     messages.splice(messages.findIndex(m=>m.content.startsWith('!plan-guide')),1);
-    await expect(forumCommand(await t.open(bob),t.reviewer,async () => { throw Error('Unexpected review'); }))
+    await expect(forumCommand(await t.open(bob),t.reviewer,async () => { throw new Error('Unexpected review'); }))
       .rejects.toThrow('guidance differs');
     expect((await t.run(bob,'show',t.task)).state).toBe('review');
   } finally { d.cleanup(); }
@@ -273,7 +273,7 @@ test('a plain-language plan carries the opt-in through drafting, confirmation an
   const preview = await ui.interact('plan');
   expect(preview.content).toContain('guidance');
   await ui.interact(preview.press('Confirm publication'));
-  await forumCommand(actor,args,async () => { throw Error('Unexpected draft'); });
+  await forumCommand(actor,args,async () => { throw new Error('Unexpected draft'); });
   await note(ui,1,'Use the phrase Welcome back.');
   const answer = await forumCommand(await d.open(alice),['serve','work','claude',...common,
     '--publisher',publisher,'--text','--limit','1'],async (_,prompt) => {

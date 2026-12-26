@@ -10,7 +10,7 @@ export interface ReactionChange extends Reaction { on: boolean }
 export interface ReactionGroup { emoji:string; count:number; me:boolean; by:string[] }
 
 export class BoardReactions {
-  constructor(private store:Store, private forum:string) {
+  constructor(private readonly store:Store, private readonly forum:string) {
     store.db.exec(`CREATE TABLE IF NOT EXISTS board_reactions (
       forum TEXT NOT NULL, root TEXT NOT NULL, entry INTEGER NOT NULL, emoji TEXT NOT NULL, member TEXT NOT NULL,
       kind TEXT NOT NULL, copy TEXT NOT NULL, since INTEGER NOT NULL, PRIMARY KEY(forum,root,entry,emoji,member,kind,copy));
@@ -31,7 +31,7 @@ export class BoardReactions {
       'SELECT emoji,member,kind,copy FROM board_reactions WHERE forum=? AND root=? AND entry=? AND copy=?').all(this.forum,id,entry,message);
   }
   groups(id:string,entry:number,actor:string,currentPost?:{channel:string;boundary:string;after:number}): ReactionGroup[] {
-    const args:(string|number)[]=[this.forum,id,entry];
+    const args:Array<string|number>=[this.forum,id,entry];
     let audience='';
     if (currentPost) {
       // A root can acquire another Discord copy when a post is replaced. Its old audience does not transfer.
@@ -41,7 +41,7 @@ export class BoardReactions {
           AND json_extract(e.fact,'$.source.channel')=? AND json_extract(e.fact,'$.source.message')=r.copy))))`;
       args.push(currentPost.after,currentPost.boundary,currentPost.boundary,currentPost.channel,currentPost.channel);
     }
-    const rows=this.store.db.query<{emoji:string;member:string},(string|number)[]>(`SELECT emoji,member FROM board_reactions r
+    const rows=this.store.db.query<{emoji:string;member:string},Array<string|number>>(`SELECT emoji,member FROM board_reactions r
       WHERE forum=? AND root=? AND entry=? ${audience} GROUP BY emoji,member ORDER BY MIN(since),emoji,member`).all(...args);
     const groups=new Map<string,ReactionGroup>();
     for (const {emoji,member} of rows) {

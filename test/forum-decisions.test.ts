@@ -32,7 +32,7 @@ async function find(ui: Phone, query: string) {
 }
 
 test('a fresh worker and the private Inbox find the same accepted answer outside the first page', async () => {
-  const d = discord(), t = task(d);
+  const d = discord(); const t = task(d);
   const { ask, reply } = t.decide('Which frame?', 'On the first\n  frame');
   const late = d.send(t.post, owner, '!clarify First frame alternate', ref(ask.id));
   for (let i = 0; i < 7; i++) t.decide('Where?', 'Elsewhere ' + i);
@@ -61,8 +61,8 @@ test('a fresh worker and the private Inbox find the same accepted answer outside
 });
 
 test('a worker pages by reply across later arrivals and scopes history reads before scanning', async () => {
-  const d = discord(), t = task(d), another = task(d, 'Another GIF'), foreign = task(d, 'Unrelated GIF', other);
-  const a = t.decide('Version?', 'Blue'), b = another.decide('Protocol?', 'V3'), c = t.decide('Where?', 'CDN');
+  const d = discord(); const t = task(d); const another = task(d, 'Another GIF'); const foreign = task(d, 'Unrelated GIF', other);
+  const a = t.decide('Version?', 'Blue'); const b = another.decide('Protocol?', 'V3'); const c = t.decide('Where?', 'CDN');
   foreign.decide('Secret?', 'Never');
   d.reads.clear();
   const first = await d.run(bob, 'decisions', 'gif', '--from', owner, '--by', owner, '--limit', '2');
@@ -78,7 +78,7 @@ test('a worker pages by reply across later arrivals and scopes history reads bef
   expect(d.reads.size).toBe(0);
   expect((await d.run(bob, 'decisions', 'gif', '--post', another.post)).items.map(r => r.id)).toEqual([b.reply.id]);
   expect(d.reads).toEqual(new Set([another.post]));
-  d.beforeRead.set(another.post, () => { throw Object.assign(Error('History denied'), { status: 403 }); });
+  d.beforeRead.set(another.post, () => { throw Object.assign(new Error('History denied'), { status: 403 }); });
   const partial = await d.run(bob, 'decisions', 'gif', '--from', owner);
   expect(partial.unavailable).toEqual([another.post]);
   expect(partial.items).toHaveLength(3);
@@ -86,7 +86,7 @@ test('a worker pages by reply across later arrivals and scopes history reads bef
 });
 
 test('invalid search scopes and cursors leave the worker idle', async () => {
-  const d = discord(), t = task(d);
+  const d = discord(); const t = task(d);
   for (const args of [[' '], ['x'.repeat(121)], ['x', '--before', '0'], ['x', '--post', 'wrong'],
     ['x', '--from', 'name'], ['x', '--by', 'name'], ['x', '--limit', '101'], ['x', '--after', t.post],
     ['x', '--post', t.post, '--post', owner], ['x', '--before', owner, '--before', other]]) {
@@ -96,7 +96,7 @@ test('invalid search scopes and cursors leave the worker idle', async () => {
 });
 
 test('fresh searches follow edits and deletion, suppress stale evidence and exclude outstanding questions', async () => {
-  const d = discord(), t = task(d);
+  const d = discord(); const t = task(d);
   const source = d.send(t.post, owner, 'Original private example');
   const q = await d.run(alice, 'block', t.post, 'Which image?', '--source', source.id);
   d.send(t.post, other, '!clarify Spoof', ref(q.revision));
@@ -128,7 +128,7 @@ test('fresh searches follow edits and deletion, suppress stale evidence and excl
 test('private search survives restart, pages without leaking text in IDs and rechecks access on each action', async () => {
   await using temp = await temporaryDirectory(join(tmpdir(), 'diswarm-search-'));
   const path = join(temp.path, 'inbox.sqlite');
-  const d = discord(), t = task(d);
+  const d = discord(); const t = task(d);
   for (let i = 0; i < 8; i++) t.decide('Verify the export', 'Receipt ' + i);
   const unrelated = task(d, 'Unrelated', other);
   unrelated.decide('Verify', 'Private');
@@ -205,9 +205,9 @@ test('delegated search distinguishes the trusted creator, answering member, rela
 });
 
 test('private search accepts literal Unicode, shows late matches, escapes mentions and stays within Discord limits', async () => {
-  const d = discord(), t = task(d, '⭐'.repeat(90));
+  const d = discord(); const t = task(d, '⭐'.repeat(90));
   for (let i = 0; i < 8; i++)
-    t.decide('⭐'.repeat(200) + ' Café [v2] @everyone', '*'.repeat(220) + ' posted <@' + other + '> @everyone');
+    {t.decide('⭐'.repeat(200) + ' Café [v2] @everyone', '*'.repeat(220) + ' posted <@' + other + '> @everyone');}
   await using ui = phone(d, settings);
   const first = await find(ui, 'CAFE\u0301  [v2]');
   expect(first.content).toContain('8 answered');
@@ -229,12 +229,12 @@ test('private search accepts literal Unicode, shows late matches, escapes mentio
   const open = first.press('Find answer');
   const modal = (await ui.interact(open)).modal!;
   for (const page of [await ui.interact(open, other), await ui.interact(open, owner, false), await ui.interact(modal, owner, false, 'café')])
-    expect(page.flags).toBe(MessageFlags.Ephemeral);
+    {expect(page.flags).toBe(MessageFlags.Ephemeral);}
   expect((await ui.interact(modal, owner, true, ' ')).press('Find answer')).toBe(open);
 });
 
 test('an archived decision at the end of a 900-answer history takes one filtered scan from the phone', async () => {
-  const d = discord(), subjects = new Set<string>();
+  const d = discord(); const subjects = new Set<string>();
   for (let i = 0; i < 180; i++) {
     const t = task(d, 'Task ' + i);
     subjects.add(t.post);

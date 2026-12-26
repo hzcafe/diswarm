@@ -14,14 +14,14 @@ const cfg = { ...config, allowedUserIds: [alice, bob], boardOperatorUserIds: [al
 async function until(check: () => Promise<boolean>) {
   const end = performance.now() + 3000;
   while (!(await check())) {
-    if (performance.now() > end) throw Error('Timed out awaiting state');
+    if (performance.now() > end) throw new Error('Timed out awaiting state');
     await Bun.sleep(5);
   }
 }
 
 test('host counts physical waits, each operator sees only currently readable held agents, restart resets load', async () => {
-  const f = fixture(undefined, cfg),
-    key = join(f.dir, 'worker.key');
+  const f = fixture(undefined, cfg);
+    const key = join(f.dir, 'worker.key');
   const phone = (owner: string) =>
     chatDevice((i) => (new DiscordAdapter(cfg, f.store, f.board) as any).interact(i), cfg.guildId, forum, forum, owner);
   try {
@@ -31,9 +31,9 @@ test('host counts physical waits, each operator sees only currently readable hel
       [1, 2].map(() => f.run('chat-wait', '0', '--wait-seconds', '5', '--credential-file', key))
     );
     await until(async () => (await f.run('health')).host.waits === 2);
-    const raw = await f.run('health'),
-      mine = await f.run('health', alice),
-      other = await f.run('health', bob);
+    const raw = await f.run('health');
+      const mine = await f.run('health', alice);
+      const other = await f.run('health', bob);
     expect(raw).toMatchObject({
       ready: true,
       registryReadable: true,
@@ -76,9 +76,9 @@ test('host counts physical waits, each operator sees only currently readable hel
 
 test('report queue removes expired and disconnected requests, counts a slow read and drains on close', async () => {
   using clock = spyOn(performance, 'now').mockReturnValue(0);
-  const queue = new BoardReportQueue(2, 30, 10),
-    hold = Promise.withResolvers<void>(),
-    abort = new AbortController();
+  const queue = new BoardReportQueue(2, 30, 10);
+    const hold = Promise.withResolvers<void>();
+    const abort = new AbortController();
   const calls: string[] = [];
   const active = queue.run(async () => {
     calls.push('first');
@@ -95,7 +95,7 @@ test('report queue removes expired and disconnected requests, counts a slow read
     })
     .catch((e) => e);
   await expect(queue.run(async () => {})).rejects.toBeInstanceOf(BoardBusy);
-  abort.abort(Error('caller disconnected'));
+  abort.abort(new Error('caller disconnected'));
   expect((await cancelled).message).toBe('caller disconnected');
   expect(queue.status()).toMatchObject({ active: 1, queued: 1, shed: 1 });
   expect(await expired).toBeInstanceOf(BoardBusy);
@@ -110,8 +110,8 @@ test('report queue removes expired and disconnected requests, counts a slow read
   expect(calls).toEqual(['first', 'last']);
   expect(queue.status()).toMatchObject({ active: 0, queued: 0, completed: 2, slow: 1, shed: 2 });
   const second = Promise.withResolvers<void>();
-  const running = queue.run(() => second.promise),
-    waiting = queue.run(async () => {}).catch((e) => e);
+  const running = queue.run(() => second.promise);
+    const waiting = queue.run(async () => {}).catch((e) => e);
   const closing = queue.close();
   expect((await waiting).message).toContain('closing');
   second.resolve();
@@ -121,8 +121,8 @@ test('report queue removes expired and disconnected requests, counts a slow read
 
 test('an execution deadline cancels active work and the next report runs once cleanup finishes', async () => {
   using clock = spyOn(performance, 'now').mockReturnValue(0);
-  const queue = new BoardReportQueue(2, 1000, 5, 20),
-    release = Promise.withResolvers<void>();
+  const queue = new BoardReportQueue(2, 1000, 5, 20);
+    const release = Promise.withResolvers<void>();
   const active = queue
     .run(async (signal) => {
       await new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve(), { once: true }));
@@ -143,9 +143,9 @@ test('an execution deadline cancels active work and the next report runs once cl
 });
 
 test('a full analytics queue returns a retryable socket response and service health stays usable', async () => {
-  const f = fixture(undefined, cfg),
-    queue = f.board.analytics.queue,
-    hold = Promise.withResolvers<void>();
+  const f = fixture(undefined, cfg);
+    const queue = f.board.analytics.queue;
+    const hold = Promise.withResolvers<void>();
   const active = queue.run(() => hold.promise);
   const waiting = Array.from({ length: queue.status().capacity }, () => queue.run(async () => {}));
   try {
@@ -169,11 +169,11 @@ test('a full analytics queue returns a retryable socket response and service hea
 });
 
 test('host sees named Board queue contention without exposing a private Board through the Discord view', async () => {
-  const f = fixture(undefined, cfg),
-    spaces = f.board.spaces!,
-    who = { member: alice };
-  const entered = Promise.withResolvers<void>(),
-    release = Promise.withResolvers<void>();
+  const f = fixture(undefined, cfg);
+    const spaces = f.board.spaces!;
+    const who = { member: alice };
+  const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
   try {
     await spaces.create(who, 'team');
     await spaces.channel(who, 'team', 'review', false, 'channel');
@@ -202,12 +202,12 @@ test('host sees named Board queue contention without exposing a private Board th
 });
 
 test('native uploads are measured while admitted bytes wait on the named Board', async () => {
-  const f = fixture(undefined, cfg),
-    spaces = f.board.spaces!,
-    member = { member: alice },
-    key = join(f.dir, 'writer.key');
-  const entered = Promise.withResolvers<void>(),
-    release = Promise.withResolvers<void>();
+  const f = fixture(undefined, cfg);
+    const spaces = f.board.spaces!;
+    const member = { member: alice };
+    const key = join(f.dir, 'writer.key');
+  const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
   try {
     const { agent } = await f.run('pair', alice, 'uploader', '--credential-file', key);
     const { id } = await spaces.create(member, 'evidence');
@@ -265,13 +265,13 @@ test('the socket stays up during registry failure, readiness fails and recovers 
 });
 
 test('resource probe distinguishes memory, an absent WAL and a closed file registry', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'dx-health-')),
-    health = new BoardHealth(),
-    memory = new Database(':memory:'),
-    file = new Database(join(dir, 'registry.sqlite'), { create: true });
+  const dir = await mkdtemp(join(tmpdir(), 'dx-health-'));
+    const health = new BoardHealth();
+    const memory = new Database(':memory:');
+    const file = new Database(join(dir, 'registry.sqlite'), { create: true });
   try {
     for (const db of [memory, file])
-      db.exec('CREATE TABLE meta(key TEXT);CREATE TABLE board_events(seq INTEGER);CREATE TABLE board_tasks(id TEXT)');
+      {db.exec('CREATE TABLE meta(key TEXT);CREATE TABLE board_events(seq INTEGER);CREATE TABLE board_tasks(id TEXT)');}
     expect(await health.resources(memory)).toMatchObject({
       registryReadable: true,
       storage: { kind: 'memory', databaseBytes: null, walBytes: null, freeBytes: null }
@@ -284,7 +284,7 @@ test('resource probe distinguishes memory, an absent WAL and a closed file regis
     expect((await health.resources(file)).registryReadable).toBe(false);
     await expect(
       health.during('uploads', async () => {
-        throw Error('cancelled transfer');
+        throw new Error('cancelled transfer');
       })
     ).rejects.toThrow();
     expect(health.hostLoad().uploads).toBe(0);

@@ -25,8 +25,8 @@ async function payload(request: Request) {
 export function forumLab(d: Fixture, failure?:(actor:string,path:string)=>number|undefined) {
   const accounts = new Map<string, {actor:string; reads:Set<string>}>();
   const directories = new Map<string, number>();
-  const downloads: { actor: string; post: string; file: string }[] = [];
-  const writes: { actor: string; path: string; id: string; command: string }[] = [];
+  const downloads: Array<{ actor: string; post: string; file: string }> = [];
+  const writes: Array<{ actor: string; path: string; id: string; command: string }> = [];
   const faults = new Map<string, string>();
   const errors: Error[] = [];
   const corrupt = new Set<string>();
@@ -58,7 +58,7 @@ export function forumLab(d: Fixture, failure?:(actor:string,path:string)=>number
         try { return Response.json(await api.get(path, { query: url.searchParams })); }
         catch (error) {
           if (error instanceof Error && 'status' in error && error.status === 404)
-            return Response.json({code:10008, message:'Unknown message'}, {status:404});
+            {return Response.json({code:10008, message:'Unknown message'}, {status:404});}
           throw error;
         }
       }
@@ -102,7 +102,7 @@ function launch(dir: string, env: Record<string, string | undefined>, args: stri
 
 export function machine(lab: ReturnType<typeof forumLab>, dir:string, actor:string, {source,native}: {source:string; native?:boolean}): Machine {
   mkdirSync(dir);
-  const repo = join(dir,'repo'), file = join(dir,'bot');
+  const repo = join(dir,'repo'); const file = join(dir,'bot');
   git(dir,'clone','-q','--no-local','--',source,repo);
   git(repo,'remote','remove','origin');
   assert.equal(git(repo,'remote').length,0);

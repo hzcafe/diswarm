@@ -19,7 +19,7 @@ async function setup() {
   const { plan, release } = await forumCommand(await d.open(publisher),['publish',...route]) as { plan:string; release:string };
   const gate = d.posts.get(plan)!;
   const id = (title:string) => [...d.posts.values()].find(p => p.thread.name === title)!.thread.id;
-  const first = id('First'), second = id('Second'), third = id('Third');
+  const first = id('First'); const second = id('Second'); const third = id('Third');
   const snapshot = () => JSON.stringify([...d.posts.values()]);
   const show = (channelId = source, control = 'plan') => ui.interact(control,owner,true,{channelId});
   const preview = async (channel = source) => show(channel,(await show(channel)).press('Stop plan'));
@@ -55,7 +55,7 @@ test('the operator can preview, back out and stop from the proposal, release and
   t.ui.rest.post = async (...input) => {
     writes++;
     await post(...input);
-    throw Error('Discord response lost');
+    throw new Error('Discord response lost');
   };
   const pages = await Promise.all([t.show(t.source,confirm),t.show(t.source,confirm),t.show(t.second,duplicate)]);
   expect(writes).toBe(1);
@@ -168,8 +168,8 @@ test('a session binding arriving during the last release check prevents the publ
   const before = t.snapshot();
   let checks = 0;
   t.beforeRead.set(t.plan,() => {
-    if (++checks === 3) t.ui.store.saveBinding({ threadId:'concurrent', parentThreadId:null, channelId:t.first,
-      label:'local', cwd:'/', initialTurnId:null, checkpoint:null });
+    if (++checks === 3) {t.ui.store.saveBinding({ threadId:'concurrent', parentThreadId:null, channelId:t.first,
+      label:'local', cwd:'/', initialTurnId:null, checkpoint:null });}
   });
   const denied = await t.show(t.source,token);
   expect(checks).toBe(3);

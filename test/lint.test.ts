@@ -11,7 +11,7 @@ test('lint findings equal the recorded baseline, which only goes down', async ()
 
 test('updating the lint baseline reports each increase and records fixes after a retry', async () => {
   await using dir = await temporaryDirectory(join(tmpdir(), 'diswarm-lint-test-'));
-  const path = join(dir.path, 'baseline.json'), baseline = { complexity: 3, assertions: 1 };
+  const path = join(dir.path, 'baseline.json'); const baseline = { complexity: 3, assertions: 1 };
   await Bun.write(path, JSON.stringify(baseline));
   await expect(updateBaseline(path, { complexity: 1, assertions: 2, casts: 1 }))
     .rejects.toThrow('assertions: 1 → 2\ncasts: 0 → 1');

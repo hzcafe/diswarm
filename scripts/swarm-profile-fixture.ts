@@ -23,12 +23,12 @@ export const profilePhone = (
   chatDevice(
     async (input) => {
       if ((input.isButton() || input.isModalSubmit()) && input.customId.startsWith('dx:profile:'))
-        return interactProfile(input, board(), fetchPicture);
+        {return interactProfile(input, board(), fetchPicture);}
       if (
         (input.isButton() && input.customId.startsWith('dx:search:')) ||
         (input.isChatInputCommand() && input.options.getSubcommand() === 'directory')
       )
-        return interactSearch(input, board());
+        {return interactSearch(input, board());}
       return interactSpaces(input, board(), config);
     },
     config.guildId,
@@ -70,14 +70,14 @@ export async function verifyForumProfiles(
   rest: REST
 ) {
   assert(proof.protocol);
-  const founder = { member: owner },
-    spaces = board.spaces!,
-    target = 'agent:' + proof.agent,
-    key = join(config.stateDir, 'replacement-agent.key'),
-    hidden = 'private/profile-notes';
+  const founder = { member: owner };
+    const spaces = board.spaces!;
+    const target = 'agent:' + proof.agent;
+    const key = join(config.stateDir, 'replacement-agent.key');
+    const hidden = 'private/profile-notes';
   const worker = credentialCommands(boardCommands(config.stateDir), key);
-  const guest = profilePhone(() => board, config, proof.channel, viewer),
-    admin = profilePhone(() => board, config, proof.channel, owner);
+  const guest = profilePhone(() => board, config, proof.channel, viewer);
+    const admin = profilePhone(() => board, config, proof.channel, owner);
   const access = await spaces.grant(founder, proof.board, proof.path, target, 'writer', 'profile-patch');
   await spaces.channel(founder, proof.board, hidden, true, 'profile-notes');
   const secret = await spaces.grant(founder, proof.board, hidden, target, 'writer', 'profile-notes-grant');

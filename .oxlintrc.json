@@ -12,7 +12,14 @@
   },
   "rules": {
     "import/no-cycle": "error",
-    "typescript/ban-ts-comment": "error",
+    "typescript/ban-ts-comment": [
+      "error",
+      {
+        "ts-ignore": true,
+        "ts-nocheck": true,
+        "ts-expect-error": true
+      }
+    ],
     "typescript/no-explicit-any": "error",
     "typescript/no-non-null-assertion": "error",
     "typescript/consistent-type-assertions": [
@@ -66,19 +73,91 @@
         "max": 3
       }
     ],
-    "eslint/no-control-regex": "off"
+    "eslint/no-control-regex": "off",
+    "import/no-default-export": "error",
+    "import/no-mutable-exports": "error",
+    "typescript/no-namespace": "error",
+    "typescript/consistent-type-exports": "error",
+    "eslint/no-var": "error",
+    "eslint/prefer-const": "error",
+    "eslint/one-var": [
+      "error",
+      "never"
+    ],
+    "eslint/no-use-before-define": [
+      "error",
+      {
+        "functions": false,
+        "classes": false,
+        "typedefs": false
+      }
+    ],
+    "eslint/eqeqeq": [
+      "error",
+      "always",
+      {
+        "null": "ignore"
+      }
+    ],
+    "eslint/no-array-constructor": "error",
+    "eslint/no-object-constructor": "error",
+    "eslint/no-new-wrappers": "error",
+    "eslint/no-multi-str": "error",
+    "typescript/no-wrapper-object-types": "error",
+    "typescript/array-type": [
+      "error",
+      {
+        "default": "array-simple"
+      }
+    ],
+    "eslint/no-eval": "error",
+    "eslint/no-new-func": "error",
+    "typescript/no-implied-eval": "error",
+    "eslint/no-debugger": "error",
+    "eslint/no-extend-native": "error",
+    "eslint/prefer-rest-params": "error",
+    "eslint/prefer-spread": "error",
+    "eslint/guard-for-in": "error",
+    "typescript/no-for-in-array": "error",
+    "eslint/curly": [
+      "error",
+      "multi-line"
+    ],
+    "eslint/default-case": "error",
+    "eslint/default-case-last": "error",
+    "unicorn/throw-new-error": "error",
+    "typescript/only-throw-error": "error",
+    "typescript/prefer-promise-reject-errors": "error",
+    "typescript/explicit-member-accessibility": [
+      "error",
+      {
+        "accessibility": "no-public"
+      }
+    ],
+    "typescript/prefer-readonly": "error",
+    "eslint/no-useless-constructor": "error"
   },
   "overrides": [
     {
       "files": [
-        "src/board-task-recovery.ts", "src/board-publication-edit.ts", "src/board-reply-revision.ts",
-        "src/board-managed-replies.ts", "src/board-recovered-files.ts", "src/board-managed-discord-*.ts"
+        "src/board-task-recovery.ts",
+        "src/board-publication-edit.ts",
+        "src/board-reply-revision.ts",
+        "src/board-managed-replies.ts",
+        "src/board-recovered-files.ts",
+        "src/board-managed-discord-*.ts"
       ],
-      "rules": { "typescript/no-unsafe-member-access": "error" }
+      "rules": {
+        "typescript/no-unsafe-member-access": "error"
+      }
     },
     {
-      "files": ["src/board-managed-discord-*.ts"],
-      "rules": { "typescript/no-unsafe-assignment": "error" }
+      "files": [
+        "src/board-managed-discord-*.ts"
+      ],
+      "rules": {
+        "typescript/no-unsafe-assignment": "error"
+      }
     },
     {
       "files": [

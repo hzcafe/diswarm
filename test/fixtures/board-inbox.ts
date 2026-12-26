@@ -5,7 +5,7 @@ import { defaultInbox } from '../../src/board-decisions.js';
 import { discordBoardAccess } from '../../src/discord-inbox-access.js';
 import { Store } from '../../src/store.js';
 
-export const owner = '110000000000000001', bot = '110000000000000002', moderator = '110000000000000003';
+export const owner = '110000000000000001'; export const bot = '110000000000000002'; export const moderator = '110000000000000003';
 export const forum = '220000000000000001';
 const config = { guildId: 'guild', boardForumId: forum, allowedUserIds: [owner, moderator], boardOperatorUserIds: [moderator] };
 const immediate = async (_route: string) => {};
@@ -14,7 +14,7 @@ export function inboxFixture(serial = false) {
   const store = new Store(':memory:');
   const requests: string[] = [];
   const denied = new Set<string>();
-  let active = 0, peak = 0;
+  let active = 0; let peak = 0;
   let onRead = immediate;
   const request = async (route: string) => {
     requests.push(route);
@@ -24,7 +24,7 @@ export function inboxFixture(serial = false) {
   };
   const guild = {
     members: { fetch: async ({ user, force }: { user: string; force: boolean }) => {
-      if (!force) throw Error('Expected a live member lookup');
+      if (!force) throw new Error('Expected a live member lookup');
       await request('member/' + user);
       return { id: user, isCommunicationDisabled: () => false };
     } },
@@ -36,7 +36,7 @@ export function inboxFixture(serial = false) {
   const client = {
     user: { id: bot },
     channels: { fetch: async (id: string, options: { force: boolean }) => {
-      if (!options.force) throw Error('Expected a live channel lookup');
+      if (!options.force) throw new Error('Expected a live channel lookup');
       await request(id);
       if (id === forum) return parent;
       const post = posts.get(id);
@@ -56,7 +56,7 @@ export function inboxFixture(serial = false) {
     const grant = await board.decisions.link(owner, agent, channel, 'link-' + channel);
     return { task: task.id, channel, grant: grant.grantId };
   };
-  const propose = (task: string, title: string, sources: { task: string; seq: number }[] = [], version?: number) =>
+  const propose = (task: string, title: string, sources: Array<{ task: string; seq: number }> = [], version?: number) =>
     board.decisions.proposal(token, task, 'preview', { title, choices: ['First frame', 'No preview'], sources: [], details: { sources }, version });
   return {
     board, agent, posts, requests, denied, add, propose,

@@ -25,12 +25,12 @@ export async function verifyAgentAccess(
       channel,
       member
     );
-  const ownerPhone = phone(owner),
-    operatorPhone = phone(operator);
+  const ownerPhone = phone(owner);
+    const operatorPhone = phone(operator);
   const cli = (key: string, ...args: string[]) =>
     boardCli(config.stateDir, [...args, '--credential-file', key]).then(JSON.parse);
-  const pendingKey = join(config.stateDir, 'pending-suspension.key'),
-    replacement = join(config.stateDir, 'reinstated.key');
+  const pendingKey = join(config.stateDir, 'pending-suspension.key');
+    const replacement = join(config.stateDir, 'reinstated.key');
   const pending = await cli(pendingKey, 'prepare-rotation', agent);
   const pendingView = await operatorPhone({
     command: 'agent-access',

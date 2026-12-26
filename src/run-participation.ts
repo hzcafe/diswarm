@@ -42,10 +42,10 @@ const heartbeatMs = 5 * 60_000;
 
 export class RunParticipation {
   constructor(
-    private bridge: Bridge,
-    private board: BoardService,
-    private launch: LaunchRunWorker<'pair'>,
-    private wake: () => void
+    private readonly bridge: Bridge,
+    private readonly board: BoardService,
+    private readonly launch: LaunchRunWorker<'pair'>,
+    private readonly wake: () => void
   ) {
     this.db.exec(`CREATE TABLE IF NOT EXISTS board_run_invites(
       id TEXT PRIMARY KEY,run TEXT NOT NULL, task TEXT NOT NULL,agent TEXT NOT NULL,owner TEXT NOT NULL,
@@ -65,7 +65,7 @@ export class RunParticipation {
     return row;
   }
   private active(i: Invitation) {
-    const cfg = this.bridge.config, swarm = swarmForLauncher(cfg, i.launcher);
+    const cfg = this.bridge.config; const swarm = swarmForLauncher(cfg, i.launcher);
     return (
       i.phase === 'active' &&
       i.deadline > Date.now() &&
@@ -111,7 +111,7 @@ export class RunParticipation {
     if (!slot || !this.board.boundTask(slot.originTask, slot.origin, slot.originBoundary)) throw unavailable();
     const scoped = this.board.boundTask(task, slot.channel, slot.boundary);
     if (!scoped || !['ready', 'waiting', 'blocked'].includes(scoped.state) || scoped.review)
-      throw unavailable();
+      {throw unavailable();}
     const headStart = Math.min(60_000, Math.max(0, Math.floor((slot.deadline - now) / 2)));
     const id = randomUUID();
     this.db
@@ -119,7 +119,7 @@ export class RunParticipation {
       .run(id, run, task, agent, identity.owner, request, Number(identity.owner === member), now + headStart);
     const invite = this.find(id);
     if (!this.active(invite) || invite.launcher !== member || this.board.inThread(invite.channel)?.id !== task)
-      throw unavailable();
+      {throw unavailable();}
     return id;
   }
   preferred(run: string, task: string) {
@@ -138,7 +138,7 @@ export class RunParticipation {
       !this.board.boundTask(i.originTask, i.origin, i.originBoundary) ||
       !this.board.boundTask(i.task, i.channel, i.boundary)
     )
-      throw unavailable();
+      {throw unavailable();}
     return row;
   }
   // The checkout of a joined worker inherits the reviewed patches of the task's dependencies, so the posts of
@@ -147,8 +147,8 @@ export class RunParticipation {
     const channels = new Map([
         [i.origin, i.originTask + '/' + i.originBoundary],
         [i.channel, i.task + '/' + i.boundary]
-      ]),
-      seen = new Set<string>();
+      ]);
+      const seen = new Set<string>();
     const walk = (id: string) => {
       if (seen.has(id)) return;
       seen.add(id);
@@ -180,7 +180,7 @@ export class RunParticipation {
     for (const [channel] of channels) {
       const access = channel === i.origin || channel === i.channel ? mode : 'read';
       for (const member of new Set([i.owner, i.launcher]))
-        if (!(await this.board.postAccess(member, channel, access))) throw unavailable();
+        {if (!(await this.board.postAccess(member, channel, access))) throw unavailable();}
     }
     const current = this.current(i);
     if (includeDependencies && JSON.stringify(channels) !== JSON.stringify(this.posts(i))) throw unavailable();
@@ -190,13 +190,13 @@ export class RunParticipation {
     const i = this.find(id);
     if (!this.board.writerAvailable()) throw unavailable();
     if (i.origin !== origin || (i.owner !== member && !(action === 'revoke' && member === i.launcher)))
-      throw unavailable();
+      {throw unavailable();}
     if (action === 'revoke') {
       if (
         !(await this.board.postAccess(member, origin, 'write')) ||
         this.board.inThread(origin)?.recordAfter !== i.originBoundary
       )
-        throw unavailable();
+        {throw unavailable();}
       this.db.query('UPDATE board_run_invites SET revoked=1 WHERE id=?').run(id);
     } else {
       const current = await this.authorized(id, i.agent, 'write', true);
@@ -219,7 +219,7 @@ export class RunParticipation {
         !(await this.board.postAccess(member, i.origin, 'read')) ||
         !(await this.board.postAccess(member, i.channel, 'read'))
       )
-        continue;
+        {continue;}
       try {
         this.current(i);
       } catch (error) {
@@ -308,7 +308,7 @@ export class RunParticipation {
       if (!this.active(i)) throw unavailable();
       const task = this.board.scopedTask(i.task);
       if (task.state !== 'ready' || task.review || task.assignee)
-        throw new Error('This task is not available to claim.');
+        {throw new Error('This task is not available to claim.');}
       const posts = JSON.stringify(this.posts(i));
       await this.launch(i.launcher, 'join-' + id, i.channel, i.task, task.epoch, i.version, 'pair', i.run, (job) => {
         checkIdentity();
@@ -326,7 +326,7 @@ export class RunParticipation {
         const job = findJob();
         if (!job || !fresh.accepted || (action !== 'claim' && worker !== job.worker)) throw unavailable();
         if (action === 'submit' && job.hash && job.hash !== hash)
-          throw new Error('This worker already submitted a different candidate.');
+          {throw new Error('This worker already submitted a different candidate.');}
         const task = this.board.scopedTask(i.task);
         const live =
           this.active(fresh) &&
@@ -336,16 +336,16 @@ export class RunParticipation {
         if (action === 'renew' || (action === 'submit' && !job.hash)) {
           if (!live) throw unavailable();
           if (action === 'renew')
-            this.db
+            {this.db
               .query('UPDATE board_run_guests SET heartbeat=? WHERE worker=?')
-              .run(Date.now() + heartbeatMs, job.worker);
+              .run(Date.now() + heartbeatMs, job.worker);}
           else {
             if (!/^[a-f0-9]{64}$/.test(hash)) throw new Error('Supply the SHA-256 of the candidate patch.');
             this.db.query('UPDATE board_run_guests SET hash=? WHERE worker=?').run(hash, job.worker);
           }
         }
-        const saved = findJob()!,
-          spec = JSON.parse(saved.spec);
+        const saved = findJob()!;
+          const spec = JSON.parse(saved.spec);
         return {
           worker: saved.worker,
           enrollment: agent,

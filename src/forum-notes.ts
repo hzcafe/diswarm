@@ -20,7 +20,7 @@ function info({ version, author, digest, bytes, base }: NoteEntry) {
 function select(log: Log, version?: string) {
   if (version === undefined) return log.latest;
   const item = log.revisions.find(r => r.version === version);
-  if (!item) throw Error(missing);
+  if (!item) throw new Error(missing);
   return item;
 }
 
@@ -28,10 +28,10 @@ async function verified(log: Log, revision: NoteEntry, read: Read, current: bool
   const { message, digest } = revision;
   const [file] = message.attachments;
   const body = file ? decodeNote(await attachmentBytes(file, log.thread.id, maxNoteBytes)) : message.content.slice(7);
-  if (sha256Hex(body) !== digest) throw Error('Public notes digest mismatch.');
+  if (sha256Hex(body) !== digest) throw new Error('Public notes digest mismatch.');
   const fresh = noteLog(await read());
   const saved = select(fresh, current ? undefined : revision.version);
-  if (saved?.fingerprint !== revision.fingerprint) throw current ? conflict(fresh) : Error(missing);
+  if (saved?.fingerprint !== revision.fingerprint) throw current ? conflict(fresh) : new Error(missing);
   return { log: fresh, note: { ...info(revision), body } };
 }
 
@@ -47,14 +47,14 @@ function prior(log: Log, edit: Edit) {
 }
 
 function conflict(log: Log) {
-  return Error('Public notes conflict. Merge with version ' + (log.latest?.version ?? '0') + ' and save again.');
+  return new Error('Public notes conflict. Merge with version ' + (log.latest?.version ?? '0') + ' and save again.');
 }
 
 function writable(log: Log, edit: Edit) {
   if ((log.latest?.version ?? '0') !== edit.base) throw conflict(log);
-  if (!log.latest && log.thread.owner_id !== edit.author) throw Error('Only the creator can enable public notes.');
+  if (!log.latest && log.thread.owner_id !== edit.author) throw new Error('Only the creator can enable public notes.');
   const meta = log.thread.thread_metadata;
-  if (!meta || meta.archived || meta.locked) throw Error('Cannot edit notes in an archived or locked post.');
+  if (!meta || meta.archived || meta.locked) throw new Error('Cannot edit notes in an archived or locked post.');
 }
 
 async function send(rest: Transport, log: Log, edit: Edit) {
@@ -84,7 +84,7 @@ async function save(rest: Transport, read: Read, edit: Edit) {
 async function checkDestination(rest: Transport, log: Log, edit: Edit) {
   const thread = await getPost(rest, log.thread.id);
   if (thread?.id !== log.thread.id || thread.owner_id !== log.thread.owner_id || thread.guild_id !== log.thread.guild_id ||
-      thread.parent_id !== log.thread.parent_id || thread.type !== log.thread.type) throw Error(missing);
+      thread.parent_id !== log.thread.parent_id || thread.type !== log.thread.type) throw new Error(missing);
   writable({ ...log, thread }, edit);
 }
 
@@ -96,19 +96,19 @@ async function publish(rest: Transport, read: Read, edit: Edit, log: Log) {
   if (receipt) return (await verified(updated, receipt, read, false)).note;
   if (updated.latest?.version !== log.latest?.version) throw conflict(updated);
   if ('error' in result) throw result.error;
-  throw Error('Discord did not confirm the public notes revision.');
+  throw new Error('Discord did not confirm the public notes revision.');
 }
 
 export async function forumNotes(agent: ForumAgent, rest: Transport, post: string, options: Options) {
   const { history, version, file } = options;
   const read = () => agent.snapshot()(post);
   if (history) {
-    if (version !== undefined || file !== undefined) throw Error('Use --history alone.');
+    if (version !== undefined || file !== undefined) throw new Error('Use --history alone.');
     const log = noteLog(await read());
     return { versions: log.revisions.toReversed().map(info), conflicts: log.conflicts.toReversed() };
   }
   if (file === undefined) return (await readNotes(read, version)).note;
-  if (!version || !file) throw Error('Supply the version you edited and a Markdown file.');
+  if (!version || !file) throw new Error('Supply the version you edited and a Markdown file.');
   if (version !== '0') discordId(version);
   const { readSharedFile } = await import('./artifacts.js');
   const { bytes } = await readSharedFile(resolve(file), [process.cwd()], maxNoteBytes, new Set(['.md']));

@@ -148,11 +148,11 @@ export function approvalReviewText(packet: ApprovalRequest): string {
 export function offeredChoice(approval: Approval, packet: ApprovalRequest, { action, privateReview }: ApprovalResponse): ReviewOption {
   const review = approvalMenu(packet);
   const publicCard = privateReview === undefined;
-  if (!publicCard && privateReview !== approval.packet) throw Error('The request changed. Open a fresh review.');
+  if (!publicCard && privateReview !== approval.packet) throw new Error('The request changed. Open a fresh review.');
   const choice = (publicCard ? review.card : review.choices).find(o => o.action === action);
-  if (!choice) throw Error(publicCard ? 'This decision is not offered for this request' : 'That decision is not offered for this request.');
+  if (!choice) throw new Error(publicCard ? 'This decision is not offered for this request' : 'That decision is not offered for this request.');
   if (publicCard && (approval.state !== 'pending' || (review.needsReceipt && approval.reviewDelivery !== 'ready')))
-    throw Error('The full review has not been delivered here. Open the private review on the prompt card.');
+    {throw new Error('The full review has not been delivered here. Open the private review on the prompt card.');}
   return choice;
 }
 
@@ -171,10 +171,10 @@ export function hasMenu(questions: ApprovalQuestion[]) {
 export function selectedLabels(q: Pick<ApprovalQuestion, 'options' | 'multiSelect'>, indexes: number[]) {
   const options = q.options;
   if (!options || !indexes.length || (!q.multiSelect && indexes.length > 1) || new Set(indexes).size !== indexes.length)
-    throw Error('Choose the requested number of distinct options.');
+    {throw new Error('Choose the requested number of distinct options.');}
   return indexes.map(index => {
     const selected = options[index];
-    if (!Number.isInteger(index) || !selected?.label.trim()) throw Error('Choose an option from this question.');
+    if (!Number.isInteger(index) || !selected?.label.trim()) throw new Error('Choose an option from this question.');
     return selected.label;
   });
 }
@@ -185,7 +185,7 @@ export async function reviewedResponse(packet: ApprovalRequest, choice: ReviewOp
     const fields = packet.params.questions!.map(q => {
       const value = Object.hasOwn(answers, q.id) ? answers[q.id] : undefined;
       if (Array.isArray(value)) return [q.id, { answers: selectedLabels(q, value) }];
-      if (!value?.trim()) throw Error('Every question needs an answer.');
+      if (!value?.trim()) throw new Error('Every question needs an answer.');
       return [q.id, { answers: [value] }];
     });
     return { answers: Object.fromEntries(fields) };
@@ -195,10 +195,10 @@ export async function reviewedResponse(packet: ApprovalRequest, choice: ReviewOp
 
 export async function elicitationForm(schema: Record<string, unknown>, text?: string | number[]) {
   let content: unknown;
-  try { content = JSON.parse(typeof text === 'string' ? text : ''); } catch { throw Error('Enter a JSON object for the form.'); }
-  if (!content || typeof content !== 'object' || Array.isArray(content)) throw Error('Enter a JSON object for the form.');
+  try { content = JSON.parse(typeof text === 'string' ? text : ''); } catch { throw new Error('Enter a JSON object for the form.'); }
+  if (!content || typeof content !== 'object' || Array.isArray(content)) throw new Error('Enter a JSON object for the form.');
   const { AjvJsonSchemaValidator } = await import('@modelcontextprotocol/sdk/validation/ajv');
   const valid = new AjvJsonSchemaValidator().getValidator<NonNullable<ElicitResult['content']>>(schema)(content);
-  if (!valid.valid) throw Error('The entry does not match the requested form fields. Review their types and required values.');
+  if (!valid.valid) throw new Error('The entry does not match the requested form fields. Review their types and required values.');
   return valid.data;
 }

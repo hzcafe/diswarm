@@ -29,14 +29,14 @@ type Prompt = ReturnType<typeof chatPrompt>;
 
 async function memberTask(agent:ForumAgent, post:string, owner:string) {
   const [thread] = await agent.threads(true,post);
-  if (thread?.owner_id!==owner) throw Error('Choose a task created by the trusted member.');
+  if (thread?.owner_id!==owner) throw new Error('Choose a task created by the trusted member.');
   const view = await agent.snapshot()(post,thread);
-  if (view.task.plan || view.messages[0]?.author.bot) throw Error('Use --join for a published plan.');
+  if (view.task.plan || view.messages[0]?.author.bot) throw new Error('Use --join for a published plan.');
   return view;
 }
 
 function direct(agent:ForumAgent, values:Options, owner:string) {
-  if (values.publisher!==undefined || values.via!==undefined) throw Error(agentUsage);
+  if (values.publisher!==undefined || values.via!==undefined) throw new Error(agentUsage);
   const post = discordId(values.result);
   return async () => {
     const view = await memberTask(agent,post,owner);
@@ -50,21 +50,21 @@ function joinedChat(agent:ForumAgent, url:string, values:Options) {
     const verified = await readJoined(agent,scope);
     const {result,release} = verified;
     const closed = !!result.stopped || elapsed(result.gate.task,agent.now());
-    if (values['plan-chat']) return {views:[verified.source],closed,conversation:planConversation(verified,agent.me),
-      idle:idleConversation(agent,verified.source,result.gate)};
+    if (values['plan-chat']) {return {views:[verified.source],closed,conversation:planConversation(verified,agent.me),
+      idle:idleConversation(agent,verified.source,result.gate)};}
     return {views:result.views,release,closed};
   };
 }
 
 function ownerFor(values:Options) {
   if (values.post!==undefined || values.after!==undefined || values['from-bot']!==undefined ||
-      values.from?.length!==1 || (values.join!==undefined && values.result!==undefined)) throw Error(agentUsage);
+      values.from?.length!==1 || (values.join!==undefined && values.result!==undefined)) throw new Error(agentUsage);
   return discordId(values.from[0]);
 }
 
 function audience(agent:ForumAgent, values:Options, owner:string) {
   const actors = new Set([owner,...(values.by ?? []).map(discordId)]);
-  if (actors.has(agent.me)) throw Error('Choose a different sender from the worker bot.');
+  if (actors.has(agent.me)) throw new Error('Choose a different sender from the worker bot.');
   return {owner,me:agent.me,actors,bot:false} as const;
 }
 
@@ -98,7 +98,7 @@ type Pending = NonNullable<ReturnType<typeof pending>>;
 async function evidence(view:RecordView) {
   const {task,thread} = view;
   const [root, adoption] = taskHistory(view);
-  if (!root || root.edited_timestamp || root.webhook_id) throw Error('Task starter is unavailable.');
+  if (!root || root.edited_timestamp || root.webhook_id) throw new Error('Task starter is unavailable.');
   const result = await verifyResult(view);
   const patch = task.approved && await patchText(view,task.approved);
   const record = {title:thread.name,request:draftBrief(root) ?? root.content,
@@ -110,7 +110,7 @@ async function evidence(view:RecordView) {
 async function patchText(view:RecordView, patch:NonNullable<RecordView['task']['approved']>) {
   const {data} = await downloadPatch(view,patch.message,patch.hash);
   if (data.length>textLimit || data.includes(0) || data.includes('GIT binary patch'))
-    throw Error('Use checkout for binary or large patches.');
+    {throw new Error('Use checkout for binary or large patches.');}
   return new TextDecoder('utf-8',{fatal:true}).decode(data);
 }
 
@@ -126,7 +126,7 @@ function guard(source:Source, selected:Pending, signal?:AbortSignal) {
     if (current.closed || !view) throw new ReplyStopped();
     if (!confirming && answered(current,selected)) throw new ReplyStopped();
     const fresh = pending(view,source,current,selected.turn.input.id);
-    if (!fresh || fresh.digest!==selected.digest) throw Error('The task or discussion changed before delivery.');
+    if (!fresh || fresh.digest!==selected.digest) throw new Error('The task or discussion changed before delivery.');
     signal?.throwIfAborted();
     return view;
   };
@@ -189,7 +189,7 @@ function discussion(agent:ForumAgent, values:Options, runner:Runner, source:Sour
 
 export async function listenResults(agent:ForumAgent, values:Options, runner:Runner) {
   const source = sourceFor(agent,values);
-  const receipts:Delivery[] = [], chat = discussion(agent,values,runner,source);
+  const receipts:Delivery[] = []; const chat = discussion(agent,values,runner,source);
   const duration = runner.seconds*1000;
   let end = Date.now()+duration;
   while (receipts.length<runner.limit) {

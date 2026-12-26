@@ -57,8 +57,8 @@ const pages = new Map(Object.entries(sections).flatMap(([section, [label, lines]
 
 export function analyticsView(action: string) {
   const page = pages.get(action);
-  if (!page) throw Error('Reopen Board analytics.');
-  const to = Date.now(), from = (Math.ceil(to / 86_400_000) - page.days) * 86_400_000;
+  if (!page) throw new Error('Reopen Board analytics.');
+  const to = Date.now(); const from = (Math.ceil(to / 86_400_000) - page.days) * 86_400_000;
   return { ...page, from, to };
 }
 

@@ -39,7 +39,7 @@ export async function submitJoinedPatch(ctx: Context, dir: string, signal: Abort
   await writeFile(join(work.checkout, work.candidate), patch, { flag: 'wx' });
   await command('run-work', 'renew', invitation, work.worker);
   for (let attempt = 0; attempt < 2; attempt++)
-    assert.equal((await command('run-work', 'submit', invitation, work.worker, hash)).submitted, hash);
+    {assert.equal((await command('run-work', 'submit', invitation, work.worker, hash)).submitted, hash);}
   return {
     run,
     agent,
@@ -59,8 +59,8 @@ export async function readJoinedPatch(
 ) {
   const task = await board.readTask(ctx.task.id);
   assert.equal(task.reviewedPatch?.hash, guest.hash);
-  const entry = task.reviewedPatch!.entry,
-    post = ctx.task.channel!;
+  const entry = task.reviewedPatch!.entry;
+    const post = ctx.task.channel!;
   await ctx.adapter.deliverNativeCards();
   const receipt = ctx.store.db
     .query<

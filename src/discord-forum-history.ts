@@ -31,8 +31,8 @@ export function findControl(input: PanelInput, prefix: string) {
 }
 
 export async function findDialog(input: PanelInput, reader: Reader) {
-  if (input.isButton()) await input.showModal(textModal(reader.prefix + 'fQuery', 'Find an accepted answer',
-    textInput('text', 'Post title, question or answer', 120)));
+  if (input.isButton()) {await input.showModal(textModal(reader.prefix + 'fQuery', 'Find an accepted answer',
+    textInput('text', 'Post title, question or answer', 120)));}
 }
 
 export function questionNavigation({ prefix }: Reader, tab: Tab, page: { index: number; more: boolean }, token?: string) {
@@ -103,7 +103,7 @@ function search(reader: Reader, request: History) {
   if (!request.token) return {};
   const { board, owner, channel } = reader;
   const saved = board.browser.load(owner, channel, request.token, 'Search again.', 'forumSearch');
-  if (board.memberAccess.status(owner).version !== saved.memberVersion) throw Error('Search again.');
+  if (board.memberAccess.status(owner).version !== saved.memberVersion) throw new Error('Search again.');
   return { query: saved.query, bot: saved.bot };
 }
 
@@ -115,7 +115,7 @@ async function historyPage(input: PanelInput, reader: Reader, request: History) 
     const rows = records(reader, view, me, tab);
     return query ? rows.filter(item => matchesDecision(item, query)) : rows;
   }, answered ? 'all' : 'archived');
-  if (bot && data.bot !== bot) throw Error('Search again.');
+  if (bot && data.bot !== bot) throw new Error('Search again.');
   const token = request.token ?? (query ? reader.board.browser.save(reader.owner, reader.channel,
     { kind: 'forumSearch', query, memberVersion: data.memberVersion, bot: data.bot }) : undefined);
   return { answered, query, token, page: pageOf(data.items, 3, request.page), partial: data.partial, count: data.items.length };

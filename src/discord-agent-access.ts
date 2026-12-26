@@ -54,7 +54,7 @@ export async function autocompleteAgentAccess(
     !input.channelId ||
     !inBoardForum(input, forum)
   )
-    return input.respond([]);
+    {return input.respond([]);}
   try {
     const rows = await board.agentAccess.candidates(input.user.id, String(input.options.getFocused()));
     return input.respond(rows.map((r) => ({ name: (r.name + ' · ' + r.agent).slice(0, 100), value: r.agent })));
@@ -64,10 +64,10 @@ export async function autocompleteAgentAccess(
 }
 
 function accessRequest(options: ChatInputCommandInteraction['options']) {
-  const agent = options.getString('agent'), list = options.getString('list');
-  const action = options.getString('action') as AgentAccessAction | null, reason = options.getString('reason') ?? '';
+  const agent = options.getString('agent'); const list = options.getString('list');
+  const action = options.getString('action') as AgentAccessAction | null; const reason = options.getString('reason') ?? '';
   if (agent && !list) return { kind: 'settings', agent, action, reason } as const;
-  if (agent || action || reason) throw Error('Choose an agent to change access, or open a list on its own.');
+  if (agent || action || reason) throw new Error('Choose an agent to change access, or open a list on its own.');
   return { kind: 'agentAccessList', scope: list === 'suspended' ? 'suspended' : 'mine', after: 0 } as const;
 }
 
@@ -91,7 +91,7 @@ export const interactAgentAccess: BoardButtonHandler = savedForumPanel({
       components: data.next === null ? [] : [actionRow(discordButton(save({ kind: 'agentAccessList', scope, after: data.next }), 'Next page'))]
     };
   }
-  let view, confirmation, detail: string;
+  let view; let confirmation; let detail: string;
   if (request.kind === 'settings') {
     const { agent, action, reason } = request;
     if (action) {
@@ -107,7 +107,7 @@ export const interactAgentAccess: BoardButtonHandler = savedForumPanel({
       confirmation = actionRow(button);
       detail = effect[action] + (reason ? '\nReason · ' + escapeMarkdown(reason) : '');
     } else {
-      if (reason) throw Error('Choose Suspend agent to supply a reason.');
+      if (reason) throw new Error('Choose Suspend agent to supply a reason.');
       view = await access.inspect(member, agent);
       detail = 'Available actions · ' + view.actions.map((a) => labels[a]).join(', ');
     }

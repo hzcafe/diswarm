@@ -28,8 +28,8 @@ export async function verifyForumThread(
 ) {
   assert(proof.protocol);
   const { task, channel, board: name, path, agent, evidence, protocol } = proof;
-  const spaces = board.spaces!,
-    actor = 'agent:' + agent;
+  const spaces = board.spaces!;
+    const actor = 'agent:' + agent;
   const cli = credentialCommands(boardCommands(config.stateDir), join(config.stateDir, 'replacement-agent.key'), 'space');
   const grant = await spaces.grant({ member: owner }, name, path, actor, 'writer', 'thread-worker');
   const guestGrant = await spaces.grant(

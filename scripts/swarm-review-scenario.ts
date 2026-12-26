@@ -47,7 +47,7 @@ function checkReportSources(body: string, docs: ReturnType<typeof receipts>) {
     assert(body.includes('worker ' + w.id + ' · session ' + w.thread + ' · turn ' + w.turn));
     const document = JSON.parse(w.input);
     if (w.role === 'find')
-      for (const finding of document) assert(body.includes(finding.observation) && body.includes(finding.evidence));
+      {for (const finding of document) assert(body.includes(finding.observation) && body.includes(finding.evidence));}
     if (w.role === 'verify') for (const verdict of document) assert(body.includes('Verification · ' + verdict.reason));
     if (w.role === 'report' && !Array.isArray(document)) {
       assert(body.includes(document.summary));
@@ -59,13 +59,13 @@ function checkReportSources(body: string, docs: ReturnType<typeof receipts>) {
   }
 }
 
-async function verifierReads(codex: CodexPort, workers: { role: string; id: string; thread: string; turn: string }[]) {
+async function verifierReads(codex: CodexPort, workers: Array<{ role: string; id: string; thread: string; turn: string }>) {
   const reads = [];
   for (const w of workers.filter((w) => w.role === 'verify')) {
     const { thread } = await codex.request<{ thread: Thread }>('thread/read', { threadId: w.thread });
     assert.equal(thread.threadSource, 'discordex-swarm/' + w.id);
-    let cursor: string | null = null,
-      turn: Turn | undefined;
+    let cursor: string | null = null;
+      let turn: Turn | undefined;
     do {
       const page: { data: Turn[]; nextCursor?: string | null } = await codex.request('thread/turns/list', {
         threadId: w.thread,
@@ -100,12 +100,12 @@ export async function verifyReviewScenario(
   signal: AbortSignal
 ) {
   const { store, board, adapter, forum, task } = ctx;
-  const run = await startPilotReview(ctx),
-    origin = task.channel!;
+  const run = await startPilotReview(ctx);
+    const origin = task.channel!;
   console.log('Review run', run, 'in post', origin);
   await addPilotReviewArea(ctx, run, 'range.ts', 'Check the documented empty range against the implementation.');
-  const key = 'board-run:' + forum.forum + ':' + run,
-    button = 'dx:run:report:' + run;
+  const key = 'board-run:' + forum.forum + ':' + run;
+    const button = 'dx:run:report:' + run;
   let summary: string;
   for (;;) {
     signal.throwIfAborted();
@@ -159,8 +159,8 @@ export async function verifyReviewScenario(
     assert(JSON.stringify((await forum.read(s.post, card)).components).includes('completed'));
     messages.push(s.post, card);
   }
-  const report = await readPilotReview(ctx, button),
-    body = report.toString();
+  const report = await readPilotReview(ctx, button);
+    const body = report.toString();
   assert.match(body, /\[confirmed\] 1\.\d+ · (?:low|medium|high) · "range\.ts":2/);
   assert.match(body, /\[confirmed\] 2\.\d+ · (?:low|medium|high) · "range\.ts":2/);
   assert(body.includes('Issue 1 · 2 confirmed citations'));
@@ -186,15 +186,15 @@ if (import.meta.main) {
   const [directory, binary, history] = process.argv.slice(2);
   assert(directory && binary, 'Supply the Review evidence directory and the release executable.');
   assert(!history || history === '--daemon', 'Choose --daemon to recheck recorded Codex turns.');
-  const input = resolve(directory),
-    saved = JSON.parse(await readFile(join(input, 'result.json'), 'utf8')) as Awaited<
+  const input = resolve(directory);
+    const saved = JSON.parse(await readFile(join(input, 'result.json'), 'utf8')) as Awaited<
       ReturnType<typeof verifyReviewScenario>
     >;
-  const live = await readConfig(),
-    forum = await PilotForum.connect(live.guildId, live.boardForumId);
+  const live = await readConfig();
+    const forum = await PilotForum.connect(live.guildId, live.boardForumId);
   const isolation = observeProduction(live.stateDir);
-  const scratch = await mkdtemp(join(tmpdir(), 'dx-review-cold-')),
-    source = new Database(registryPath(input), { readonly: true });
+  const scratch = await mkdtemp(join(tmpdir(), 'dx-review-cold-'));
+    const source = new Database(registryPath(input), { readonly: true });
   try {
     const park = writerHandoff(source, forum.forum);
     assert(park?.state === 'sealed' && park.directory && /^writer-[\w-]+$/.test(park.directory));
@@ -229,8 +229,8 @@ if (import.meta.main) {
       assert.equal(board.inThread(saved.origin)?.id, run.task);
       assert(await board.postAccess(forum.bot, run.channel, 'read'));
       assert(await review.audience(run, run.task, forum.bot));
-      const report = review.report(run),
-        rows = receipts(store, run.id);
+      const report = review.report(run);
+        const rows = receipts(store, run.id);
       assert.deepEqual(
         rows.map(({ input, ...w }) => w),
         saved.workers

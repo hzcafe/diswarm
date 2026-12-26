@@ -23,9 +23,9 @@ export async function replayChannelLog<Row extends { idx: number }>(
   const position = () => checkpoint.get(space)?.position ?? -1;
   let after = position();
   if (index === 'mentions' && after > head)
-    throw Error('The named Board event log is older than its mention registry. Restore the matching backup.');
+    {throw new Error('The named Board event log is older than its mention registry. Restore the matching backup.');}
   if (index === 'reads' && (after > head || registry.query('SELECT 1 FROM board_read_enrollment WHERE space=? AND head>? LIMIT 1').get(space, head)))
-    throw Error('The named Board event log is older than its read positions. Restore its matching backup.');
+    {throw new Error('The named Board event log is older than its read positions. Restore its matching backup.');}
   const filter = index === 'reads' ? " AND event_type IN ('message.posted','message.deleted')" : '';
   const page = log.query<Row, [string, number, number]>(`SELECT idx, ${columns} FROM a2_events
     WHERE session_id=? AND idx>? AND idx<=?${filter} ORDER BY idx LIMIT ${pageSize}`);
@@ -41,8 +41,8 @@ export async function replayChannelLog<Row extends { idx: number }>(
   });
   while (after < head) {
     const rows = page.all(taskLog, after, head);
-    if (!filter && !rows.length) throw Error(index === 'members'
-      ? 'The Board log changed during channel membership recovery.' : 'The named Board event log changed while reading mentions.');
+    if (!filter && !rows.length) {throw new Error(index === 'members'
+      ? 'The Board log changed during channel membership recovery.' : 'The named Board event log changed while reading mentions.');}
     after = commit.immediate(rows, filter && rows.length < pageSize ? head : rows.at(-1)!.idx);
     if (reached?.() || after >= head) break;
     await Bun.sleep(0);

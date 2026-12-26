@@ -13,7 +13,7 @@ function plan(history: ForumMessage[], images: boolean, me: string) {
         const source = mediaFile(file, message.channel_id, images);
         return () => decode(source);
       }
-      if (file.size > 65536) throw Error('Conversation exceeds 64 KiB. Start a new post.');
+      if (file.size > 65536) throw new Error('Conversation exceeds 64 KiB. Start a new post.');
       return async (): Promise<Part> => ({ label: 'Assistant — ' + await readReply(message, hash, 65536) });
     });
     return { message, hash, attachments };
@@ -33,7 +33,7 @@ function conversation() {
   let length = Buffer.byteLength(parts[0] ?? '');
   const add = (text: string) => {
     length += 1 + Buffer.byteLength(text);
-    if (length > 65536) throw Error('Conversation exceeds 64 KiB. Start a new post.');
+    if (length > 65536) throw new Error('Conversation exceeds 64 KiB. Start a new post.');
     parts.push(text);
   };
   const attach = async ({ label, png }: Part) => {

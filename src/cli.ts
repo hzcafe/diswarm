@@ -92,13 +92,13 @@ try {
       if (!config.boardForumId) throw new Error('Configure boardForumId to enable the task board');
       if (Bun.argv[3] === 'prepare-history') {
         if (!config.boardSpaces || Bun.argv.length !== 5)
-          throw Error('Enable boardSpaces and use diswarm board prepare-history CHANNEL.zip.');
+          {throw new Error('Enable boardSpaces and use diswarm board prepare-history CHANNEL.zip.');}
         const { prepareHistory } = await import('./msgboard-bundle.js');
         console.log(JSON.stringify(await prepareHistory(config.stateDir, config.boardForumId, Bun.argv[4]!), null, 2));
       } else if (['stage-current', 'cutover-check', 'park-source', 'unpark-source', 'activate-native'].includes(Bun.argv[3]!)) {
         const [action, target, generation] = Bun.argv.slice(3);
         if (!target || Bun.argv.length !== (action === 'park-source' || action === 'activate-native' ? 6 : 5))
-          throw new Error('Use board stage-current OUTPUT | cutover-check PARKED_STAGE | park-source PARKED_STAGE GENERATION | unpark-source TICKET | activate-native PARKED_STAGE TICKET.');
+          {throw new Error('Use board stage-current OUTPUT | cutover-check PARKED_STAGE | park-source PARKED_STAGE GENERATION | unpark-source TICKET | activate-native PARKED_STAGE TICKET.');}
         if (action === 'stage-current') {
           const { stageBoardTasks } = await import('./board-task-stage.js');
           console.log(JSON.stringify(await stageBoardTasks(config.stateDir, config.boardForumId, target, 'live'), null, 2));

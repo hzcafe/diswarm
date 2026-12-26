@@ -18,7 +18,7 @@ class FakeCodex extends EventEmitter implements CodexPort {
   connected = true; epoch = 'first';
   thread: Thread & { modelProvider: string } = { id: 't1', cwd: '/work/project', model: 'model-a', reasoningEffort: 'xhigh', modelProvider: 'openai', status: { type: 'idle' } };
   models = [model('model-a'), model('model-b', ['low', 'medium'], 'medium'), { ...model('hidden'), hidden: true }];
-  calls: { method: string; params: any }[] = [];
+  calls: Array<{ method: string; params: any }> = [];
   pageSize = 100;
   afterWrite?: () => Promise<void>;
   async request<T = any>(method: string, params: any = {}): Promise<T> {
@@ -40,7 +40,7 @@ class FakeCodex extends EventEmitter implements CodexPort {
   async respond(): Promise<void> {}
   writes() { return this.calls.filter(c => c.method === 'thread/settings/update'); }
 }
-const cleanup: (() => void | Promise<void>)[] = [];
+const cleanup: Array<() => void | Promise<void>> = [];
 afterEach(async () => { setSystemTime(); for (const fn of cleanup.splice(0).reverse()) await fn(); });
 function fixture() {
   const store = new Store(':memory:'); store.saveBinding({ ...binding });

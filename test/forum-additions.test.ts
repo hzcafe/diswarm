@@ -105,7 +105,7 @@ test('original plans and task or release views have no authority to append',asyn
   await using plain = await setup('');
   await using t = await setup();
   for (const panel of [await plain.panel(),...await Promise.all([t.plan,t.first].map(channelId=>t.ui.interact('plan',owner,true,{channelId})))])
-    expect(()=>panel.press('Add task')).toThrow();
+    {expect(()=>panel.press('Add task')).toThrow();}
 });
 
 test.each(['third party','public','linked','muted','access','stopped','locked','archived','finished','changed'])('no public write from an invalid preview after %s',async change=>{
@@ -131,7 +131,7 @@ test('the preview rejects other sources, cancelled or external dependencies and 
   await using t = await setup(follow,'[{"text":"one"},{"text":"two"}]');
   await t.run(publisher,'cancel',t.first);
   const original = t.snapshot();
-  const attempts:Record<string,string>[] = [{needs:'1'},{needs:'3'},{needs:t.neighbor},{needs:'2,2'},{assignee:publisher},{assignee:'invalid'},{kind:'code'},{brief:'  '}];
+  const attempts:Array<Record<string,string>> = [{needs:'1'},{needs:'3'},{needs:t.neighbor},{needs:'2,2'},{assignee:publisher},{assignee:'invalid'},{kind:'code'},{brief:'  '}];
   for (const fields of attempts) {
     const card = await preview(t.ui,fields);
     expect(card.content).toContain('Check the brief');
@@ -149,7 +149,7 @@ test('duplicate clicks, a lost phone acknowledgement and stale forms preserve th
   const edited = await ui.interact(edit.modal,owner,true,{fields:{brief:'First',kind:'text'}});
   const token = edited.press('Confirm task');
   const send = ui.rest.post;
-  ui.rest.post = async (...args)=>{ await send(...args); throw Error('Lost response'); };
+  ui.rest.post = async (...args)=>{ await send(...args); throw new Error('Lost response'); };
   const replies = await Promise.all([token,token,initialCard.press('Confirm task')].map(id=>ui.interact(id)));
   expect(replies.filter(r=>r.content.includes('Task requested'))).toHaveLength(2);
   expect(t.messages.filter(m=>m.content.startsWith('!plan-add'))).toHaveLength(1);
@@ -169,11 +169,11 @@ async function interrupt(t:Board, at:number, after?:()=>Promise<void>) {
   const send = rest.post;
   let writes = 0;
   rest.post = async (...args)=>{
-    if (writes===at) throw Error('Disconnected');
+    if (writes===at) throw new Error('Disconnected');
     const saved = await send(...args);
     if (++writes===at) {
       await after?.();
-      throw Error('Lost response');
+      throw new Error('Lost response');
     }
     return saved;
   };

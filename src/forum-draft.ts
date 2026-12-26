@@ -21,8 +21,8 @@ export async function draftPlan(agent: ForumAgent, request: Pending, planner: Pl
   const check = (view: Discussion, expected?: string) => {
     signal?.throwIfAborted();
     const current = draftState(view, request);
-    if (current.digest !== digest || current.confirmation !== confirmation || current.cancelled) throw Error(changed);
-    if (current.draft && current.draft.content !== expected) throw Error(changed);
+    if (current.digest !== digest || current.confirmation !== confirmation || current.cancelled) throw new Error(changed);
+    if (current.draft && current.draft.content !== expected) throw new Error(changed);
     return current.draft;
   };
   const recheck = async () => { check(await agent.discussion(source)); };
@@ -31,6 +31,6 @@ export async function draftPlan(agent: ForumAgent, request: Pending, planner: Pl
   const { content, tasks } = draftReply(request, text);
   const reply = await agent.answer(source, confirmation, content, view => { check(view, content); });
   const latest = await agent.discussion(source);
-  if (check(latest, content)?.id !== reply.id) throw Error(changed);
+  if (check(latest, content)?.id !== reply.id) throw new Error(changed);
   return { published:false, source, request:confirmation, reply:reply.id, drafted:tasks > 0, tasks };
 }

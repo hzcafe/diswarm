@@ -13,7 +13,7 @@ import { compareIds, controlText, initialTask, references, free, taskAt, transit
 type Frame = { task: ForumTask; reviewSince?:string; members?: Set<string>; added?: Map<string,Added>; unavailablePlan?: boolean; prerequisiteBase?: string | null };
 type Read = (id: string) => Promise<Frame | undefined>;
 
-function prerequisiteBase(parents: (Frame | undefined)[]) {
+function prerequisiteBase(parents: Array<Frame | undefined>) {
   const bases = new Set(parents.flatMap(p => [p?.prerequisiteBase, p?.task.commit]));
   bases.delete(undefined);
   return bases.size > 1 ? null : bases.values().next().value;
@@ -124,9 +124,9 @@ async function advance(prior: Frame, log: History, message: ForumMessage, read: 
   if (!task) return undefined;
   const [command] = message.content.trimStart().split(/\s+/, 1);
   if (task.needs!==prior.task.needs && /^!(?:plan|task)-control /.test(message.content))
-    return await managedNeeds(task,allowed.gate,thread.id,read) ? {task} : undefined;
+    {return await managedNeeds(task,allowed.gate,thread.id,read) ? {task} : undefined;}
   if (message.id !== thread.id && (command === '!needs' || command === '!task'))
-    return changedNeeds({log,message,task,read},command);
+    {return changedNeeds({log,message,task,read},command);}
   if (command === '!claim') return claimFrame(task, read);
   return settle({ ...prior, task, reviewSince:reviewStart(prior,task) }, log, command);
 }
@@ -210,7 +210,7 @@ function timeline(history: ReturnType<typeof journals>) {
   return at;
 }
 
-function dependencies(id: string, needs: string[], parents: (RecordView | undefined)[]) {
+function dependencies(id: string, needs: string[], parents: Array<RecordView | undefined>) {
   const waitingFor: string[] = [];
   let readyAfter = id;
   for (const [i, need] of needs.entries()) {

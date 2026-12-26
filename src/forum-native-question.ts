@@ -20,7 +20,7 @@ function single(q: ApprovalQuestion) {
 // One task has one open decision. A group needs one written reply that keeps every question in order.
 export function forumQuestion(questions: ApprovalQuestion[] | undefined, format?: QuestionFormat) {
   const first = questions?.[0];
-  if (!first || questions.length > 5 || questions.some(q => q.isSecret || !q.question.trim())) throw Error(unavailable);
+  if (!first || questions.length > 5 || questions.some(q => q.isSecret || !q.question.trim())) throw new Error(unavailable);
   if (!format) return questions.map(lines).join('\n\n');
   const request = questions.length === 1 ? single(first)
     : { question: questions.map((q, index) => (index + 1) + '. ' + lines(q)).join('\n\n') };

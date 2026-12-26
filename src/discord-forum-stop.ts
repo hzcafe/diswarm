@@ -79,9 +79,9 @@ function changed(reader: Reader): InteractionEditReplyOptions {
 }
 
 async function validate(ctx: Context, plan: Plan, control: RunControl) {
-  if (!eligible(ctx, plan)) throw Error();
+  if (!eligible(ctx, plan)) throw new Error();
   if (plan.stopped) return plan;
-  if (control.action==='pickup' && !available(plan)) throw Error();
+  if (control.action==='pickup' && !available(plan)) throw new Error();
   if (planProgress(plan).terminal || control.token !== token(ctx, plan, control.confirm, control.action)) return changed(ctx.reader);
   await access(ctx.reader, { post:plan.post, memberVersion:ctx.memberVersion }, plan.release);
   return undefined;
@@ -100,7 +100,7 @@ export async function operatorPanel(ctx: Context, plan: Plan, control: RunContro
     const result = await agent.change(plan.post, command, {
       expected:plan.release, owner:plan.publisher, exclude:reader.exclude,
       check: async view => {
-        if (forumVersion(view) !== forumVersion(plan.gate)) throw Error();
+        if (forumVersion(view) !== forumVersion(plan.gate)) throw new Error();
         await ctx.recheck();
         await access(reader, { post:plan.post, memberVersion }, plan.release);
       }
@@ -108,7 +108,7 @@ export async function operatorPanel(ctx: Context, plan: Plan, control: RunContro
     const saved = await reload();
     const receipt = pickup ? saved.gate.task.pickup : saved.stopped;
     const expected = pickup ? result.pickup?.id : result.stopped?.id;
-    if (!receipt || receipt.id !== expected || receipt.via !== agent.me) throw Error();
+    if (!receipt || receipt.id !== expected || receipt.via !== agent.me) throw new Error();
     await access(reader, { post:plan.post, memberVersion }, receipt.id);
     return saved;
   });

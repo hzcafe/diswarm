@@ -7,13 +7,13 @@ import { verifyForumPostingRules } from '../scripts/swarm-posting-rules-fixture.
 
 async function setup() {
   const options = { boardSpaces: true, boardOperatorUserIds: [alice] };
-  const f = fixture(undefined, options),
-    owner = { member: alice },
-    lane = 'team/review';
+  const f = fixture(undefined, options);
+    const owner = { member: alice };
+    const lane = 'team/review';
   const { name } = await f.board.spaces!.create(owner, 'Rules');
   const key = join(f.dir, 'agent.key');
   const { agent } = await f.run('pair', bob, 'reviewer', '--credential-file', key);
-  const connections: Awaited<ReturnType<typeof openBoardConnection>>[] = [];
+  const connections: Array<Awaited<ReturnType<typeof openBoardConnection>>> = [];
   async function connect(installation?: string) {
     const conn = await openBoardConnection(f.dir, name, lane, key, installation);
     connections.push(conn);
@@ -72,8 +72,8 @@ test('exact-channel manager previews only visible messages, confirms once across
   const x = await setup();
   const { f, owner, name, lane, agent, cli } = x;
   const change = { id: 'draft', source: 'all', prefix: 'DRAFT:', action: 'reject', value: 'Publish a finished note.' };
-  const edit = { ...change, id: 'trim', action: 'strip', value: '' },
-    remove = { id: 'draft', action: 'remove' };
+  const edit = { ...change, id: 'trim', action: 'strip', value: '' };
+    const remove = { id: 'draft', action: 'remove' };
   const spaces = () => f.board.spaces!;
   try {
     await spaces().channel(owner, name, lane, true, 'lane');
@@ -239,8 +239,8 @@ test('normalized post recovery can replay an interrupted request created by the 
     const spaces = f.board.spaces!;
     await spaces.grant(owner, name, lane, 'agent:' + agent, 'writer', 'writer');
     const { id: space } = await spaces.info(owner, name);
-    const actor = 'agent:' + agent,
-      digest = (value: string) => new Bun.CryptoHasher('sha256').update(value).digest('hex');
+    const actor = 'agent:' + agent;
+      const digest = (value: string) => new Bun.CryptoHasher('sha256').update(value).digest('hex');
     const call = await x.connect();
     const legacy = async (request: string, text: string, landed?: string) => {
       const id = 'dx-' + digest(JSON.stringify([space, actor, request]));
@@ -248,7 +248,7 @@ test('normalized post recovery can replay an interrupted request created by the 
         .query('INSERT INTO board_space_requests(space,actor,request,digest) VALUES(?,?,?,?)')
         .run(space, actor, digest(request), digest(JSON.stringify(['post', lane, text])));
       if (landed !== undefined)
-        return (await call('/messages', { channel: lane, text: landed, id, noSync: true })).data.message.id;
+        {return (await call('/messages', { channel: lane, text: landed, id, noSync: true })).data.message.id;}
     };
     const first = await legacy('before', 'Accepted bytes', 'Accepted bytes');
     await legacy('mismatch', 'Expected', 'Different');

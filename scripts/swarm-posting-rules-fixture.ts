@@ -16,8 +16,8 @@ export async function verifyForumPostingRules(
   task: string,
   sha256: string
 ) {
-  const member = { member: owner },
-    lane = 'automation/posting-rules';
+  const member = { member: owner };
+    const lane = 'automation/posting-rules';
   const marker = 'Private rule review ' + task + ' ' + sha256;
   const phone = chatDevice(
     (i) => interactSpaces(i, board, config),

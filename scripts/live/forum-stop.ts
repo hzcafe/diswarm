@@ -10,7 +10,7 @@ async function exercise(harness: Harness) {
   const adjacent = d.create('Another conversation', 'Unrelated');
   const code = crypto.randomUUID().slice(0, 8);
   const args = ['listen', harness, '--from', owner, '--post', post, '--limit', '1'];
-  let started = 0, followUp = '', abortMs: number | undefined;
+  let started = 0; let followUp = ''; let abortMs: number | undefined;
   const run: Respond = async (model, text, signal, pngs) => {
     assert(signal);
     if (++started === 1) {
@@ -35,7 +35,7 @@ async function exercise(harness: Harness) {
   assert.equal(answer.content, code);
   assert.equal(answer.message_reference?.message_id, followUp);
   assert.deepEqual(result, { me: alice, harness, receipts: [{ post, input: followUp, reply: answer.id }] });
-  const restart = await forumCommand(await d.open(alice), args, async () => { throw Error('Unexpected restart turn'); });
+  const restart = await forumCommand(await d.open(alice), args, async () => { throw new Error('Unexpected restart turn'); });
   assert.deepEqual(restart, { me: alice, harness, receipts: [] });
   assert.deepEqual(d.reads, new Set([post]));
   assert.equal(d.posts.get(adjacent)?.messages.length, 1);

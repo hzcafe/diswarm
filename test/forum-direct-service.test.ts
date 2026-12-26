@@ -19,7 +19,7 @@ const edit:Respond = async (h,prompt)=>{
   return JSON.stringify({files:[{path:'receipt.txt',text:'aqua\n'}]});
 };
 const reject = async ()=>'CHANGES\nUse lowercase and an LF.';
-const unexpected = async ()=>{ throw Error('Unexpected model dispatch'); };
+const unexpected = async ()=>{ throw new Error('Unexpected model dispatch'); };
 
 async function run(d:Board, bot:string, args:string[], respond:Respond=unexpected) {
   return forumCommand(await d.open(bot),args,respond);
@@ -39,7 +39,7 @@ test('only standalone tasks from the chosen member reach the named worker, inclu
   const code = d.create('Code',assigned+' in sample');
   const pool = d.create('Pool','!task\nPick a color.');
   const post = d.create('Assigned',assigned+'\nChoose a frame.');
-  for (const id of [chat,plan,edited]) d.beforeRead.set(id,()=>{ throw Error('Read unrelated history'); });
+  for (const id of [chat,plan,edited]) d.beforeRead.set(id,()=>{ throw new Error('Read unrelated history'); });
   const titles:string[] = [];
   const respond:Respond = async (_,prompt)=>{
     titles.push(JSON.parse(prompt.split('\n').at(-1)!).title);
@@ -102,7 +102,7 @@ test('direct roles reject ambiguous authority, mixed plan routes and duplicate l
   const post = d.create('Task',assigned);
   const pin = [...writer,'--post',post];
   for (const args of [['--after',post],['--publisher',publisher],['--via',inboxBot],['--from',other],['--limit','1'],['--join','url']])
-    await expect(run(d,alice,[...pin,...args])).rejects.toThrow();
+    {await expect(run(d,alice,[...pin,...args])).rejects.toThrow();}
   await expect(run(d,alice,['serve','work','codex','--text','--from',owner,'--post',post,'--limit','1','--once'])).rejects.toThrow();
   await expect(run(d,owner,pin)).rejects.toThrow();
   await expect(run(d,alice,['serve','listen','codex',...direct,'--post',post,'--text'])).rejects.toThrow();
@@ -163,7 +163,7 @@ test('an unavailable post is suspended independently and a new assignment still 
   const d = discord();
   const after = d.create('Earlier','Older');
   const post = d.create('Unavailable',assigned);
-  d.beforeRead.set(post,()=>{throw Error('Unavailable');});
+  d.beforeRead.set(post,()=>{throw new Error('Unavailable');});
   const scan = serviceScan({agent:await d.open(alice),id:'work',arg:'codex',respond:async ()=>'OK',
     values:{text:true,direct:true,from:[owner],after,limit:'2'}});
   for (let i=0;i<2;i++) expect(await scan()).toEqual({...empty,unavailable:[post]});

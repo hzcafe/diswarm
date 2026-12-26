@@ -6,12 +6,12 @@ import type { Store } from './store.js';
 
 type Reader = { member: string } | { credential: string };
 type Identity = { actor: string; member: string; stamp: string };
-export type FileScope = { channel: string; audience: { task: string; channel: string; boundary: string; start: number }[] };
+export type FileScope = { channel: string; audience: Array<{ task: string; channel: string; boundary: string; start: number }> };
 type Stored = { version: number; path: string; size: number; hash: string };
 type Shared = Stored & { share: number; actor: string; stamp: string };
 type Receipt = { signature: string; result: number };
-const unavailable = () => Error('File or task unavailable. Reopen Files.');
-const conflict = () => Error('The file changed. Check its latest version in Files.');
+const unavailable = () => new Error('File or task unavailable. Reopen Files.');
+const conflict = () => new Error('The file changed. Check its latest version in Files.');
 const columns = 'f.version,f.path,f.size,f.hash';
 const shares = `SELECT ${columns},s.share,s.stamp,f.actor FROM board_file_shares s
   JOIN board_files f ON f.version=s.version AND f.forum=s.forum WHERE s.forum=? AND s.scope=?`;
@@ -19,7 +19,7 @@ const shares = `SELECT ${columns},s.share,s.stamp,f.actor FROM board_file_shares
 function safePath(raw: string) {
   const path = raw.normalize('NFC');
   if (path.length > 140 || path.split('/').some(p => !p || p !== p.trim() || p === '.' || p === '..' ||
-    /[\\:*?"<>|\p{Cc}\p{Cf}]/u.test(p) || Buffer.byteLength(p) > 180)) throw Error('Use a relative file path with simple names.');
+    /[\\:*?"<>|\p{Cc}\p{Cf}]/u.test(p) || Buffer.byteLength(p) > 180)) throw new Error('Use a relative file path with simple names.');
   return path;
 }
 
@@ -27,7 +27,7 @@ export class BoardFiles {
   private get forum() { return this.board.tasks.forum; }
   readonly quota: number;
   readonly fileLimit: number;
-  constructor(private store: Store, private board: BoardService, private members: readonly string[],
+  constructor(private readonly store: Store, private readonly board: BoardService, private readonly members: readonly string[],
     limits: { quota: number; max: number }) {
     this.quota = limits.quota;
     this.fileLimit = Math.min(limits.quota, limits.max);
@@ -62,7 +62,7 @@ export class BoardFiles {
   }
 
   private agent(actor: string, scope?: FileScope) {
-    const agent = actor.slice(6), worker = this.board.agentAccess.enabledWorker(agent);
+    const agent = actor.slice(6); const worker = this.board.agentAccess.enabledWorker(agent);
     if (!worker) return undefined;
     const grants = [];
     for (const post of scope?.audience ?? []) {
@@ -110,14 +110,14 @@ export class BoardFiles {
   }
 
   private commit(actor: string, request: string, input: unknown, work: () => number) {
-    if (!request.trim() || request.length > 128) throw Error('Supply a valid file request ID.');
+    if (!request.trim() || request.length > 128) throw new Error('Supply a valid file request ID.');
     const signature = sha256Json(input);
     const db = this.store.db;
     return db.transaction(() => {
       const prior = db.query<Receipt, [string, string, string]>(
         'SELECT signature,result FROM board_file_receipts WHERE forum=? AND actor=? AND request=?').get(this.forum, actor, request);
       if (prior) {
-        if (prior.signature !== signature) throw Error('This request ID belongs to another file action.');
+        if (prior.signature !== signature) throw new Error('This request ID belongs to another file action.');
         return prior.result;
       }
       const result = work();
@@ -145,7 +145,7 @@ export class BoardFiles {
     const { actor, check } = await this.permission(who);
     check();
     return this.commit(actor, request, ['remove-folder',path,revision], () => {
-      if (this.folder(actor,path)?.revision !== revision) throw Error('The folder changed. Reopen Files.');
+      if (this.folder(actor,path)?.revision !== revision) throw new Error('The folder changed. Reopen Files.');
       const db = this.store.db;
       const filter = "forum=? AND actor=? AND instr(path,? || '/')=1";
       db.query('DELETE FROM board_file_shares WHERE version IN (SELECT version FROM board_files WHERE ' + filter + ')')
@@ -181,7 +181,7 @@ export class BoardFiles {
   private erase(actor: string, version: number) {
     const db = this.store.db;
     if (!db.query('DELETE FROM board_files WHERE forum=? AND actor=? AND version=?').run(this.forum, actor, version).changes)
-      throw unavailable();
+      {throw unavailable();}
     db.query('DELETE FROM board_file_shares WHERE forum=? AND version=?').run(this.forum, version);
     return version;
   }
@@ -197,21 +197,21 @@ export class BoardFiles {
     const clash = db.query<{ path: string; version: number }, [string,string,string,string,string]>(
       `SELECT path,version FROM board_files WHERE forum=? AND actor=?
        AND (path=? OR instr(path,? || '/')=1 OR instr(?,path || '/')=1) LIMIT 1`).get(this.forum,actor,item.path,item.path,item.path);
-    if (clash && clash.path !== item.path) throw Error('File and folder paths overlap.');
+    if (clash && clash.path !== item.path) throw new Error('File and folder paths overlap.');
     if ((clash?.version ?? 0) !== expected) throw conflict();
     if (expected) this.erase(actor, expected);
-    if (this.used(actor) + item.size > this.quota) throw Error('Personal file quota exceeded.');
+    if (this.used(actor) + item.size > this.quota) throw new Error('Personal file quota exceeded.');
     return Number(db.query('INSERT INTO board_files(forum,actor,path,size,hash,data) VALUES (?,?,?,?,?,?)')
       .run(this.forum,actor,item.path,item.size,item.hash,bytes).lastInsertRowid);
   }
 
   async put(who: Reader, input: { path: string; expected?: number; request: string }, load: (limit: number) => Promise<Buffer>) {
-    const path = safePath(input.path), { expected = 0, request } = input;
+    const path = safePath(input.path); const { expected = 0, request } = input;
     const initial = this.reader(who);
     const bytes = await load(this.fileLimit);
     if ('credential' in who && (bytes.includes(who.credential) || path.includes(who.credential)))
-      throw Error('Refusing to store the worker credential.');
-    if (!bytes.length || bytes.length > this.fileLimit) throw Error('Empty or oversized file.');
+      {throw new Error('Refusing to store the worker credential.');}
+    if (!bytes.length || bytes.length > this.fileLimit) throw new Error('Empty or oversized file.');
     const { actor, stamp, check } = await this.permission(who);
     check();
     if (initial.stamp !== stamp) throw unavailable();
@@ -258,7 +258,7 @@ export class BoardFiles {
   }
   async shared(who: Reader, scope: FileScope, after = 0) {
     const access = await this.permission(who, scope);
-    const key = sha256Json(scope), permissions = new Map<string, boolean>();
+    const key = sha256Json(scope); const permissions = new Map<string, boolean>();
     const query = this.store.db.query<Shared, [string, string, number, number]>(shares + ' AND s.share>? ORDER BY s.share LIMIT ?');
     const rows = scanRows(after, 6, (cursor, limit) => query.all(this.forum, key, cursor, limit), f => f.share);
     const found = await collectVisible(rows, 6, async file => {
@@ -275,7 +275,7 @@ export class BoardFiles {
     const file = this.store.db.query<{ data: Uint8Array }, [string,string,number]>(
       'SELECT data FROM board_files WHERE forum=? AND actor=? AND version=?').get(this.forum,actor,version);
     if (!file || file.data.length !== item.size || item.size > this.fileLimit || sha256Hex(file.data) !== item.hash)
-      throw Error('File failed size or checksum verification.');
+      {throw new Error('File failed size or checksum verification.');}
     return { name: posix.basename(item.path), bytes: Buffer.from(file.data), hash: item.hash };
   }
 

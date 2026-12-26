@@ -12,12 +12,12 @@ export type GuestPanel = {
   path: string;
   revision: number;
 };
-export type GuestCan = Record<string, ('read' | 'post' | 'react' | 'label')[]>;
-const unavailable = () => Error('This guest or channel is unavailable.');
+export type GuestCan = Record<string, Array<'read' | 'post' | 'react' | 'label'>>;
+const unavailable = () => new Error('This guest or channel is unavailable.');
 export class BoardGuests {
   constructor(
-    private store: Store,
-    private forum: string
+    private readonly store: Store,
+    private readonly forum: string
   ) {
     store.db
       .exec(`CREATE TABLE IF NOT EXISTS board_space_guests(space TEXT NOT NULL,actor TEXT NOT NULL,PRIMARY KEY(space,actor));
@@ -67,7 +67,7 @@ export class BoardGuests {
   // One named Board serializes a policy change with its native requests and background deliveries.
   policy(space: string) {
     if (!this.store.db.query('SELECT 1 FROM board_space_guests WHERE space=? LIMIT 1').get(space))
-      return undefined;
+      {return undefined;}
     // A mount can evaluate the caller, mentioned peers and schedule creators. Query only the identities it uses.
     const caps = new Map<string, GuestCan | null>();
     return (actor: string) => {
@@ -86,15 +86,15 @@ export class BoardGuests {
     const owner = this.owner(target);
     if (!owner || !guestActions.includes(action)) throw unavailable();
     const channelAction = action === 'invite-read' || action === 'invite-write' || action === 'withdraw';
-    if (channelAction !== !!path) throw Error('Inviting or withdrawing a guest requires one exact channel.');
+    if (channelAction !== !!path) throw new Error('Inviting or withdrawing a guest requires one exact channel.');
     const individual = this.marked(space, target);
     const inherited = target.startsWith('agent:') && this.marked(space, 'discord:' + owner);
     if (!manager && (actor !== 'discord:' + owner || !inherited || !channelAction)) throw unavailable();
     if (action === 'restrict' && (individual || inherited))
-      throw Error('This identity is already a guest on this Board.');
+      {throw new Error('This identity is already a guest on this Board.');}
     if (action === 'restore' && (!individual || inherited))
-      throw Error('Restore the guest owner before restoring an agent individually.');
-    if (channelAction && !individual && !inherited) throw Error('Designate this identity as a guest first.');
+      {throw new Error('Restore the guest owner before restoring an agent individually.');}
+    if (channelAction && !individual && !inherited) throw new Error('Designate this identity as a guest first.');
     if (inherited && (!manager || action !== 'withdraw')) {
       const cap = this.store.db
         .query<
@@ -110,7 +110,7 @@ export class BoardGuests {
         .query('SELECT 1 FROM board_guest_channels WHERE space=? AND actor=? AND path=?')
         .get(space, target, path)
     )
-      throw unavailable();
+      {throw unavailable();}
     return this.revision(space);
   }
   // The caller pairs a new agent and consumes its invitation in this same SQLite transaction.
@@ -119,10 +119,10 @@ export class BoardGuests {
     name: string,
     member: string,
     agent: string,
-    channels: { path: string; writing: boolean; manager: boolean }[]
+    channels: Array<{ path: string; writing: boolean; manager: boolean }>
   ) {
-    const target = 'agent:' + agent,
-      actor = 'discord:' + member;
+    const target = 'agent:' + agent;
+      const actor = 'discord:' + member;
     if (!this.store.db.inTransaction || this.owner(target) !== member) throw unavailable();
     const apply = (action: GuestAction, path: string, manager: boolean) => {
       const revision = this.validate(space, actor, target, action, path, manager);
@@ -134,11 +134,11 @@ export class BoardGuests {
       );
     };
     if (!this.isGuest(space, target))
-      apply(
+      {apply(
         'restrict',
         '',
         channels.some((c) => c.manager)
-      );
+      );}
     for (const c of channels) apply(c.writing ? 'invite-write' : 'invite-read', c.path, c.manager);
   }
   apply(panel: GuestPanel, actor: string, request: string, manager: boolean) {
@@ -154,23 +154,23 @@ export class BoardGuests {
           return;
         }
         if (this.validate(space, actor, target, action, path, manager) !== revision)
-          throw Error('Guest access changed. Open the control again.');
+          {throw new Error('Guest access changed. Open the control again.');}
         const children = "SELECT 'agent:'||agent FROM board_agents WHERE forum=? AND owner=?";
-        const human = target.startsWith('discord:'),
-          owner = target.slice(8);
+        const human = target.startsWith('discord:');
+          const owner = target.slice(8);
         if (action === 'restrict') {
           this.store.db.query('INSERT INTO board_space_guests VALUES(?,?)').run(space, target);
           if (human)
-            this.store.db
+            {this.store.db
               .query('DELETE FROM board_guest_channels WHERE space=? AND actor IN (' + children + ')')
-              .run(space, this.forum, owner);
+              .run(space, this.forum, owner);}
         } else if (action === 'restore') {
           if (human)
-            this.store.db
+            {this.store.db
               .query(
                 "INSERT OR IGNORE INTO board_space_guests SELECT ?, 'agent:'||agent FROM board_agents WHERE forum=? AND owner=?"
               )
-              .run(space, this.forum, owner);
+              .run(space, this.forum, owner);}
           this.store.db.query('DELETE FROM board_space_guests WHERE space=? AND actor=?').run(space, target);
           this.store.db.query('DELETE FROM board_guest_channels WHERE space=? AND actor=?').run(space, target);
         } else if (action === 'withdraw') {
@@ -178,9 +178,9 @@ export class BoardGuests {
             .query('DELETE FROM board_guest_channels WHERE space=? AND actor=? AND path=?')
             .run(space, target, path);
           if (human)
-            this.store.db
+            {this.store.db
               .query('DELETE FROM board_guest_channels WHERE space=? AND path=? AND actor IN (' + children + ')')
-              .run(space, path, this.forum, owner);
+              .run(space, path, this.forum, owner);}
         } else {
           const write = Number(action === 'invite-write');
           this.store.db
@@ -189,13 +189,13 @@ export class BoardGuests {
             )
             .run(space, target, path, write);
           if (human && !write)
-            this.store.db
+            {this.store.db
               .query(
                 'UPDATE board_guest_channels SET writing=0 WHERE space=? AND path=? AND actor IN (' +
                   children +
                   ')'
               )
-              .run(space, path, this.forum, owner);
+              .run(space, path, this.forum, owner);}
         }
         this.store.db
           .query('INSERT INTO board_guest_changes VALUES(?,?,?,?,?,?,?)')

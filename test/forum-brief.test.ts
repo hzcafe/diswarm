@@ -10,7 +10,7 @@ import { swatch } from './fixtures/forum-images.js';
 
 const patch = JSON.stringify({ files: [{ path: 'receipt.txt', text: 'aqua\n' }] });
 const verdict = 'APPROVE\nMatches the attached brief.';
-const stop: Respond = async () => { throw Error('Unexpected inference'); };
+const stop: Respond = async () => { throw new Error('Unexpected inference'); };
 const note = Buffer.from('Set the receipt to aqua.');
 
 test('a task attachment survives independent pickup, review, host restart and dependent checkout', async () => {
@@ -40,7 +40,7 @@ test('a task attachment survives independent pickup, review, host restart and de
 const checkImages: Respond = async (harness, prompt, _signal, { pngs:images } = {}) => {
   expect(prompt).not.toContain('fixture-secret');
   const { history } = JSON.parse(prompt.split('\n').at(-1)!);
-  expect(history.map((row: { attachments: { image: number }[] }) => row.attachments[0]?.image)).toEqual([1, 2]);
+  expect(history.map((row: { attachments: Array<{ image: number }> }) => row.attachments[0]?.image)).toEqual([1, 2]);
   expect(images).toHaveLength(2);
   const pixels = await Promise.all(images!.map(async png => {
     const bytes = await sharp(Buffer.from(png, 'base64')).removeAlpha().raw().toBuffer();

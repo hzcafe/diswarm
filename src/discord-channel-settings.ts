@@ -16,12 +16,12 @@ const archive = {
 
 export const channelSettings = [
   ...on(['join-channel', 'leave-channel', 'submit-add-member', 'remove-member'], async ({ spaces, channel, item, value, nav, save, show }, action) => {
-    const [reader, , path] = channel, actor = 'discord:' + reader.member;
+    const [reader, , path] = channel; const actor = 'discord:' + reader.member;
     const selected = action === 'remove-member' ? item : action === 'submit-add-member' ? value('target').trim() : actor;
     const target = panelValue(selected, 'Select a channel member.').replace(/^\d{15,20}$/, 'discord:$&');
     const join = action === 'join-channel' || action === 'submit-add-member';
     const member = await spaces.memberChange(...channel, target, join);
-    if (member.joined === join) throw Error(join ? 'Already a channel member.' : 'This person has already left.');
+    if (member.joined === join) throw new Error(join ? 'Already a channel member.' : 'This person has already left.');
     const token = save({ memberChange: { target, join, version: member.version } });
     const change = join ? { verb: 'Add', prep: 'to', self: 'join', other: 'add' }
       : { verb: 'Remove', prep: 'from', self: 'leave', other: 'removal' };
@@ -30,7 +30,7 @@ export const channelSettings = [
       button('Confirm ' + (target === actor ? change.self : change.other), 'apply-member', token), button('Back', 'members', nav))]);
   }),
   ...on(['members', 'more-members', 'member-audience', 'apply-member'], async ({ spaces, channel, panel, item, request, nav, save, show }, action) => {
-    const [reader, , path] = channel, actor = 'discord:' + reader.member;
+    const [reader, , path] = channel; const actor = 'discord:' + reader.member;
     if (action === 'apply-member') {
       const draft = panelValue(panel.memberChange, 'Open Members again.');
       await spaces.memberChange(...channel, draft.target, draft.join, { expected: draft.version, request });
@@ -66,7 +66,7 @@ export const channelSettings = [
     const title = channelLabel(channel[2]);
     const preview = info.archived ? 'reopen-preview' : 'archive-preview';
     if (action === 'archive-preview' || action === 'reopen-preview') {
-      if (!info.canArchive || action !== preview) throw Error('Channel access or state changed. Reopen Channel info.');
+      if (!info.canArchive || action !== preview) throw new Error('Channel access or state changed. Reopen Channel info.');
       const change = archive[action];
       const token = save({ archiveChange: { revision: info.revision, archived: change.archived } });
       return show(title + '\n' + change.note, [row(button(change.confirm, 'confirm-archive', token), button('Back', 'channel-info', nav))]);
@@ -84,7 +84,7 @@ export const channelSettings = [
     [row(channelButton(nav), button('Channels', 'channels', nav))], [
       { title: 'Channel', description: channel[2] }, { title: 'Winning pattern', description: rights.pattern ?? 'none' }])),
   ...on(['submit-install'], async ({ spaces, channel: [reader, name, path], manager, value, nav, save, show }) => {
-    if (!manager) throw Error('Manage permission is required.');
+    if (!manager) throw new Error('Manage permission is required.');
     const spec = { key: value('key').trim(), platform: value('platform').trim(), agent: value('agent').trim(),
       channel: path, destination: value('destination').trim() };
     checkInstallation(spec);
@@ -109,7 +109,7 @@ export const channelSettings = [
     const [reader, name, path] = channel;
     if (action === 'apply-install') {
       const draft = panel.installation;
-      if (!draft || draft.spec.channel !== path) throw Error('Reopen the installation preview.');
+      if (!draft || draft.spec.channel !== path) throw new Error('Reopen the installation preview.');
       await spaces.install(reader, name, draft.spec, 'space-install:' + key, draft.version);
     }
     const all = await spaces.integrationStatus(...channel);

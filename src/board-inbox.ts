@@ -15,18 +15,18 @@ import type { UploadFile } from './types.js';
 type PendingMessage = { message: string; ticket: number | bigint };
 
 export class BoardInbox {
-  private lanes = new KeyedQueue();
-  private repairs = new Map<string, { again: boolean; work: Promise<void> }>();
-  private scans = new Map<string, Promise<void>>();
-  private retries = new Map<string, { attempts: number; timer?: ReturnType<typeof setTimeout> }>();
+  private readonly lanes = new KeyedQueue();
+  private readonly repairs = new Map<string, { again: boolean; work: Promise<void> }>();
+  private readonly scans = new Map<string, Promise<void>>();
+  private readonly retries = new Map<string, { attempts: number; timer?: ReturnType<typeof setTimeout> }>();
   private stopped = false;
   private handoffGeneration: number;
   constructor(
-    private board: BoardService,
-    private store: Store,
-    private config: Config,
-    private channel: (id: string) => Promise<ThreadChannel>,
-    private downloadSlot: <T>(work: () => Promise<T>) => Promise<T>,
+    private readonly board: BoardService,
+    private readonly store: Store,
+    private readonly config: Config,
+    private readonly channel: (id: string) => Promise<ThreadChannel>,
+    private readonly downloadSlot: <T>(work: () => Promise<T>) => Promise<T>,
     readonly reactions?: DiscordBoardReactions
   ) {
     this.handoffGeneration = board.writerHandoff()?.generation ?? 0;
@@ -71,7 +71,7 @@ export class BoardInbox {
       ? await this.record(task, current)
       : await this.board.recordDiscordRemoval(task, channel, message);
     if (result !== 'deferred')
-      this.store.db.query('DELETE FROM board_pending_messages WHERE rowid=? AND message=?').run(ticket, message);
+      {this.store.db.query('DELETE FROM board_pending_messages WHERE rowid=? AND message=?').run(ticket, message);}
   }
   receive(msg: Message | PartialMessage): Promise<void> {
     if (msg.guildId !== this.config.guildId || msg.author?.bot || msg.webhookId ||
@@ -102,7 +102,7 @@ export class BoardInbox {
   observeReaction(action: ReactionAction, data: ReactionNotice) {
     const reactions = this.reactions;
     if (!reactions || this.stopped || this.board.sourceFenced() || data.guild_id !== this.config.guildId)
-      return Promise.resolve();
+      {return Promise.resolve();}
     const boundary = this.board.tasks.inThread(data.channel_id)?.recordAfter;
     if (!boundary || !/^\d+$/.test(data.message_id) || BigInt(data.message_id) <= BigInt(boundary)) return Promise.resolve();
     return this.queue(data.channel_id, async () => reactions.notice(action, data, boundary));
@@ -195,8 +195,8 @@ export class BoardInbox {
     if (failures.length) throw new AggregateError(failures, 'Task forum recovery failed');
   }
   scan(task: Task): Promise<void> {
-    const channel = task.channel,
-      boundary = task.recordAfter;
+    const channel = task.channel;
+      const boundary = task.recordAfter;
     const writer = this.writer();
     if (!channel || !boundary || this.stopped || !writer) return Promise.resolve();
     const sourceKey = `board-inbox:${this.board.tasks.forum}:${channel}:${boundary}`;
@@ -228,7 +228,7 @@ export class BoardInbox {
           error instanceof MissingThreadError &&
           this.board.tasks.inThread(channel)?.recordAfter === boundary
         )
-          this.board.unlink(channel);
+          {this.board.unlink(channel);}
         else {
           this.retry(task);
           throw error;
@@ -249,7 +249,7 @@ export class BoardInbox {
       !task.recordAfter ||
       BigInt(msg.id) <= BigInt(task.recordAfter)
     )
-      return;
+      {return;}
     const writer = this.writer();
     if (!writer) return 'deferred';
     if (this.board.inThread(msg.channelId)?.recordAfter !== task.recordAfter) return;
@@ -266,8 +266,8 @@ export class BoardInbox {
         return;
       }
     }
-    const actor = `discord:${msg.author.id}`,
-      request = `discord-message:${msg.id}:${editedAt ?? 0}`;
+    const actor = `discord:${msg.author.id}`;
+      const request = `discord-message:${msg.id}:${editedAt ?? 0}`;
     const reference = msg.reference;
     const source = {
       channel: msg.channelId,
@@ -277,10 +277,10 @@ export class BoardInbox {
     };
     const input = { action: 'discord-post', task: task.id, source };
     if (this.board.tasks.receipt(actor, request, input)) return;
-    const limits = this.config.artifacts ?? defaultArtifacts,
-      inbound = this.config.inbound ?? defaultInbound;
-    const files: UploadFile[] = [],
-      notices: string[] = [];
+    const limits = this.config.artifacts ?? defaultArtifacts;
+      const inbound = this.config.inbound ?? defaultInbound;
+    const files: UploadFile[] = [];
+      const notices: string[] = [];
     let remaining = Math.min(limits.maxTotalBytes, inbound.maxTotalBytes);
     let attempts = 0;
     for (const [discordId, file] of msg.attachments) {

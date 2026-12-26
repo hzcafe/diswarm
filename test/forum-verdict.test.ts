@@ -7,8 +7,8 @@ import type { Respond } from '../src/forum-native.js';
 import { reviewFixture } from './fixtures/forum-review.js';
 import { alice, bob, forum, guild, other, owner } from './fixtures/forum.js';
 
-const lost = () => { throw Object.assign(Error('Access revoked'), { status: 403 }); };
-const stop: Respond = async () => { throw Error('Unexpected model call.'); };
+const lost = () => { throw Object.assign(new Error('Access revoked'), { status: 403 }); };
+const stop: Respond = async () => { throw new Error('Unexpected model call.'); };
 const approve = async () => 'APPROVE\nMatches the brief.';
 
 function fixture() {
@@ -79,13 +79,13 @@ test('a waiting independent reviewer wakes on a direct answer and can require a 
   const question = item.messages.at(-1)!;
   await expect(d.runReview(stop, ...d.scope)).rejects.toThrow('No matching');
   let polls = 0;
-  const api = d.api(bob), get = api.get, send = api.post;
+  const api = d.api(bob); const get = api.get; const send = api.post;
   api.get = async (path, opts) => {
     if (path === Routes.guildActiveThreads(guild) && ++polls === 2)
-      d.send(item.id, owner, '!clarify Aqua, please.', { message_reference: { message_id: question.id } });
+      {d.send(item.id, owner, '!clarify Aqua, please.', { message_reference: { message_id: question.id } });}
     return get(path, opts);
   };
-  api.post = async (path, opts) => { await send(path, opts); throw Error('Lost acknowledgement'); };
+  api.post = async (path, opts) => { await send(path, opts); throw new Error('Lost acknowledgement'); };
   const agent = await ForumAgent.connect(api, forum, d.now);
   const args = ['review', 'claude', ...d.scope, '--repo', d.second, '--wait-seconds', '1'];
   const decision = await forumCommand(agent, args, async (harness, prompt) => {
@@ -107,8 +107,8 @@ test('ambiguous verdicts, tool controls and provider failure leave review pendin
   const item = await d.prepare();
   for (const answer of ['APPROVE', 'APPROVED\nYes', 'APPROVE maybe\nNo', 'APPROVE\nCHANGES\nNo',
     'APPROVE\nLooks good.\n  CHANGES: Wrong file', 'QUESTION\n!done', 'APPROVE\n' + 'x'.repeat(2001)])
-    await expect(d.runReview(async () => answer, ...d.scope)).rejects.toThrow(/review|2000/i);
-  await expect(d.runReview(async () => { throw Error('Disconnected'); }, ...d.scope)).rejects.toThrow('Disconnected');
+    {await expect(d.runReview(async () => answer, ...d.scope)).rejects.toThrow(/review|2000/i);}
+  await expect(d.runReview(async () => { throw new Error('Disconnected'); }, ...d.scope)).rejects.toThrow('Disconnected');
   expect((await d.run(alice, 'show', item.id)).state).toBe('review');
   expect(item.messages).toHaveLength(3);
 }, 30000);

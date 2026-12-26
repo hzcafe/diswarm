@@ -4,10 +4,10 @@ import { alice, bob, fixture } from './board-navigation-fixture.js';
 import { boardPrincipal } from '../src/board-authority.js';
 import { openBoardConnection } from '../src/board-connect.js';
 
-const carol = '333333333333333333',
-  owner = { member: alice },
-  name = 'design',
-  path = 'review';
+const carol = '333333333333333333';
+  const owner = { member: alice };
+  const name = 'design';
+  const path = 'review';
 const exact = (actor: string) => '@[' + boardPrincipal(actor) + ']';
 
 test('typed names settle on the native write, preserve Markdown and the longest readable name, and survive reassignment', async () => {
@@ -21,8 +21,8 @@ test('typed names settle on the native write, preserve Markdown and the longest 
     boardOperatorUserIds: [alice],
     allowedUserIds: [alice, bob, carol]
   });
-  const b = () => f.board.spaces!,
-    key = join(f.dir, 'writer.key');
+  const b = () => f.board.spaces!;
+    const key = join(f.dir, 'writer.key');
   try {
     await b().create(owner, name);
     await b().channel(owner, name, path, true, 'private');
@@ -175,7 +175,7 @@ test('scheduled direct names bind when written and losing the channel before dis
     await f.restart();
     const end = Date.now() + 10000;
     while (Date.now() < end && !(await b().mentions({ member: bob }, name, path)).items.length)
-      await Bun.sleep(60);
+      {await Bun.sleep(60);}
     expect((await b().mentions({ member: bob }, name, path)).items).toHaveLength(1);
     await b().grant(owner, name, path, 'discord:' + carol, 'reader', 'restored');
     expect((await b().mentions({ member: carol }, name, path)).items).toEqual([]);
@@ -189,8 +189,8 @@ test('phone offers its recipient picker on a shared name, and withdrawn visibili
     [alice, ['Co Owner', 'alice']],
     [bob, ['Co Owner', 'bob']]
   ]);
-  let changing = false,
-    deny = false;
+  let changing = false;
+    let deny = false;
   const f = fixture(
     async (_kind, id) => {
       if (changing && id === bob) deny = true;

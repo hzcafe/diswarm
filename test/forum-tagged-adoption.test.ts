@@ -17,7 +17,7 @@ const scope = ['--direct','--from',owner,'--once','--limit','2'];
 const tagScope = [...scope,'--tag',tag];
 const writer = ['serve','work','codex','--text'];
 const empty = {events:[],unavailable:[],suspended:[]};
-const denied = async ()=>{throw Error('Unexpected model turn');};
+const denied = async ()=>{throw new Error('Unexpected model turn');};
 const change = JSON.stringify({files:[{path:'receipt.txt',text:'aqua\n'}]});
 const approval = 'APPROVE\nMatches the requested color.';
 type Board = ReturnType<typeof discord>;
@@ -80,7 +80,7 @@ test('a trusted tag cannot turn a plan, linked session, edited post or fresh una
   const after = d.create('Old','Older');
   const reserved = d.create('Personal','Session');
   tagged(d,reserved,tag);
-  d.beforeRead.set(reserved,()=>{throw Error('Read personal history');});
+  d.beforeRead.set(reserved,()=>{throw new Error('Read personal history');});
   const linked = d.create('Linked','Phone');
   const card = sessionCard({label:'Session',cwd:'/private',threadId:'t',channelId:linked,parentThreadId:null,initialTurnId:null,checkpoint:null});
   d.send(linked,publisher,'',{components:JSON.parse(JSON.stringify(prepareDiscordPayload(card).payload.components))});
@@ -255,7 +255,7 @@ test('removing the tag while the model is still running interrupts an adopted ta
   tagged(d,post,tag);
   let interrupted = false;
   const output = await run(d,alice,[...writer,...tagScope,'--post',post],async (_,__,signal)=>{
-    if (!signal) throw Error('Missing signal');
+    if (!signal) throw new Error('Missing signal');
     tagged(d,post);
     await new Promise<void>(resolve=>signal.addEventListener('abort',()=>resolve(),{once:true}));
     interrupted = true;

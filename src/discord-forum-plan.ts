@@ -30,7 +30,7 @@ function privateButton(input: PanelInput) {
 export function planPage(input: PanelInput, prefix: string, channel=input.channelId): Request | null | undefined {
   if (input.isChatInputCommand()) {
     if (input.options.getSubcommand() === 'inbox' && input.options.getString('view') === 'plan')
-      return { kind:'plan', focus:false, page:0 };
+      {return { kind:'plan', focus:false, page:0 };}
     return undefined;
   }
   if (!input.customId.startsWith(prefix)) return undefined;
@@ -82,12 +82,12 @@ export function planAudience(reader: Reader) {
   const seen = new Set<string>();
   function check(ids: string[]) {
     const member = board.memberAccess.status(owner);
-    if (member.suspended || member.version !== version || board.transferred() || ids.some(reader.exclude)) throw Error();
+    if (member.suspended || member.version !== version || board.transferred() || ids.some(reader.exclude)) throw new Error();
   }
   async function allow(ids: string[]) {
     check(ids);
     const visible = await readable(reader, ids.map(post => ({ post })));
-    if (visible.length !== ids.length) throw Error();
+    if (visible.length !== ids.length) throw new Error();
     check(ids);
     for (const id of ids) seen.add(id);
   }
@@ -172,8 +172,8 @@ function stopDetails(reader: Reader, result: Plan, lines: string[], stop?: Butto
     lines.splice(1,0,label + ' <@' + result.stopped.by + '>.');
   }
   else if (reader.owner === result.operator && result.views.some(unfinished))
-    lines.splice(1,0, stop ? 'Use **Stop plan** or reply `!stop-plan` to the release.' :
-      'To cancel all unfinished tasks, open the plan and reply `!stop-plan` to the release.');
+    {lines.splice(1,0, stop ? 'Use **Stop plan** or reply `!stop-plan` to the release.' :
+      'To cancel all unfinished tasks, open the plan and reply `!stop-plan` to the release.');}
 }
 
 function followUpStatus(result:Plan, lines:string[]) {
@@ -258,7 +258,7 @@ async function loadPlan(agent: ForumAgent, reader: Reader, request: Request, acc
     const actions = await participation(agent,result,fresh,report);
     return { ...result, post:plan, report, ...actions,proposalReceipt:draft.published.receipt };
   }
-  if (request.publish || reader.selection) throw Error();
+  if (request.publish || reader.selection) throw new Error();
   const plan = originalPlan(source) ?? post;
   if (plan !== post) await access.allow([plan]);
   const result = await readPlan(agent, plan, new Set([source.thread.owner_id]), { audience:access });
@@ -281,7 +281,7 @@ function withBack(reader:Reader, response:InteractionEditReplyOptions) {
 
 export async function planPanel(input: PanelInput, reader: Reader, request: Request) {
   const post = discordId(reader.channel);
-  if (post === reader.board.tasks.forum) throw Error();
+  if (post === reader.board.tasks.forum) throw new Error();
   const access = planAudience(reader);
   const agent = await connect(input, reader, reader.selection?.bot);
   const ctx = { agent, reader, memberVersion:access.version, recheck:access.recheck };
@@ -289,7 +289,7 @@ export async function planPanel(input: PanelInput, reader: Reader, request: Requ
   if (!('gate' in initial)) return withBack(reader,initial);
   const reload = async () => {
     const next = await loadPlan(agent, reader, request, access);
-    if (!('gate' in next) || next.post !== initial.post || next.release !== initial.release) throw Error();
+    if (!('gate' in next) || next.post !== initial.post || next.release !== initial.release) throw new Error();
     return next;
   };
   const inspection = inspect(ctx,initial,request);

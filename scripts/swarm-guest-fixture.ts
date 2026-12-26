@@ -23,20 +23,20 @@ export async function verifyForumGuests(
   candidate: Buffer
 ) {
   assert(proof.protocol);
-  const { board: name, path, protocol } = proof,
-    second = 'guest-retained',
-    hidden = 'guest-hidden';
-  const spaces = board.spaces!,
-    founder = { member: manager },
-    guest = { member: owner };
-  const key = join(config.stateDir, 'guest-worker.key'),
-    sibling = join(config.stateDir, 'guest-sibling.key');
+  const { board: name, path, protocol } = proof;
+    const second = 'guest-retained';
+    const hidden = 'guest-hidden';
+  const spaces = board.spaces!;
+    const founder = { member: manager };
+    const guest = { member: owner };
+  const key = join(config.stateDir, 'guest-worker.key');
+    const sibling = join(config.stateDir, 'guest-sibling.key');
   const cli = (file: string, ...args: string[]) =>
     boardCli(config.stateDir, [...args, '--credential-file', file]).then(JSON.parse);
-  const first = await cli(key, 'pair', owner, 'guest-worker'),
-    other = await cli(sibling, 'pair', owner, 'guest-sibling');
-  const actor = 'agent:' + first.agent,
-    member = 'discord:' + owner;
+  const first = await cli(key, 'pair', owner, 'guest-worker');
+    const other = await cli(sibling, 'pair', owner, 'guest-sibling');
+  const actor = 'agent:' + first.agent;
+    const member = 'discord:' + owner;
   const phone = (id: string) =>
     chatDevice(
       async (input) => {
@@ -79,8 +79,8 @@ export async function verifyForumGuests(
   const attachment = join(config.stateDir, 'guest-read-back.patch');
   await cli(key, 'space', 'file', name, path, protocol.reply, protocol.file, '--output', attachment);
   assert((await readFile(attachment)).equals(candidate));
-  const conn = await openBoardConnection(config.stateDir, name, path, key),
-    live = await openBoardConnection(config.stateDir, name, second, key);
+  const conn = await openBoardConnection(config.stateDir, name, path, key);
+    const live = await openBoardConnection(config.stateDir, name, second, key);
   try {
     const req = (c: typeof conn, url: string) =>
       fetch(c.url + url, { headers: { authorization: 'Bearer ' + c.token } });
@@ -89,7 +89,7 @@ export async function verifyForumGuests(
     const page = await (await req(conn, '/events')).json();
     const parked = req(conn, '/events?wait=15&after=' + page.cursor);
     for (let i = 0; !JSON.parse(await boardCli(config.stateDir, ['health'])).host.waits; i++) {
-      if (i === 100) throw Error('Guest event listener did not park.');
+      if (i === 100) throw new Error('Guest event listener did not park.');
       await Bun.sleep(25);
     }
     await change(manager, member, 'withdraw', 'Withdraw invitation', path);

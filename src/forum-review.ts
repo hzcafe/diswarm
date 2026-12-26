@@ -30,9 +30,9 @@ async function submitted(view: View) {
 
 async function rootFor(view: View, repository = process.cwd()): Promise<Commit> {
   const revision = view.task.commit;
-  if (!revision) throw Error('Use a task pinned to a Git commit.');
+  if (!revision) throw new Error('Use a task pinned to a Git commit.');
   if (view.evidenceIssue?.scope === 'dependency') requireEvidence(view);
-  if (view.waitingFor.length || view.task.state === 'cancelled') throw Error('This task is not ready.');
+  if (view.waitingFor.length || view.task.state === 'cancelled') throw new Error('This task is not ready.');
   return { repository: await realpath(repository), revision };
 }
 
@@ -44,7 +44,7 @@ export async function scratch<T>(work: (path: string) => Promise<T>) {
 
 function evidence(view: View): Evidence {
   const proof = view.task.approved;
-  if (!proof) throw Error('Prerequisite lacks a reviewed patch.');
+  if (!proof) throw new Error('Prerequisite lacks a reviewed patch.');
   let bytes: Buffer | undefined;
   return { task: view.thread.id, entry: proof.message, hash: proof.hash, base: proof.base,
     async read() {
@@ -58,10 +58,10 @@ type Step = Evidence & { expectedBase?: string };
 // Only an exact prefix represents the ancestor's own checkout. Sibling branches can have different bases.
 async function planStep(root: Commit, patch: Evidence, parents: Evidence[], ordered: Step[]): Promise<Step> {
   if (parents.length && parents.length === ordered.length && parents.every((p, i) => p.task === ordered[i]?.task))
-    return { ...patch, expectedBase: patch.base };
+    {return { ...patch, expectedBase: patch.base };}
   const base = parents.length ? await scratch(cwd =>
     prepareWorkerCheckout({ ...root, cwd, id: patch.task }, undefined, undefined, parents)) : root.revision;
-  if (patch.base !== base) throw Error('Prerequisite was reviewed on a different base.');
+  if (patch.base !== base) throw new Error('Prerequisite was reviewed on a different base.');
   return patch;
 }
 
@@ -72,10 +72,10 @@ export async function prerequisites(root: Commit, roots: string[], read: Read) {
     const saved = visited.get(id);
     if (saved) return saved;
     const prior = await read(id);
-    if (prior.task.state !== 'done') throw Error('Prerequisite is incomplete.');
+    if (prior.task.state !== 'done') throw new Error('Prerequisite is incomplete.');
     const parents = await collect(prior.task.needs);
     if (prior.task.commit) {
-      if (prior.task.commit !== root.revision) throw Error('Prerequisites use different Git commits.');
+      if (prior.task.commit !== root.revision) throw new Error('Prerequisites use different Git commits.');
       const patch = evidence(prior);
       ordered.push(await planStep(root, patch, parents, ordered));
       parents.push(patch);
@@ -124,7 +124,7 @@ async function build(cwd: string, { root, view, read, candidate }: Plan) {
   const base = await prepareWorkerCheckout(spec, candidate, undefined, inputs);
   const approved = view.task.approved;
   const expected = view.task.review?.base ?? approved?.base;
-  if (expected && base !== expected) throw Error('Patch was submitted against a different checkout.');
+  if (expected && base !== expected) throw new Error('Patch was submitted against a different checkout.');
   if (candidate) await apply(cwd, candidate);
   return { cwd, base, commit: root.revision, ...details(view), prerequisiteResults: await expandedResults(view),
     sha256: candidate?.hash, prerequisites: inputs.map(({ task, entry, hash }) => ({ task, message: entry, sha256: hash })) };
@@ -142,7 +142,7 @@ export async function inCheckout<T>(output: string, work: (cwd: string) => Promi
 type CheckoutOptions = { repo?: string; claim?: string; check?: (view: View) => void };
 
 export async function checkout(agent: ForumAgent, id: string, output: string, options: CheckoutOptions = {}) {
-  const read = agent.snapshot(), view = await read(id);
+  const read = agent.snapshot(); const view = await read(id);
   checkClaim(view.task, agent.me, options.claim);
   options.check?.(view);
   const root = await rootFor(view, options.repo);
@@ -152,7 +152,7 @@ export async function checkout(agent: ForumAgent, id: string, output: string, op
     checkClaim(current.task, agent.me, options.claim);
     options.check?.(current);
     checkEvidence(current, checkoutEvidence(view));
-    if (!options.check && current.task.revision !== view.task.revision) throw Error('The task changed during verification.');
+    if (!options.check && current.task.revision !== view.task.revision) throw new Error('The task changed during verification.');
     return result;
   });
 }
@@ -167,18 +167,18 @@ async function verifiedPatch(view: View, read: Read, options: Submission) {
     ? await readSharedFile(resolve(options.file), [process.cwd()], fileLimit, new Set(['.patch', '.diff'])) : options;
   const candidate = { hash: sha256Hex(bytes), data: bytes };
   const { base } = await scratch(cwd => build(cwd, { root, view, read, candidate }));
-  if ('base' in options && base !== options.base) throw Error('The working base changed before submission.');
+  if ('base' in options && base !== options.base) throw new Error('The working base changed before submission.');
   return { base, bytes, hash: candidate.hash };
 }
 
 function checkSubmission({task}:View, actor:string, reviewer:string) {
-  if (!canWork(task.team,actor,reviewer)) throw Error('Check the worker and reviewer on this plan.');
+  if (!canWork(task.team,actor,reviewer)) throw new Error('Check the worker and reviewer on this plan.');
   if (reviewer===actor || task.holder!==actor || task.state!=='claimed')
-    throw Error('Only the holder can submit to an independent reviewer.');
+    {throw new Error('Only the holder can submit to an independent reviewer.');}
 }
 
 export async function submit(agent: ForumAgent, id: string, reviewer: string, options: Submission) {
-  const read = agent.snapshot(), view = await read(id);
+  const read = agent.snapshot(); const view = await read(id);
   const target = discordId(reviewer);
   checkClaim(view.task, agent.me, options.claim);
   const { check, finish } = options;
@@ -192,13 +192,13 @@ export async function submit(agent: ForumAgent, id: string, reviewer: string, op
   if (finish) await finish();
   const expected = check ? undefined : view.task.revision;
   const confirm = check ?? ((fresh: View) => {
-    if (instructionsLine(fresh, target) !== instructions) throw Error('Task instructions changed before submission.');
+    if (instructionsLine(fresh, target) !== instructions) throw new Error('Task instructions changed before submission.');
   });
   const result = await agent.change(id, command, { expected, usage:options.usage, patch: bytes, claim: options.claim, check:confirm, evidence: checkoutEvidence(view) });
   const fresh = await agent.snapshot()(id);
   checkEvidence(fresh, checkoutEvidence(view));
   const message = fresh.messages.find(m => m.id === result.receipt?.revision);
-  if (!message || attachmentVersion(message) !== result.receipt?.version) throw Error('The submitted patch evidence changed.');
+  if (!message || attachmentVersion(message) !== result.receipt?.version) throw new Error('The submitted patch evidence changed.');
   await downloadPatch(fresh, message.id, hash);
   return { ...summary(fresh), receipt: result.receipt };
 }
@@ -210,9 +210,9 @@ type ReviewOptions = {
 };
 
 export async function verifyReview(agent: ForumAgent, id: string, message: string, options: ReviewOptions) {
-  const read = agent.snapshot(), view = await read(id);
+  const read = agent.snapshot(); const view = await read(id);
   const { review, revision } = view.task;
-  if (view.task.state !== 'review' || review?.reviewer !== agent.me || revision !== discordId(message)) throw Error('This review is unavailable or stale.');
+  if (view.task.state !== 'review' || review?.reviewer !== agent.me || revision !== discordId(message)) throw new Error('This review is unavailable or stale.');
   options.check?.(view);
   const root = await rootFor(view, options.repo);
   const candidate = await downloadPatch(view, review.message, review.hash);

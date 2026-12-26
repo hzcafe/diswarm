@@ -79,7 +79,7 @@ async function verifyReviewer(socket: string, result: Pilot) {
 const wrong = (digest: string) => (digest.startsWith('0') ? '1' : '0') + digest.slice(1);
 
 async function verifyDelivery(agent: ForumAgent, root: string, result: Pilot, version: string) {
-  const f = result.forumReceipt, view = await agent.inspect(f.post);
+  const f = result.forumReceipt; const view = await agent.inspect(f.post);
   const get = (message: string) => {
     const entry = view.messages.find(m => m.id === message);
     assert(entry && entry.author === agent.me && entry.bot && !entry.edited);
@@ -87,7 +87,7 @@ async function verifyDelivery(agent: ForumAgent, root: string, result: Pilot, ve
   };
   assert.equal(f.starter, f.post);
   get(f.starter);
-  const verdict = get(f.verdict), reply = get(f.reply);
+  const verdict = get(f.verdict); const reply = get(f.reply);
   assert.equal(verdict.replyTo, f.candidate);
   assert.equal(reply.replyTo, f.starter);
   assert(verdict.text.includes(result.sha256) && verdict.text.includes(result.verdict.slice(0, 1100)));
@@ -123,7 +123,7 @@ async function verifyDelivery(agent: ForumAgent, root: string, result: Pilot, ve
 const source = process.argv[2];
 assert(source, 'Pass the auto-* directory from bun scripts/smoke-swarm.ts --forum-approval-fixture');
 const root = await realpath(source);
-const config = await readConfig(), token = discordToken();
+const config = await readConfig(); const token = discordToken();
 const result = pilot.parse(await Bun.file(join(root, 'result.json')).json());
 const f = result.forumReceipt;
 assert(token && f.forum === config.boardForumId && f.guild === config.guildId);
@@ -135,7 +135,7 @@ assert(isolation, 'Production registry unavailable');
 const rest = new REST({ retries: 0 }).setToken(token);
 const parent = await rest.get(Routes.channel(f.forum)) as APIChannel;
 assert(parent.type === ChannelType.GuildForum && parent.name === 'swarm-pilot' && parent.guild_id === f.guild);
-const agent = await ForumAgent.connect({ get: rest.get.bind(rest), async post() { throw Error('Read-only check'); } }, f.forum);
+const agent = await ForumAgent.connect({ get: rest.get.bind(rest), async post() { throw new Error('Read-only check'); } }, f.forum);
 const reviewer = await verifyReviewer(config.socketPath, result);
 const version = messageVersion(await getMessage(rest, f.post, f.candidate));
 await verifyDelivery(agent, root, result, version);

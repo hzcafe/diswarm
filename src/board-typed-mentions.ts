@@ -90,9 +90,9 @@ export async function settleTypedMentions(
   // as a whole: unmasked, its first word would be read as a native handle.
   let marker = '\uE000';
   while (text.includes(marker)) marker = '\uE000' + randomUUID();
-  const bindings: { written: string; actor: MentionedActor | null }[] = [];
-  let from = 0,
-    masked = '';
+  const bindings: Array<{ written: string; actor: MentionedActor | null }> = [];
+  let from = 0;
+    let masked = '';
   for (const match of [...matches.values()].sort((a, b) => a.start - b.start)) {
     if (match.start < from) continue;
     masked += text.slice(from, match.start) + marker + bindings.length + '\uE001';
@@ -110,9 +110,9 @@ export async function settleTypedMentions(
   const unique = new Map(bindings.map((b) => [b.written, { ...b, candidates: [] as MentionedActor[] }]));
   const mentions = [...unique.values(), ...result.mentions];
   if (resolved.length > 10_000 && text.length <= 10_000)
-    return {
+    {return {
       text,
       mentions: mentions.map((m) => (m.actor ? { written: m.written, actor: null, candidates: [m.actor] } : m))
-    };
+    };}
   return { text: resolved, mentions };
 }

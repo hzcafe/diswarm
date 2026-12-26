@@ -70,7 +70,7 @@ test('the timestamp of a Discord receipt decides deadline races and old manual c
   const d = discord();
   const post = d.create('Timed', '!task');
   const held = await d.run(alice, 'claim', post, ...short);
-  const api = d.api(alice), send = api.post;
+  const api = d.api(alice); const send = api.post;
   api.post = async (route, options) => {
     d.advance(30000);
     return send(route, options);
@@ -124,11 +124,11 @@ test('competing workers take distinct tasks, and an ambiguous lost claim is reco
   const third = d.create('Three', '!task');
   const fourth = d.create('Four', '!task');
   const args = [...pickup, '--request', 'worker-attempt-3', ...short];
-  const api = d.api(alice), send = api.post;
+  const api = d.api(alice); const send = api.post;
   api.post = async (route, options) => {
     await send(route, options);
-    d.beforeRead.set(third, () => { throw Error('Offline after sending'); });
-    throw Error('Lost response');
+    d.beforeRead.set(third, () => { throw new Error('Offline after sending'); });
+    throw new Error('Lost response');
   };
   await expect(forumCommand(await ForumAgent.connect(api, forum, d.now), ['claim', ...args])).rejects.toThrow('Offline');
   d.beforeRead.clear();
@@ -143,7 +143,7 @@ test('competing workers take distinct tasks, and an ambiguous lost claim is reco
   await expect(d.run(alice, 'claim', ...args)).rejects.toThrow('already ran');
   d.posts.get(third)!.thread.thread_metadata.archived = true;
   await expect(d.run(alice, 'claim', ...args)).rejects.toThrow('already ran');
-  d.beforeRead.set(third, () => { throw Object.assign(Error('Lost access'), { status: 403 }); });
+  d.beforeRead.set(third, () => { throw Object.assign(new Error('Lost access'), { status: 403 }); });
   await expect(d.run(alice, 'claim', ...args)).rejects.toThrow('unavailable');
   expect(d.posts.get(fourth)!.messages).toHaveLength(1);
 });
@@ -175,7 +175,7 @@ test('a waiting worker wakes on expiry without a new Discord head and on the com
   await d.run(alice, 'claim', post, ...short);
   d.advance(29950);
   let lists = 0;
-  const api = d.api(bob), get = api.get;
+  const api = d.api(bob); const get = api.get;
   api.get = async (route, options) => {
     if (route === Routes.guildActiveThreads(guild) && ++lists === 2) d.advance(50);
     return get(route, options);
@@ -197,16 +197,16 @@ test('a waiting worker wakes on expiry without a new Discord head and on the com
 
 test('lease syntax, deleted receipts, author changes and failed writes cannot transfer work silently', async () => {
   const d = discord();
-  const post = d.create('One', '!task'), otherTask = d.create('Two', '!task');
+  const post = d.create('One', '!task'); const otherTask = d.create('Two', '!task');
   for (const value of ['0', '-1', '29', '3601', '123.4', '0x20', ' 900', '3e2'])
-    await expect(d.run(alice, 'claim', post, '--lease-seconds', value)).rejects.toThrow();
+    {await expect(d.run(alice, 'claim', post, '--lease-seconds', value)).rejects.toThrow();}
   for (const options of [['--from', owner], ['--wait-seconds', '3'], ['--request', 'one']])
-    await expect(d.run(alice, 'claim', post, ...options)).rejects.toThrow();
+    {await expect(d.run(alice, 'claim', post, ...options)).rejects.toThrow();}
   for (const content of ['!claim 29', '!claim 30 forged', '!renew 60', '!fail Bad', '!reopen'])
-    d.send(post, owner, content);
+    {d.send(post, owner, content);}
   expect((await d.run(alice, 'show', post)).state).toBe('ready');
   const api = d.api(alice);
-  api.post = async () => { throw Error('Discord offline'); };
+  api.post = async () => { throw new Error('Discord offline'); };
   await expect(forumCommand(await ForumAgent.connect(api, forum, d.now), ['claim', ...pickup])).rejects.toThrow('Discord offline');
   expect(d.posts.get(otherTask)!.messages).toHaveLength(1);
   const view = d.posts.get(post)!;
@@ -231,7 +231,7 @@ test('activity wakes at a claim deadline even while the latest Discord message s
   await d.run(alice, 'claim', post, ...short);
   d.advance(29950);
   let lists = 0;
-  const api = d.api(alice), get = api.get;
+  const api = d.api(alice); const get = api.get;
   api.get = async (route, options) => {
     if (route === Routes.guildActiveThreads(guild) && ++lists === 2) d.advance(50);
     return get(route, options);
@@ -248,7 +248,7 @@ test('a missing final history also blocks retries when an earlier trusted post i
   const pending = d.create('Last', '!task <@' + alice + '>');
   const args = [...pickup, '--request', 'last'];
   expect((await d.run(alice, 'claim', ...args)).id).toBe(pending);
-  d.beforeRead.set(pending, () => { throw Object.assign(Error('Lost access'), { status: 403 }); });
+  d.beforeRead.set(pending, () => { throw Object.assign(new Error('Lost access'), { status: 403 }); });
   await expect(d.run(alice, 'claim', ...args)).rejects.toThrow('unavailable');
   expect(d.posts.get(open)!.messages).toHaveLength(1);
 });

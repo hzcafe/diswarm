@@ -11,7 +11,7 @@ const member = (id:string)=>'<@'+id+'>';
 const author = ' workers '+member(alice);
 const team = author+' '+carol+' reviewers <@!'+bob+'>';
 const task = '[{"text":"Choose a colour"}]';
-const never:Respond = async ()=>{ throw Error('Unexpected inference'); };
+const never:Respond = async ()=>{ throw new Error('Unexpected inference'); };
 const argv = (command:string)=>command.split(' ').slice(2);
 const start = (suffix:string,body:string)=>'!plan '+member(publisher)+suffix+'\n'+body;
 

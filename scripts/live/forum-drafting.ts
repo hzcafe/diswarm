@@ -26,10 +26,10 @@ async function implement(d: ReturnType<typeof reviewFixture>, { task, plan, auth
       return { patch:work.review.hash, revisions };
     }
     const last = review.messages.at(-1);
-    if (review.state !== 'ready' || !last?.text.startsWith('!reject ')) throw Error(JSON.stringify(review.messages));
+    if (review.state !== 'ready' || !last?.text.startsWith('!reject ')) throw new Error(JSON.stringify(review.messages));
     revisions.push({ rejected:work.review.hash, message:last.text });
   }
-  throw Error(JSON.stringify(revisions));
+  throw new Error(JSON.stringify(revisions));
 }
 
 function longGoal(word:string) {
@@ -72,7 +72,7 @@ async function exercise(planner: Harness) {
     const messages = d.posts.get(source)!.messages;
     assert.equal(messages.length,4);
     assert.equal(messages[3]?.message_reference?.message_id,draft);
-    const create = async () => forumCommand(await d.open(publisher),args,async () => { throw Error('Unexpected replan'); });
+    const create = async () => forumCommand(await d.open(publisher),args,async () => { throw new Error('Unexpected replan'); });
     const publication = await create() as { plan:string; release:string };
     const { plan, release } = publication;
     assert.equal(d.posts.size,4,receiptProgress(d,source));

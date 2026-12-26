@@ -18,7 +18,7 @@ test('fresh installs use Diswarm paths and upgrades reuse their original config,
     const result = Bun.spawnSync([process.execPath, '-e', program], {
       cwd: dir, env: { XDG_STATE_HOME: dir, ...env }, stdout: 'pipe', stderr: 'pipe'
     });
-    if (result.exitCode) throw Error(result.stderr.toString());
+    if (result.exitCode) throw new Error(result.stderr.toString());
     return JSON.parse(result.stdout.toString());
   };
   expect(probe()).toEqual(['diswarm.config.json', null, join(dir, 'diswarm/diswarm.sqlite')]);
@@ -87,7 +87,7 @@ test('forum workers require an explicit launcher, pinned repository and finite c
   await Bun.write(path, JSON.stringify({ ...config, swarm: { ...swarm, permissionProfile: undefined } }));
   const ordinary = (await readConfig(path)).swarm!;
   expect(ordinary.permissionProfile).toBeUndefined();
-  const runtime = join(dir, 'codex'), alias = join(dir, 'current-codex');
+  const runtime = join(dir, 'codex'); const alias = join(dir, 'current-codex');
   await Bun.write(runtime, 'test executable'); chmodSync(runtime, 0o700); symlinkSync(runtime, alias);
   await Bun.write(path, JSON.stringify({ ...config, swarm: { ...ordinary, codexExecutable: alias } }));
   const pinned = (await readConfig(path)).swarm!;

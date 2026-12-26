@@ -33,12 +33,12 @@ export interface ActivityPanel {
   shown: number[];
   scopes: ActivityScope[];
   chatHead?:number;
-  directPositions?:import('./board-direct-messages.js').DMPosition[];
+  directPositions?:Array<import('./board-direct-messages.js').DMPosition>;
   subscription?: { id: string; boundary: number; revision: number };
 }
 
 export function activityMentions(text: string, namedChannel = false) {
-  const direct = new Set<string>(), groups = new Set<string>();
+  const direct = new Set<string>(); const groups = new Set<string>();
   if (!text.includes('@')) return { direct, groups };
   boardProse(text, '@', (raw) => {
     if (namedChannel) {
@@ -48,10 +48,10 @@ export function activityMentions(text: string, namedChannel = false) {
           /^(discord:\d{15,20}|agent:[a-f0-9-]{36})$/.test(actor) &&
           Buffer.from(actor).toString('base64url') === hit[1]
         )
-          direct.add(actor);
+          {direct.add(actor);}
       }
       for (const hit of raw.matchAll(/(?<![\w@/\\.-])@(people|everyone)(?![\w-]|\.\w)/gi))
-        groups.add(hit[1]!.toLowerCase() === 'people' ? 'humans' : 'all');
+        {groups.add(hit[1]!.toLowerCase() === 'people' ? 'humans' : 'all');}
     }
     for (const m of raw.matchAll(
       /(?<![\w@/\\.-])(?:<@!?(\d{1,20})>|@\[((?:discord:\d{1,20}|agent:[\da-f-]{36}|local:\d+\+[\w.-]{1,80}|agents-of:discord:\d{1,20}))\]|@(myagents|agents|humans|all)(?![\w-]|\.\w))/gi
@@ -66,12 +66,12 @@ export function activityMentions(text: string, namedChannel = false) {
 }
 
 export class BoardActivity {
-  private baseline: number;
+  private readonly baseline: number;
   constructor(
-    private store: Store,
-    private tasks: TaskBoard,
-    private ownsAgent: (owner: string, id: string) => boolean,
-    private now: () => number
+    private readonly store: Store,
+    private readonly tasks: TaskBoard,
+    private readonly ownsAgent: (owner: string, id: string) => boolean,
+    private readonly now: () => number
   ) {
     store.db
       .exec(`CREATE TABLE IF NOT EXISTS board_activity_subscriptions(forum TEXT,root TEXT,boundary INTEGER,actor TEXT,
@@ -110,7 +110,7 @@ export class BoardActivity {
         .query('INSERT OR IGNORE INTO board_activity_seeds VALUES(?,?,?)')
         .run(forum, task.id, scope.boundary).changes
     )
-      return;
+      {return;}
     this.store.db
       .query(
         `INSERT OR IGNORE INTO board_activity_subscriptions
@@ -139,7 +139,7 @@ export class BoardActivity {
   setSubscription(actor: string, task: Task, mode: FollowMode, expected?: number) {
     const current = this.subscription(actor, task);
     if (expected !== undefined && current.revision !== expected)
-      throw new Error('This subscription changed. Refresh Activity.');
+      {throw new Error('This subscription changed. Refresh Activity.');}
     if (current.mode === mode) return current;
     const { forum } = this.tasks;
     this.store.db
@@ -172,9 +172,9 @@ export class BoardActivity {
       .run(this.tasks.forum, task.id, entry, revision);
   }
   posted(task: Task, entry: number, seq: number, actor: string, text: string, edit = false) {
-    const scope = this.scope(task),
-      { forum } = this.tasks,
-      db = this.store.db;
+    const scope = this.scope(task);
+      const { forum } = this.tasks;
+      const db = this.store.db;
     if (entry !== task.cursor && entry <= scope.boundary) return;
     this.seed(task, scope);
     this.remember(task, entry, seq);
@@ -196,7 +196,7 @@ export class BoardActivity {
       ].filter((v): v is string => Boolean(v?.startsWith('agent:')))
     );
     for (const candidate of [...direct])
-      if (candidate.startsWith('agent:') && !workers.has(candidate)) direct.delete(candidate);
+      {if (candidate.startsWith('agent:') && !workers.has(candidate)) direct.delete(candidate);}
     const owners = [...groups]
       .filter((g) => g.startsWith('agents-of:discord:'))
       .map((g) => g.slice('agents-of:discord:'.length));
@@ -226,10 +226,10 @@ export class BoardActivity {
         : followers;
     followed.delete(actor);
     for (const { recipient } of previous)
-      if (!direct.has(recipient) && !followed.has(recipient))
-        db.query(
+      {if (!direct.has(recipient) && !followed.has(recipient))
+        {db.query(
           "DELETE FROM board_activity_items WHERE forum=? AND recipient=? AND root=? AND boundary=? AND entry=? AND kind='message'"
-        ).run(forum, recipient, task.id, scope.boundary, entry);
+        ).run(forum, recipient, task.id, scope.boundary, entry);}}
     const add =
       db.query(`INSERT INTO board_activity_items(forum,recipient,root,boundary,entry,kind,actor,emoji,event,followed,mentioned)
       VALUES(?,?,?,?,?,'message',?,'',?,?,?) ON CONFLICT(forum,recipient,root,boundary,entry,kind,actor,emoji) DO UPDATE SET
@@ -250,10 +250,10 @@ export class BoardActivity {
       );
     }
     if (!edit)
-      db.query(
+      {db.query(
         `INSERT INTO board_activity_subscriptions VALUES(?,?,?,?,'auto',0,1)
       ON CONFLICT(forum,root,boundary,actor) DO UPDATE SET participated=1`
-      ).run(forum, task.id, scope.boundary, actor);
+      ).run(forum, task.id, scope.boundary, actor);}
   }
   removed(id: string, entry: number) {
     this.store.db
@@ -338,7 +338,7 @@ export class BoardActivity {
       .query<{ n: number }, [string, string, string, number]>('SELECT COUNT(*) AS n' + from + ' AND i.seen=0')
       .get(...args)!.n;
     const rows = this.store.db
-      .query<Omit<ActivityItem, 'seen'> & { seen: number }, (string | number)[]>(
+      .query<Omit<ActivityItem, 'seen'> & { seen: number }, Array<string | number>>(
         `WITH page AS (
       SELECT i.*,json_extract(s.value,'$.channel') AS channel ${from} AND ${selector} AND i.event ${after !== undefined ? '>' : '<'} ?
       ORDER BY i.event ${after !== undefined ? 'ASC' : 'DESC'} LIMIT 6)

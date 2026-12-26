@@ -15,7 +15,7 @@ const pool = [...direct,'--pool'];
 const assigned = '!task <@'+alice+'>';
 const empty = {events:[],unavailable:[],suspended:[]};
 const answer = async ()=>'Finished.';
-const unexpected = async ()=>{throw Error('Unexpected model turn');};
+const unexpected = async ()=>{throw new Error('Unexpected model turn');};
 
 function board() {
   const d = discord();
@@ -152,7 +152,7 @@ test('repeated failures on the second read suspend only the affected task',async
   const scan = serviceScan({agent:await d.open(alice),id:'work',arg:'codex',respond:answer,
     values:{pool:true,direct:true,text:true,limit:'2',from:[owner],tag:[tag],after:d.after}});
   let reads = 0;
-  d.beforeRead.set(post,()=>{if (++reads%2===0) throw Error('Invalid task history');});
+  d.beforeRead.set(post,()=>{if (++reads%2===0) throw new Error('Invalid task history');});
   const failed = {...empty,unavailable:[post]};
   expect(await scan()).toEqual(failed);
   expect(await scan()).toEqual(failed);

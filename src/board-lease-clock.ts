@@ -53,7 +53,7 @@ export async function deliverExpiry(clock: Expiry, deliver: (t: LocalTimerTask) 
 export const auxiliaryVerifier = (registry: Database, forum: string, ticket: string) => (journal: Database) => {
   const expected = new Map<string, { payload: unknown; digest: string | null }>();
   if (hasTable(registry, 'board_managed_alarms'))
-    for (const row of registry
+    {for (const row of registry
       .query<
         { command: string; digest: string | null },
         [string, string]
@@ -61,7 +61,7 @@ export const auxiliaryVerifier = (registry: Database, forum: string, ticket: str
       .iterate(forum, ticket)) {
       const event = leaseTimer(JSON.parse(row.command)).events[0]!;
       expected.set(event.id, { payload: event.payload, digest: row.digest });
-    }
+    }}
   verifyObserver(registry, journal, forum, ticket);
   let index = 0;
   for (const row of journal
@@ -79,11 +79,11 @@ export const auxiliaryVerifier = (registry: Database, forum: string, ticket: str
       row.payload !== JSON.stringify(fact.payload) ||
       (fact.digest !== null && sha256Json(row) !== fact.digest)
     )
-      throw new Error('Unexpected event in the native lease clock.');
+      {throw new Error('Unexpected event in the native lease clock.');}
     expected.delete(row.event_id);
   }
   if ([...expected.values()].some((row) => row.digest !== null))
-    throw new Error('The native lease clock lost a confirmed event.');
+    {throw new Error('The native lease clock lost a confirmed event.');}
 };
 export function confirmedAlarm(journal: Database, command: Expiry) {
   const row = journal

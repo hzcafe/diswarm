@@ -18,14 +18,14 @@ async function active(agent:ForumAgent, request:Context) {
   const current = await readPlan(agent,plan,new Set([agent.me]),{ release,expected:request.plan });
   const fresh = planRequest(await agent.discussion(request.source),request);
   const meta = current.gate.thread.thread_metadata;
-  if (meta?.archived || meta?.locked) throw Error(changed);
+  if (meta?.archived || meta?.locked) throw new Error(changed);
   validate(request,fresh);
   return current;
 }
 
 function validate(request:Context, fresh:ReturnType<typeof planRequest>) {
   if (fresh.digest!==request.digest || fresh.confirmation!==request.confirmation || fresh.report() ||
-      !sameRelease(fresh.result,request.result)) throw Error(changed);
+      !sameRelease(fresh.result,request.result)) throw new Error(changed);
 }
 
 export async function addRequested(agent:ForumAgent, rest:Transport, request:Context, signal?:AbortSignal) {
@@ -36,8 +36,8 @@ export async function addRequested(agent:ForumAgent, rest:Transport, request:Con
   const decline = cancelled(current.views,pending);
   const check = async () => {
     const fresh = await active(agent,request);
-    if (fresh.pending?.id!==pending.id || fresh.pending.digest!==pending.digest) throw Error(changed);
-    if (cancelled(fresh.views,pending)!==decline) throw Error(changed);
+    if (fresh.pending?.id!==pending.id || fresh.pending.digest!==pending.digest) throw new Error(changed);
+    if (cancelled(fresh.views,pending)!==decline) throw new Error(changed);
     signal?.throwIfAborted();
   };
   if (decline) {
@@ -46,11 +46,11 @@ export async function addRequested(agent:ForumAgent, rest:Transport, request:Con
   }
   const {writer,guarded} = await guardedWriter(agent,rest,check);
   const task = await createTask(writer,guarded,followUp(current,pending));
-  if (!task.adoption || !untouched(task)) throw Error(changed);
+  if (!task.adoption || !untouched(task)) throw new Error(changed);
   const body = additionReceipt(pending,task.id,task.adoption.message,task.adoption.version);
   const sent = await agent.answer(plan,pending.id,body,check);
   const saved = await active(agent,request);
-  if (saved.extra?.members.get(task.id)?.receipt!==sent.id) throw Error(changed);
+  if (saved.extra?.members.get(task.id)?.receipt!==sent.id) throw new Error(changed);
   return { plan,release,added:task.id,message:sent.id };
 }
 
@@ -66,6 +66,6 @@ async function guardedWriter(agent:ForumAgent, rest:Transport, check:()=>Promise
   };
   const { ForumAgent:Client } = await import('./forum-agent.js');
   const writer = await Client.connect(guarded,agent.forum,agent.now);
-  if (writer.me!==agent.me || writer.guild!==agent.guild) throw Error(changed);
+  if (writer.me!==agent.me || writer.guild!==agent.guild) throw new Error(changed);
   return { writer,guarded };
 }

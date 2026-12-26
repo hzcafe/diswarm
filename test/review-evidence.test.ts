@@ -22,7 +22,7 @@ test('verifier reports preserve legacy receipts and require severity only on con
   expect(checkedVerdicts([confirmed], 1)).toEqual([legacy]);
   expect(checkedVerdicts([rejected, confirmed], 2, 2)).toEqual([confirmed, rejected]);
   for (const invalid of [legacy, { ...legacy, severity: null }, { ...rejected, finding: 1, severity: 'low' }])
-    expect(() => checkedVerdicts([invalid], 1, 2)).toThrow();
+    {expect(() => checkedVerdicts([invalid], 1, 2)).toThrow();}
 
   const wire = new AjvJsonSchemaValidator();
   const accepts = (format: 2 | undefined, verdicts: unknown[]) =>
@@ -59,8 +59,8 @@ test('report grouping covers all confirmed citations exactly once and follows th
 });
 
 test('review coverage matches the pinned Git tree including empty, dot-only, wide and non-UTF8 trees', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'dx-review-tree-')),
-    repo = join(root, 'seed');
+  const root = mkdtempSync(join(tmpdir(), 'dx-review-tree-'));
+    const repo = join(root, 'seed');
   mkdirSync(repo);
   const git = (...args: string[]) => execFileSync('git', ['-C', repo, ...args]);
   const commit = () => {
@@ -81,9 +81,9 @@ test('review coverage matches the pinned Git tree including empty, dot-only, wid
     }
     writeFileSync(Buffer.concat([Buffer.from(repo + '/odd\nname-'), Buffer.from([0xff])]), 'odd');
     symlinkSync('/does-not-exist-dx-fixture', join(repo, 'link'));
-    const revision = commit(),
-      groups = await reviewAreas(repo, revision, 4),
-      files = groups.flat();
+    const revision = commit();
+      const groups = await reviewAreas(repo, revision, 4);
+      const files = groups.flat();
     expect(groups.length).toBe(4);
     expect(
       Buffer.concat(
@@ -128,11 +128,11 @@ test('review evidence leaves a new worker tree clean and reopens legacy evidence
     git(repository, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@localhost', 'commit', '-qm', 'base');
     const revision = git(repository, 'rev-parse', 'HEAD');
     writeFileSync(join(repository, 'receipt.txt'), 'revised\n');
-    const data = execFileSync('git', ['-C', repository, 'diff', '--binary']),
-      hash = Bun.SHA256.hash(data, 'hex');
+    const data = execFileSync('git', ['-C', repository, 'diff', '--binary']);
+      const hash = Bun.SHA256.hash(data, 'hex');
     for (const metadata of [true, false]) {
-      const id = metadata ? 'new' : 'legacy',
-        cwd = join(root, id);
+      const id = metadata ? 'new' : 'legacy';
+        const cwd = join(root, id);
       const spec = { id, cwd, repository, revision, ...(metadata ? { reviewInMetadata: true as const } : {}) };
       await prepareWorkerCheckout(spec, { data, hash });
       const path = metadata ? `.git/review-${hash}.patch.txt` : `review-${hash}.patch.txt`;

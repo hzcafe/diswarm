@@ -16,16 +16,16 @@ import { compact, inline } from './render.js';
 type Input = ButtonInteraction | ChatInputCommandInteraction | ModalSubmitInteraction;
 
 export async function interactTaskReply(input: Input, board: BoardService | undefined, forum?: string) {
-  const member = input.user.id,
-    channel = input.channelId!;
+  const member = input.user.id;
+    const channel = input.channelId!;
   const hidden = { flags: MessageFlags.Ephemeral as const, allowedMentions: { parse: [] } };
   try {
     if (!board || !threadIn(input.channel, forum))
-      throw new Error('Open the reply composer in a recorded task post.');
+      {throw new Error('Open the reply composer in a recorded task post.');}
     const opened = board.inThread(channel);
     if (!opened?.recordAfter) throw new Error('Open the reply composer in a recorded task post.');
-    const task = opened.id,
-      boundary = opened.recordAfter;
+    const task = opened.id;
+      const boundary = opened.recordAfter;
     const guard = async <T>(work: () => T) => {
       if (!(await board.postAccess(member, channel, 'write'))) throw new Error('The task post is unavailable.');
       board.checkOpen();
@@ -41,7 +41,7 @@ export async function interactTaskReply(input: Input, board: BoardService | unde
       if (!token || action !== (input.isButton() ? 'compose' : 'send')) throw new Error('Open the reply composer again.');
       const draft = board.browser.load(member, channel, token, 'Open the reply composer again.', 'replyDraft');
       if (draft.task !== task || draft.boundary !== boundary)
-        throw new Error('Open the reply composer again.');
+        {throw new Error('Open the reply composer again.');}
       if (input.isButton()) {
         await guard(() => {});
         const field = textInput('text', 'Reply', 4000, TextInputStyle.Paragraph);

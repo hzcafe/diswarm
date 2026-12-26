@@ -13,14 +13,14 @@ import { BoardService, boardCli } from '../src/board-service.js';
 
 test('offline staging verifies journal, task graph, receipts, paused states and a cold read before publication', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'dx-stage-'));
-  const source = join(dir, 'source'),
-    output = join(dir, 'output'),
-    db = join(source, 'discordex.sqlite');
-  const store = new Store(db),
-    board = new TaskBoard(store, '7', () => {});
-  const owner = 'local:11+operator',
-    worker = 'local:11+worker',
-    token = randomBytes(32).toString('base64url');
+  const source = join(dir, 'source');
+    const output = join(dir, 'output');
+    const db = join(source, 'discordex.sqlite');
+  const store = new Store(db);
+    const board = new TaskBoard(store, '7', () => {});
+  const owner = 'local:11+operator';
+    const worker = 'local:11+worker';
+    const token = randomBytes(32).toString('base64url');
   const act = (who: string, command: BoardCommand) => board.execute(who, crypto.randomUUID(), command);
   const root = (text: string, needs: string[] = []) => act(owner, { action: 'create', text, needs });
   const claim = (id: string) => act(worker, { action: 'claim', id, token });
@@ -33,10 +33,10 @@ test('offline staging verifies journal, task graph, receipts, paused states and 
     for (let i = 0; i < 2; i++) act(worker, { action: 'release', id: ready.id, epoch: claim(ready.id).epoch, token });
     const waiting = root('Wait for revision', [ready.id]);
     act(owner, { action: 'assign', id: waiting.id, assignee: worker });
-    const failed = root('Failed'),
-      canceled = root('Canceled'),
-      held = root('Owner hold'),
-      asked = root('Worker question');
+    const failed = root('Failed');
+      const canceled = root('Canceled');
+      const held = root('Owner hold');
+      const asked = root('Worker question');
     act(worker, { action: 'fail', id: failed.id, epoch: claim(failed.id).epoch, token, result: 'Test failed' });
     act(owner, { action: 'hold', id: canceled.id, reason: 'Check', kind: 'needs_input' });
     act(owner, { action: 'cancel', id: canceled.id, reason: 'Superseded' });
@@ -54,8 +54,8 @@ test('offline staging verifies journal, task graph, receipts, paused states and 
       upstreamEpoch: 0
     });
     expect(await stageBoardTasks(source, '7', output)).toMatchObject({ directory: staged.directory, reused: true });
-    const old = join(dir, 'parked-v2'),
-      oldFork = join(dir, 'working-v2');
+    const old = join(dir, 'parked-v2');
+      const oldFork = join(dir, 'working-v2');
     await cp(staged.directory, old, { recursive: true });
     await cp(join(old, 'upstream'), oldFork, { recursive: true });
     const { discussion, ...previous } = manifest;
@@ -99,7 +99,7 @@ test('offline staging verifies journal, task graph, receipts, paused states and 
 
 test('a staged task on the second listing page keeps its source identity and is checked again on reuse', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'dx-stage-pages-'));
-  const source = join(dir, 'source'), output = join(dir, 'output'), owner = 'discord:42';
+  const source = join(dir, 'source'); const output = join(dir, 'output'); const owner = 'discord:42';
   const store = new Store(join(source, 'discordex.sqlite'));
   try {
     const board = new TaskBoard(store, '7', () => {});
@@ -133,8 +133,8 @@ test('independent native authorities cannot preserve a short remaining lease or 
     () => {},
     () => now
   );
-  const actor = 'local:11+worker',
-    token = randomBytes(32).toString('base64url');
+  const actor = 'local:11+worker';
+    const token = randomBytes(32).toString('base64url');
   const act = (command: BoardCommand) => board.execute(actor, crypto.randomUUID(), command);
   const authority = await openBoardAuthority(dir);
   const post = (path: string, payload: unknown) =>
@@ -169,7 +169,7 @@ test('independent native authorities cannot preserve a short remaining lease or 
 
 test('edited incoming and settled outgoing replies reproduce sealed discussion fingerprints across format versions', () => {
   const store = new Store(':memory:');
-  const forum = '7', actor = 'discord:71', task = 'recorded-task', channel = '81';
+  const forum = '7'; const actor = 'discord:71'; const task = 'recorded-task'; const channel = '81';
   try {
     const board = new TaskBoard(store, forum, () => {});
     const entry = store.db.transaction(() => {
@@ -197,7 +197,7 @@ test('edited incoming and settled outgoing replies reproduce sealed discussion f
 
 test('a source is refused when an enrollment recorded by the native writer names another owner or a missing agent', () => {
   const store = new Store(':memory:');
-  const forum = '7', actor = 'discord:71', task = 'recorded-task';
+  const forum = '7'; const actor = 'discord:71'; const task = 'recorded-task';
   try {
     const board = new TaskBoard(store, forum, () => {});
     store.db.transaction(() => {
@@ -223,15 +223,15 @@ test('a source is refused when an enrollment recorded by the native writer names
 });
 
 test('stage the current Discord discussion with stable reply targets, cold evidence and authenticated copy receipts', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'dx-discussion-stage-')),
-    source = join(dir, 'source'),
-    stages = join(dir, 'stages');
-  const db = new Store(join(source, 'discordex.sqlite')),
-    forum = '7',
-    post = '81',
-    owner = 'discord:71',
-    actor = 'local:11+review',
-    b = new BoardService(db, forum, () => {});
+  const dir = await mkdtemp(join(tmpdir(), 'dx-discussion-stage-'));
+    const source = join(dir, 'source');
+    const stages = join(dir, 'stages');
+  const db = new Store(join(source, 'discordex.sqlite'));
+    const forum = '7';
+    const post = '81';
+    const owner = 'discord:71';
+    const actor = 'local:11+review';
+    const b = new BoardService(db, forum, () => {});
   const task = b.act(owner, 'adopt', {
     action: 'create',
     channel: post,
@@ -261,8 +261,8 @@ test('stage the current Discord discussion with stable reply targets, cold evide
   const bytes = Buffer.from(
       'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9W+ZRFkAAAAASUVORK5CYII=',
       'base64'
-    ),
-    digest = new Bun.CryptoHasher('sha256').update(bytes).digest('hex');
+    );
+    const digest = new Bun.CryptoHasher('sha256').update(bytes).digest('hex');
   const file = { hash: digest, size: bytes.length, kind: 'file' as const, name: 'evidence one.png' };
   const entry = b.post(actor, 'staged-file', 'file', task.id, { text: 'Candidate', files: [file], replyTo: '102' }, [
     { ...file, data: bytes }
@@ -284,9 +284,9 @@ test('stage the current Discord discussion with stable reply targets, cold evide
     const manifest = JSON.parse(await readFile(join(stage.directory, 'manifest.json'), 'utf8'));
     expect(stage.discussionCopies).toBe(106);
     const copies = manifest.discussion.copies;
-    const first = copies.find((c: any) => c.message === '101'),
-      second = copies.find((c: any) => c.message === '102'),
-      proof = copies.find((c: any) => c.message === '200');
+    const first = copies.find((c: any) => c.message === '101');
+      const second = copies.find((c: any) => c.message === '102');
+      const proof = copies.find((c: any) => c.message === '200');
     expect(first).toMatchObject({ task: task.id, entry: original.seq, revision: edited.seq, direction: 'incoming' });
     expect(proof.files[0]).toMatchObject({
       name: file.name,
@@ -332,8 +332,8 @@ test('stage the current Discord discussion with stable reply targets, cold evide
     db.db.query('DELETE FROM artifact_blobs WHERE hash=?').run(digest);
     // The cached blob expires after parking. Recovery still accepts the verified source hash and leaves the cache empty.
     const recovered = await recoverBoardTasks(source, stage.directory, fork, join(dir, 'recoveries'));
-    const s = new Store(join(recovered.directory, 'discordex.sqlite')),
-      bridge = new BoardService(s, forum, () => {});
+    const s = new Store(join(recovered.directory, 'discordex.sqlite'));
+      const bridge = new BoardService(s, forum, () => {});
     try {
       bridge.listen(recovered.directory);
       expect(

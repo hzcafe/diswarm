@@ -26,7 +26,7 @@ export async function runBoardWorker(dir: string, args: string[]): Promise<numbe
   const stop = new AbortController();
   let interrupted = 0;
   const interrupt = (code: number) => { interrupted = code; stop.abort(new Error('Worker interrupted')); };
-  const sigint = () => interrupt(130), sigterm = () => interrupt(143);
+  const sigint = () => interrupt(130); const sigterm = () => interrupt(143);
   process.on('SIGINT', sigint); process.on('SIGTERM', sigterm);
   try {
     let task: Task;

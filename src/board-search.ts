@@ -35,15 +35,15 @@ export interface SearchHit {
   channel: string | null;
   message: string | null;
   snippet: string;
-  highlights: [number, number][];
+  highlights: Array<[number, number]>;
   files: string[];
 }
 
 export function searchQuery(text: unknown, sort: unknown = 'newest'): SearchQuery {
   if (typeof text !== 'string' || !text.trim() || text.length > 500)
-    throw new Error('Supply a Board search of 1–500 characters.');
+    {throw new Error('Supply a Board search of 1–500 characters.');}
   if (sort !== 'newest' && sort !== 'oldest' && sort !== 'relevance')
-    throw new Error('Choose newest, oldest or relevance.');
+    {throw new Error('Choose newest, oldest or relevance.');}
   return { text: text.trim(), sort };
 }
 function date(value: string, clock: number) {
@@ -59,7 +59,7 @@ function date(value: string, clock: number) {
       !Number.isFinite(start) ||
       new Date(start).toISOString().slice(0, 10) !== value
     )
-      throw new Error('Use a UTC date, today, yesterday, or a relative age such as 7d.');
+      {throw new Error('Use a UTC date, today, yesterday, or a relative age such as 7d.');}
   }
   return start;
 }
@@ -68,7 +68,7 @@ function flag(options: Record<string, string>, message: string) {
   const values = new Map(Object.entries(options));
   return (name: string) => {
     const sql = values.get(name);
-    if (!sql) throw Error(message);
+    if (!sql) throw new Error(message);
     return sql;
   };
 }
@@ -84,14 +84,14 @@ const flags = new Map(Object.entries({
 }));
 export function compileSearch(query: SearchQuery, position?: SearchPosition) {
   const clock = position?.clock ?? Date.now();
-  const terms: string[] = [], bindings: (string | number)[] = [], conditions: string[] = [];
-  const add = (sql: string, ...args: (number | string)[]) => {
+  const terms: string[] = []; const bindings: Array<string | number> = []; const conditions: string[] = [];
+  const add = (sql: string, ...args: Array<number | string>) => {
     conditions.push(sql);
     bindings.push(...args);
   };
-  let replies = false, channel = false;
+  let replies = false; let channel = false;
   for (const match of query.text.matchAll(/(?:([a-z]+):("[^"]*"|\S+)|"([^"]*)"|(\S+))/gi)) {
-    const op = match[1]?.toLowerCase() ?? '', value = (match[2] ?? '').replace(/^"|"$/g, '');
+    const op = match[1]?.toLowerCase() ?? ''; const value = (match[2] ?? '').replace(/^"|"$/g, '');
     const expression = flags.get(op);
     if (op === 'from') add('d.actor=?', value);
     else if (op === 'in') {
@@ -99,7 +99,7 @@ export function compileSearch(query: SearchQuery, position?: SearchPosition) {
       add('scope.channel=?', value.replace(/^<#(\d+)>$/, '$1'));
     } else if (op === 'to' || op === 'mentions') {
       const id = value.replace(/^(?:discord:|<@!?)(\d+)>?$/, '$1');
-      if (!/^\d{1,20}$/.test(id)) throw Error('Use a Discord member ID with to: or mentions:.');
+      if (!/^\d{1,20}$/.test(id)) throw new Error('Use a Discord member ID with to: or mentions:.');
       add('EXISTS (SELECT 1 FROM json_each(d.mentions) WHERE value=?)', id);
     } else if (op === 'before' || op === 'after' || op === 'on') {
       const instant = date(value, clock);
@@ -115,7 +115,7 @@ export function compileSearch(query: SearchQuery, position?: SearchPosition) {
   }
   const fts = terms.join(' AND ');
   if (fts) add('board_search_fts MATCH ?', fts);
-  if (!conditions.length && !replies) throw Error('Supply a word, quoted phrase or search filter.');
+  if (!conditions.length && !replies) throw new Error('Supply a word, quoted phrase or search filter.');
   return { sort: query.sort, position, clock, bindings, channel, replies, fts,
     where: conditions.map(sql => ' AND ' + sql).join(''),
     ftsJoin: fts ? ' JOIN board_search_fts ON board_search_fts.rowid=d.entry ' : ' ' };
@@ -129,8 +129,8 @@ type SearchFact = Extract<BoardHistoryFact, { type: 'message.posted' | 'message.
 export class BoardSearch {
   private initialized = false;
   constructor(
-    private store: Store,
-    private forum: string
+    private readonly store: Store,
+    private readonly forum: string
   ) {}
   private get cursorKey() { return 'board-search-v1:' + this.forum; }
   private checkpoint() { return Number(this.store.getMeta(this.cursorKey) ?? 0); }
@@ -200,17 +200,17 @@ export class BoardSearch {
     const source = fact.source;
     if (fact.type === 'message.deleted') {
       if (fact.revises !== undefined)
-        db.query('DELETE FROM board_search_docs WHERE forum=? AND root=? AND entry=?').run(this.forum,row.root,fact.revises);
-      else if (source) db.query('DELETE FROM board_search_docs WHERE forum=? AND root=? AND origin=? AND message=?').run(
+        {db.query('DELETE FROM board_search_docs WHERE forum=? AND root=? AND entry=?').run(this.forum,row.root,fact.revises);}
+      else if (source) {db.query('DELETE FROM board_search_docs WHERE forum=? AND root=? AND origin=? AND message=?').run(
         this.forum,
         row.root,
         source.channel,
         source.message
-      );
+      );}
       return;
     }
-    const text = fact.text ?? '',
-      files = JSON.stringify((fact.files ?? []).map((f) => f.name));
+    const text = fact.text ?? '';
+      const files = JSON.stringify((fact.files ?? []).map((f) => f.name));
     const mentions = JSON.stringify([...new Set([...text.matchAll(/<@!?(\d{1,20})>/g)].map((m) => m[1]))]);
     if (fact.revises !== undefined) {
       if (fact.hostOnly) return;
@@ -246,7 +246,7 @@ export class BoardSearch {
     this.prepare();
     const scope = search.channel ? `JOIN (SELECT forum,id,json_extract(view,'$.channel') AS channel FROM board_tasks) scope
       ON scope.forum=d.forum AND scope.id=d.root` : '';
-    return this.store.db.query<{ root: string }, (number | string)[]>(
+    return this.store.db.query<{ root: string }, Array<number | string>>(
       'SELECT DISTINCT d.root FROM board_search_docs d' + search.ftsJoin + scope + ' WHERE d.forum=?' + search.where)
       .all(this.forum, ...search.bindings)
       .map((r) => r.root);
@@ -266,8 +266,8 @@ export class BoardSearch {
 
   page(search: Search, scopes: SearchScope[]) {
     const { sort, position, clock, fts } = search;
-    const latest = this.prepare(), through = position?.through ?? latest;
-    const params: (string | number)[] = [JSON.stringify(scopes), this.forum, through, ...search.bindings];
+    const latest = this.prepare(); const through = position?.through ?? latest;
+    const params: Array<string | number> = [JSON.stringify(scopes), this.forum, through, ...search.bindings];
     let where = ' WHERE d.forum=? AND d.revision<=? AND ' + inScope + search.where;
     if (search.replies) {
       where += ` AND EXISTS (SELECT 1 FROM board_search_docs child WHERE child.forum=d.forum AND child.root=d.root
@@ -275,7 +275,7 @@ export class BoardSearch {
         AND (d.isRoot=1 OR child.replyTo=d.message OR child.replyTo=outbox.message))`;
       params.push(through);
     }
-    const relevance = sort === 'relevance' && Boolean(fts), oldest = sort === 'oldest';
+    const relevance = sort === 'relevance' && Boolean(fts); const oldest = sort === 'oldest';
     // Count highlighted spans in this document. bm25 would fold corpus statistics, hidden posts included, into the score.
     const score = relevance
       ? "length(CAST(highlight(board_search_fts,0,'',char(1)) AS BLOB))-length(CAST(d.body AS BLOB))"
@@ -293,7 +293,7 @@ export class BoardSearch {
     const count = this.store.db
       .query<
         { n: number },
-        (number | string)[]
+        Array<number | string>
       >(scopeTable + ' SELECT COUNT(*) AS n FROM (SELECT 1' + matches + ' LIMIT 1001)')
       .get(...params)!.n;
     let seek = '';
@@ -308,7 +308,7 @@ export class BoardSearch {
     }
     // Compute excerpts only for the returned page. A common prefix can match thousands of messages.
     const rows = this.store.db
-      .query<Omit<SearchHit, 'files' | 'highlights'> & { score: number; fileJson: string }, (number | string)[]>(
+      .query<Omit<SearchHit, 'files' | 'highlights'> & { score: number; fileJson: string }, Array<number | string>>(
         scopeTable +
           `, selected AS MATERIALIZED (
       SELECT d.entry,d.at,scope.channel,${score} AS score ${matches}${seek} ORDER BY ${order} LIMIT 6)
@@ -320,7 +320,7 @@ export class BoardSearch {
       .all(...params, ...(fts ? [mark, mark, fts] : []));
     const { items, next } = cursorPage(rows, 5, ({ at, entry, score }) => ({ through, at, entry, score, clock }));
     const hits: SearchHit[] = items.map(({ score, fileJson, snippet: marked, ...hit }) => {
-      const highlights: [number, number][] = [];
+      const highlights: Array<[number, number]> = [];
       let snippet = '';
       for (const [i, chunk] of marked.split(mark).entries()) {
         const start = snippet.length;

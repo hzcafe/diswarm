@@ -101,7 +101,7 @@ test('forwards and foreign references neither bypass mute nor enter the direct r
   const own = await d.run(alice, 'post', post, 'Ready');
   await d.watch(post, 'mute');
   for (const invalid of [{ type: 1 }, { guild_id: other }, { channel_id: other }])
-    d.send(post, owner, 'Forward', { message_reference: { message_id: own.id, ...invalid } });
+    {d.send(post, owner, 'Forward', { message_reference: { message_id: own.id, ...invalid } });}
   const history = await d.run(alice, 'history', post, own.id);
   expect(history.messages.map(m => m.replyTo)).toEqual([undefined, undefined, undefined]);
   d.send(post, owner, 'Webhook', { webhook_id: other, message_reference: { message_id: own.id } });
@@ -114,7 +114,7 @@ test('forwards and foreign references neither bypass mute nor enter the direct r
 
 test('a forward or wrong guild cannot confirm a sent answer or recover one on restart', async () => {
   for (const invalid of [{ type: 1 }, { guild_id: other }, { channel_id: other }]) {
-    const d = discord(), api = d.api(alice);
+    const d = discord(); const api = d.api(alice);
     const post = d.create('Design', 'Color?');
     const send = api.post;
     api.post = async (route, opts) => {
@@ -168,7 +168,7 @@ test('an edit or deletion stays visible after acknowledgement, while refreshed a
   expect((await d.read()).items).toEqual([]);
   const bytes = readFileSync(d.path);
   for (const text of ['Sensitive draft', 'Corrected', 'receipt.patch', 'cdn.discordapp.com', 'renewed'])
-    expect(bytes.includes(text)).toBe(false);
+    {expect(bytes.includes(text)).toBe(false);}
 });
 
 test('an unreadable post retains its place, even when a newer post is acknowledged first', async () => {
@@ -177,14 +177,14 @@ test('an unreadable post retains its place, even when a newer post is acknowledg
   const offered = await d.read();
   const newer = d.create('Public', 'Question <@' + alice + '>');
   expect((await d.read()).receipt).toBe(offered.receipt);
-  d.beforeRead.set(hidden, () => { throw Object.assign(Error('denied'), { status: 403 }); });
+  d.beforeRead.set(hidden, () => { throw Object.assign(new Error('denied'), { status: 403 }); });
   const page = await d.read();
   expect(page.unavailable).toEqual([hidden]);
   expect(page.items.map(i => i.id)).toEqual([newer]);
   expect(JSON.stringify(page)).not.toContain('Secret');
   await expect(d.ack(offered.receipt)).rejects.toThrow('stale');
   await d.ack(page.receipt);
-  d.beforeRead.set(hidden, () => { throw Object.assign(Error('busy'), { status: 503 }); });
+  d.beforeRead.set(hidden, () => { throw Object.assign(new Error('busy'), { status: 503 }); });
   await expect(d.read()).rejects.toThrow('busy');
   d.beforeRead.clear();
   const again = await d.read();
@@ -233,7 +233,7 @@ test('a restarted worker recovers an exact answer after losing the write receipt
       message_reference: { channel_id: post, message_id: post, fail_if_not_exists: true } });
     await send(route, options);
     sent++;
-    throw Error('Lost Discord response');
+    throw new Error('Lost Discord response');
   };
   const args = [post, post, 'Aqua', '--version', page.items[0]!.version!];
   const receipt = await forumCommand(await ForumAgent.connect(api, forum), ['answer', ...args]);
@@ -271,7 +271,7 @@ test('an idle wait checks thread heads cheaply and reconciles an edit before ret
   const post = d.create('Preview', 'Unaddressed discussion');
   const api = d.api(alice);
   const get = api.get;
-  let pages = 0, lists = 0;
+  let pages = 0; let lists = 0;
   api.get = async (route, options) => {
     if (route === Routes.guildActiveThreads(guild)) lists++;
     const response = await get(route, options);
@@ -331,7 +331,7 @@ test('a dependent that the worker created reports readiness and its withdrawal w
 
 test('a watched task delivers new transitions and a direct review request survives mute', async () => {
   const d = fixture();
-  const base = 'a'.repeat(40), hash = 'b'.repeat(64);
+  const base = 'a'.repeat(40); const hash = 'b'.repeat(64);
   const post = d.create('Review', '!task at ' + base);
   await d.watch(post, 'follow');
   expect((await d.read()).items).toEqual([]);
@@ -410,8 +410,8 @@ test('a recent answer on a long post reads one page plus the starter, including 
   const post = d.create('Preview', 'Brief');
   for (let i = 0; i < 5000; i++) d.send(post, owner, 'Earlier');
   const input = d.send(post, owner, 'Color?');
-  const api = d.api(alice), get = api.get, send = api.post;
-  let pages = 0, starters = 0, writes = 0;
+  const api = d.api(alice); const get = api.get; const send = api.post;
+  let pages = 0; let starters = 0; let writes = 0;
   api.get = async (route, opts) => {
     if (route === Routes.channelMessage(post, post)) starters++;
     if (route === Routes.channelMessages(post)) pages++;
@@ -420,7 +420,7 @@ test('a recent answer on a long post reads one page plus the starter, including 
   api.post = async (route, opts) => {
     writes++;
     await send(route, opts);
-    throw Error('Lost response');
+    throw new Error('Lost response');
   };
   const reply = async () => forumCommand(await ForumAgent.connect(api, forum), ['answer', post, input.id, 'Aqua']);
   const receipt = await reply();

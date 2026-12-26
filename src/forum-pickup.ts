@@ -17,7 +17,7 @@ function unavailable(view:RecordView) {
 }
 
 function candidates(views: RecordView[], actor: string) {
-  const assigned = [], available = [];
+  const assigned = []; const available = [];
   let deadline = Infinity;
   for (const view of views) {
     if (unavailable(view)) continue;
@@ -42,8 +42,8 @@ async function acquire(agent: ForumAgent, visible: RecordView[], options: Pickup
           options.signal?.throwIfAborted();
           if (!matchesDirect(fresh,options)) throw new ClaimTaken('Assignment changed.');
           if (fresh.task.pickup?.paused) throw new ClaimTaken('Pickup paused.');
-          if (!canWork(fresh.task.team,agent.me,options.reviewer)) throw Error('The plan team changed.');
-          if (!canPick(fresh, options) || fresh.task.commit !== view.task.commit) throw Error('The task commit changed before pickup.');
+          if (!canWork(fresh.task.team,agent.me,options.reviewer)) throw new Error('The plan team changed.');
+          if (!canPick(fresh, options) || fresh.task.commit !== view.task.commit) throw new Error('The task commit changed before pickup.');
         } });
       return { result, deadline };
     } catch (error) {
@@ -62,7 +62,7 @@ export function matchesDirect(view:RecordView, {direct}:Pick<QueueScope,'direct'
 }
 
 type Wait = QueueScope & { seconds: number; archived?: boolean; signal?: AbortSignal };
-type Attempt<T> = (views: (RecordView | null | undefined)[], closed: boolean) => Promise<{ result?: T; deadline?: number }>;
+type Attempt<T> = (views: Array<RecordView | null | undefined>, closed: boolean) => Promise<{ result?: T; deadline?: number }>;
 
 async function poll(agent: ForumAgent, options: Wait, trusted: Set<string>, previous?: string) {
   if (options.plan) {
@@ -81,7 +81,7 @@ async function poll(agent: ForumAgent, options: Wait, trusted: Set<string>, prev
 
 export async function waitForReady<T>(agent: ForumAgent, options: Wait, trusted: Set<string>, attempt: Attempt<T>): Promise<T | undefined> {
   const end = Date.now() + options.seconds * 1000;
-  let heads: string | undefined, recheck = 0;
+  let heads: string | undefined; let recheck = 0;
   for (;;) {
     options.signal?.throwIfAborted();
     const page = await poll(agent, options, trusted, Date.now() >= recheck ? undefined : heads);
@@ -110,7 +110,7 @@ export async function nextReady(agent: ForumAgent, options: Pickup, rounds?: Rou
   const waiting = { ...options, archived: !!options.request && !options.only };
   const selected = await waitForReady<ReturnType<typeof summary> | null>(agent, waiting, trusted, async (views, closed) => {
     options.signal?.throwIfAborted();
-    if (keys.length && views.includes(undefined)) throw Error('Cannot check prior pickup receipts while a trusted post is unavailable.');
+    if (keys.length && views.includes(undefined)) throw new Error('Cannot check prior pickup receipts while a trusted post is unavailable.');
     const visible = views.filter((v): v is RecordView => !!v);
     const plan = nextClaim(visible, agent.me, keys, { command, rounds, plan:options.plan });
     index = plan.index;
@@ -123,6 +123,6 @@ export async function nextReady(agent: ForumAgent, options: Pickup, rounds?: Rou
 
 export async function takeReady(agent: ForumAgent, options: Pickup) {
   const { selected } = await nextReady(agent, options);
-  if (!selected) throw Error('No ready task for this agent among trusted authors.');
+  if (!selected) throw new Error('No ready task for this agent among trusted authors.');
   return selected;
 }

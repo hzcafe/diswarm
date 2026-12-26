@@ -18,16 +18,16 @@ export class Bridge {
   workerApprovalStopped?: (threadId: string, turnId?: string) => boolean;
   private chain: Promise<unknown> = Promise.resolve();
   private activeFlush?: Promise<void>;
-  private linking = new Map<string, Promise<Binding>>();
+  private readonly linking = new Map<string, Promise<Binding>>();
   private deliveryTimer?: ReturnType<typeof setInterval>;
   private stopped = false;
   readonly runtimes: SessionHarnesses;
   /** The Codex harness, for the worker launcher and for tests that feed it daemon events. */
   readonly codexSessions: CodexSessions;
-  private artifacts: Artifacts;
+  private readonly artifacts: Artifacts;
 
   constructor(readonly config: Config, readonly codex: CodexPort, readonly store: Store,
-    private chat: ChatPort, private log: (text: string) => void = console.error) {
+    private readonly chat: ChatPort, private readonly log: (text: string) => void = console.error) {
     this.runtimes = new SessionHarnesses(config.allowedUserIds, thread => this.eligible(thread), log);
     this.codexSessions = new CodexSessions(config, codex, store, this, log);
     if (config.harnesses?.codex?.enabled !== false) this.runtimes.register(this.codexSessions);
@@ -69,23 +69,23 @@ export class Bridge {
     });
   }
   async bindSession(id: string, thread: ThreadDescriptor, history: { parent?: Binding; initialTurnId?: string; checkpoint?: string; channel?: string } = {}): Promise<Binding> {
-    if (this.stopped) throw Error('Diswarm is shutting down.');
+    if (this.stopped) throw new Error('Diswarm is shutting down.');
     const provider = this.runtimes.provider(id);
-    if (!this.eligible(thread)) throw Error('This project is outside the configured projectRoots');
+    if (!this.eligible(thread)) throw new Error('This project is outside the configured projectRoots');
     const key = sessionKey(id, thread.id);
     const parent = history.parent && this.store.binding(history.parent.threadId);
-    if (history.parent && (!parent || this.runtimes.enabled(parent) !== provider)) throw Error('The parent session belongs to a different harness.');
+    if (history.parent && (!parent || this.runtimes.enabled(parent) !== provider)) throw new Error('The parent session belongs to a different harness.');
     const writer = this.linking.get(key);
     const existing = writer ? await writer : this.store.binding(key);
     if (existing) {
       if (this.runtimes.enabled(existing) !== provider || existing.cwd !== thread.cwd || existing.parentThreadId !== (parent?.threadId ?? null))
-        throw Error('Session identity or project changed.');
+        {throw new Error('Session identity or project changed.');}
       if (!existing.parentThreadId) await this.recoverChannel(existing.channelId);
       return this.store.binding(key)!;
     }
     return shareInFlight(this.linking, key, async () => {
       const channelId = history.channel ?? parent?.channelId ?? await this.chat.createThread({ ...thread, id: key });
-      if (this.stopped || this.runtimes.provider(id) !== provider) throw Error('The harness changed while linking the session.');
+      if (this.stopped || this.runtimes.provider(id) !== provider) throw new Error('The harness changed while linking the session.');
       const binding: Binding = { threadId: key, channelId, cwd: thread.cwd,
         label: thread.name || basename(thread.cwd) || provider.name, parentThreadId: parent?.threadId ?? null,
         initialTurnId: history.initialTurnId ?? null, checkpoint: history.checkpoint ?? null,
@@ -101,7 +101,7 @@ export class Bridge {
   private goalControls(channelId: string, userId: string, threadId?: string) {
     const binding = this.requireBinding(channelId);
     const goals = capability(this.runtimes.require(binding, userId), 'goals').goals;
-    if (threadId && threadId !== binding.threadId) throw Error('This goal control belongs to a different session');
+    if (threadId && threadId !== binding.threadId) throw new Error('This goal control belongs to a different session');
     return { binding, goals };
   }
   async showGoal(channelId: string, userId: string, reply: GoalReply) {
@@ -117,7 +117,7 @@ export class Bridge {
     return goals.act(binding, version, action, input, reply);
   }
   private modelControls(channelId: string, userId: string) {
-    if (this.stopped) throw Error('Diswarm is shutting down. Try again after it reconnects.');
+    if (this.stopped) throw new Error('Diswarm is shutting down. Try again after it reconnects.');
     const binding = this.requireBinding(channelId);
     return { binding, models: capability(this.runtimes.require(binding, userId), 'models').models };
   }
@@ -135,7 +135,7 @@ export class Bridge {
     return control.action === 'apply' ? this.serial(work) : work();
   }
   async usage(channelId: string, userId: string) {
-    if (!this.config.allowedUserIds.includes(userId)) throw Error('You are not configured to control this bot');
+    if (!this.config.allowedUserIds.includes(userId)) throw new Error('You are not configured to control this bot');
     if (channelId === this.config.channelId) return this.runtimes.accountUsage(userId);
     const binding = this.requireBinding(channelId);
     return capability(this.runtimes.require(binding, userId), 'usage').usage(binding);
@@ -162,7 +162,7 @@ export class Bridge {
   reviewApproval(token: string, channel: string | null, actor: string): Approval {
     const approval = this.store.approval(token);
     const binding = approval && this.store.binding(approval.threadId);
-    if (!binding || approval.channel !== channel || !this.approvalActive(binding, approval, actor)) throw Error('This prompt is no longer active.');
+    if (!binding || approval.channel !== channel || !this.approvalActive(binding, approval, actor)) throw new Error('This prompt is no longer active.');
     return approval;
   }
   /** Changing the permission mode changes what needs approval, so it takes an approver who may use the session. */
@@ -177,9 +177,9 @@ export class Bridge {
     if (!a || a.channel !== channelId || a.state !== 'pending') throw new Error('This prompt is no longer active');
     this.requireBinding(channelId);
     const binding = this.store.binding(a.threadId);
-    if (!binding || binding.channelId !== channelId || !this.eligible(binding)) throw Error('This approval is outside the linked project.');
+    if (!binding || binding.channelId !== channelId || !this.eligible(binding)) throw new Error('This approval is outside the linked project.');
     const approvals = capability(this.runtimes.require(binding, userId), 'approvals').approvals;
-    if (!approvals.current(binding, a)) throw Error('This prompt is no longer active');
+    if (!approvals.current(binding, a)) throw new Error('This prompt is no longer active');
     await approvals.decide(binding, a, { actor: userId, action, answers, privateReview,
       receipt: interactionId ? { interaction: interactionId, actor: userId, action } : undefined });
   }
@@ -208,7 +208,7 @@ export class Bridge {
       : capability(provider, 'stopTurn').stopTurn(binding, request);
   }
   hasUserInputAfter(channel: string, cursor: string, owner: string): Promise<boolean> {
-    if (!this.chat.hasUserInputAfter) throw Error('Discord history is unavailable.');
+    if (!this.chat.hasUserInputAfter) throw new Error('Discord history is unavailable.');
     return this.chat.hasUserInputAfter(channel, cursor, owner);
   }
   cancelContinuation(channelId: string, userId: string, token: string): void {

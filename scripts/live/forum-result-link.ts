@@ -32,7 +32,7 @@ async function checkLink(agent: ForumAgent, source: string, post: string, done: 
   ]);
   assert(child.messages.every(m => m.applied && m.author === agent.me && m.bot));
   for (const [index, message] of child.messages.entries())
-    if (index) assert.equal(message.replyTo, child.messages[index - 1]?.id);
+    {if (index) assert.equal(message.replyTo, child.messages[index - 1]?.id);}
   return { post, source, ...edited && { cleared: child.messages[1]?.id, restored: child.messages[2]?.id }, completion: child.revision, sourceMessage: prior.revision, messages: child.messages.length };
 }
 
@@ -51,7 +51,7 @@ export async function linkTrial(rest: Transport, { actor, forum, source, created
   const allowed = new Set<string>([Routes.user('@me'), Routes.currentApplication(), Routes.channel(forum),
     Routes.channel(source), Routes.channelMessages(source)]);
   const total = edit ? 5 : 3;
-  let post = '', lost = '', restore = '', writes = 0;
+  let post = ''; let lost = ''; let restore = ''; let writes = 0;
   const limited: Transport = {
     get(path, options) {
       assert(allowed.has(path), 'Read outside the two pilot posts');
@@ -69,10 +69,10 @@ export async function linkTrial(rest: Transport, { actor, forum, source, created
         allowed.add(Routes.channelMessages(id));
       } else if (edit && writes === 3) {
         restore = id;
-        throw Error('Scripted edit response loss');
+        throw new Error('Scripted edit response loss');
       } else if (writes === total) {
         lost = id;
-        throw Error('Scripted completion response loss');
+        throw new Error('Scripted completion response loss');
       }
       return response;
     }

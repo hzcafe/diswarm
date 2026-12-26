@@ -24,8 +24,8 @@ export async function verifyForumSchedule(
     channel,
     owner
   );
-  const lane = 'automation/reminders',
-    marker = 'Private scheduled review ' + task + ' ' + sha;
+  const lane = 'automation/reminders';
+    const marker = 'Private scheduled review ' + task + ' ' + sha;
   const home = await phone({ command: 'space', strings: { board: name } });
   const form = await phone({ button: home.control('Create channel') });
   const target = await phone({ submit: form.modal.custom_id, fields: { path: lane, audience: 'private' } });
@@ -63,8 +63,8 @@ export async function verifyForumSchedule(
     const confirm = preview.control('Confirm schedule');
     const approved = await phone({ button: confirm });
     assert(approved.content.includes('pending'));
-    let after = before,
-      sent;
+    let after = before;
+      let sent;
     const deadline = Date.now() + 90_000;
     while (!sent && Date.now() < deadline) {
       const page = await get('/events?' + new URLSearchParams({ after, wait: '20' }));

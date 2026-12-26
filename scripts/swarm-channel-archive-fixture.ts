@@ -23,9 +23,9 @@ export async function verifyForumChannelArchive(
   patch: Uint8Array,
   delaySeconds = 45
 ) {
-  const viewer = { member: owner },
-    spaces = board.spaces!,
-    lane = 'archive/review-' + task.slice(0, 8);
+  const viewer = { member: owner };
+    const spaces = board.spaces!;
+    const lane = 'archive/review-' + task.slice(0, 8);
   const phone = chatDevice((i) => interactSpaces(i, board, config), config.guildId, config.boardForumId!, post, owner);
   const open = () => phone({ command: 'space', strings: { board: name, path: lane } });
   const details = async () => phone({ button: (await open()).control('Channel info') });
@@ -41,8 +41,8 @@ export async function verifyForumChannelArchive(
       method: data === undefined ? 'GET' : 'POST',
       body: data === undefined ? undefined : JSON.stringify(data)
     });
-  const marker = 'Private archive exercise ' + task,
-    sha256 = createHash('sha256').update(patch).digest('hex');
+  const marker = 'Private archive exercise ' + task;
+    const sha256 = createHash('sha256').update(patch).digest('hex');
   try {
     const uploaded = await fetch(socket.url + '/attachments', {
       method: 'POST',

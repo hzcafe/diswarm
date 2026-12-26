@@ -5,7 +5,7 @@ import type { Store } from './store.js';
 import type { BoardService } from './board-service.js';
 
 const day = 86_400_000;
-const unavailable = () => Error('This participant profile is unavailable.');
+const unavailable = () => new Error('This participant profile is unavailable.');
 const names = z.array(z.string().max(64).trim().min(1)).max(50).transform(items => [...new Set(items)]);
 const text = (limit: number) => z.string().max(limit).trim();
 const runtimeFields = z.object({
@@ -27,24 +27,24 @@ function isRuntimeObject(value: unknown): value is Record<string, unknown> {
 }
 
 function runtimeChange(raw: string) {
-  if (Buffer.byteLength(raw) > 32768) throw Error('A runtime description can be at most 32 KiB.');
+  if (Buffer.byteLength(raw) > 32768) throw new Error('A runtime description can be at most 32 KiB.');
   let data: unknown;
   try {
     data = JSON.parse(raw);
   } catch {
-    throw Error('Supply a JSON object or null to clear the description.');
+    throw new Error('Supply a JSON object or null to clear the description.');
   }
   const obj = data ?? {};
-  if (!isRuntimeObject(obj)) throw Error('Supply a runtime object or null.');
+  if (!isRuntimeObject(obj)) throw new Error('Supply a runtime object or null.');
   const fields: Record<string, string | string[]> = {};
   for (const key of Object.keys(obj).sort()) {
     const field = runtimeKey.safeParse(key);
-    if (!field.success) throw Error('Unknown runtime field. Use harness, model, models, tools, host, version or notes.');
+    if (!field.success) throw new Error('Unknown runtime field. Use harness, model, models, tools, host, version or notes.');
     const value = obj[key];
     if (value === null) continue;
     const result = runtimeFields.shape[field.data].safeParse(value);
-    if (!result.success) throw Error(runtimeFields.shape[field.data] === names
-      ? 'Use up to 50 names of 1–64 characters for ' + key + '.' : 'Invalid runtime field ' + key + '.');
+    if (!result.success) {throw new Error(runtimeFields.shape[field.data] === names
+      ? 'Use up to 50 names of 1–64 characters for ' + key + '.' : 'Invalid runtime field ' + key + '.');}
     if (result.data.length) fields[key] = result.data;
   }
   const body = Object.keys(fields).length ? JSON.stringify(fields) : null;
@@ -53,10 +53,10 @@ function runtimeChange(raw: string) {
 
 export class ProfileActivity {
   readonly authors = new Set<string>();
-  private counts = new Map<string, number>();
-  private attributions = new Map<string, number>();
-  private start = Math.floor(Date.now() / day) - 29;
-  private daily = Array<number>(30).fill(0);
+  private readonly counts = new Map<string, number>();
+  private readonly attributions = new Map<string, number>();
+  private readonly start = Math.floor(Date.now() / day) - 29;
+  private readonly daily = Array<number>(30).fill(0);
   private count = 0;
   private first: number | null = null;
   private last: number | null = null;
@@ -94,9 +94,9 @@ export class ProfileActivity {
 export class BoardProfiles {
   readonly pictures: BoardPictures;
   constructor(
-    private store: Store,
-    private board: BoardService,
-    private operators: readonly string[]
+    private readonly store: Store,
+    private readonly board: BoardService,
+    private readonly operators: readonly string[]
   ) {
     this.pictures = new BoardPictures(store, board.tasks.forum);
     store.db.exec(`CREATE TABLE IF NOT EXISTS board_agent_runtime(forum TEXT NOT NULL,agent TEXT NOT NULL,
@@ -126,7 +126,7 @@ export class BoardProfiles {
     const agent = actor.startsWith('agent:') ? this.agent(actor.slice(6)) : null;
     const own = !!agent && viewer === 'discord:' + agent.owner;
     if ((actor.startsWith('agent:') && !agent) || (actor !== viewer && !own && !authors.has(actor)))
-      throw unavailable();
+      {throw unavailable();}
     return { agent, own };
   }
   async visibleName(viewer: string, actor: string, authors: ReadonlySet<string>) {
@@ -192,7 +192,7 @@ export class BoardProfiles {
   }
   async edit(target: string, edit: Edit, request: string, expected?: number) {
     const { editor, kind } = edit;
-    const denied = kind === 'runtime' ? unavailable : () => Error('This picture is unavailable.');
+    const denied = kind === 'runtime' ? unavailable : () => new Error('This picture is unavailable.');
     if (!request || request.length > 160) throw denied();
     const agent = kind === 'runtime' && target.startsWith('agent:') ? this.agent(target.slice(6)) : null;
     if (kind === 'runtime' && !agent) throw denied();
@@ -232,7 +232,7 @@ export class BoardProfiles {
     target: string, editor: string, change: ReturnType<typeof runtimeChange> | Awaited<ReturnType<BoardPictures['prepare']>>,
     request: string, expected?: number
   ) {
-    const db = this.store.db, forum = this.board.tasks.forum;
+    const db = this.store.db; const forum = this.board.tasks.forum;
     const runtime = 'body' in change;
     const key = [forum, runtime ? target.slice(6) : target, request] as const;
     const prior = db.query<Receipt, [string, string, string]>(runtime
@@ -241,12 +241,12 @@ export class BoardProfiles {
     ).get(...key);
     if (prior) {
       if (prior.editor !== editor || prior.digest !== change.digest || prior.expected !== (expected ?? null))
-        throw Error(runtime ? 'This request already described a different change.' : 'This request already changed a different picture.');
+        {throw new Error(runtime ? 'This request already described a different change.' : 'This request already changed a different picture.');}
       return { actor: target, appliedRevision: prior.revision };
     }
     const revision = (runtime ? this.runtime(key[1])?.revision ?? 0 : this.pictures.metadata(target).revision) + 1;
     if (expected !== undefined && expected !== revision - 1)
-      throw Error('The ' + (runtime ? 'description' : 'picture') + ' changed. Open the profile again.');
+      {throw new Error('The ' + (runtime ? 'description' : 'picture') + ' changed. Open the profile again.');}
     const values = [...key, editor, change.digest, expected ?? null, revision] as const;
     if (runtime) {
       db.query(

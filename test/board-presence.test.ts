@@ -21,14 +21,14 @@ function device(f: ReturnType<typeof setup>, member: string) {
 }
 
 test('owner and operator presence pages check current authority, distinguish quiet and delayed listeners, and restore observations', async () => {
-  const f = setup(),
-    mobile = device(f, alice),
-    ops = device(f, operator);
+  const f = setup();
+    const mobile = device(f, alice);
+    const ops = device(f, operator);
   let now = Date.UTC(2026, 0, 6);
   const clock = spyOn(Date, 'now').mockImplementation(() => now);
   try {
-    const key = join(f.dir, 'owner.key'),
-      twinKey = join(f.dir, 'other.key');
+    const key = join(f.dir, 'owner.key');
+      const twinKey = join(f.dir, 'other.key');
     const { agent } = await f.run('pair', alice, 'Reviewer', '--credential-file', key);
     const { agent: twin } = await f.run('pair', bob, 'Reviewer', '--credential-file', twinKey);
     const worker = credentialCommands(f.run, key);
@@ -40,8 +40,8 @@ test('owner and operator presence pages check current authority, distinguish qui
     expect((await device(f, bob)({ button: page.control('Refresh') })).content).toContain('your own');
     expect((await device(f, bob)({ command: 'presence', agent })).content).toContain('unavailable');
     expect((await ops({ command: 'presence' })).controls[0].options.map((v: any) => v.value)).toEqual([agent, twin]);
-    const root = f.root('Shared task', '81'),
-      other = f.root('Another post', '82');
+    const root = f.root('Shared task', '81');
+      const other = f.root('Another post', '82');
     const assign = (to: string | null) =>
       f.board.act(root.owner, crypto.randomUUID(), { action: 'assign', id: root.id, assignee: to });
     assign('agent:' + agent);
@@ -103,8 +103,8 @@ test('owner and operator presence pages check current authority, distinguish qui
 });
 
 test('an older held wait cannot replace a newer poll; a private chat remains owner-only and binds to its consent', async () => {
-  const f = setup(),
-    phone = device(f, alice);
+  const f = setup();
+    const phone = device(f, alice);
   try {
     const key = join(f.dir, 'agent.key');
     const { agent } = await f.run('pair', alice, 'Writer', '--credential-file', key);
@@ -145,9 +145,9 @@ test('an older held wait cannot replace a newer poll; a private chat remains own
 });
 
 test('agent presence paginates enrollments independently of post grants and coalesces authenticated contact until shutdown', async () => {
-  const f = setup(),
-    phone = device(f, alice),
-    clock = spyOn(Date, 'now');
+  const f = setup();
+    const phone = device(f, alice);
+    const clock = spyOn(Date, 'now');
   try {
     let now = Date.UTC(2026, 1, 1);
     clock.mockImplementation(() => now);

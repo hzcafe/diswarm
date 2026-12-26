@@ -83,7 +83,7 @@ test('a phone selects a cited example privately, then a restarted Inbox posts on
   await using restarted = phone(d, config);
   d.send(post, other, 'Unrelated conversation');
   const send = restarted.rest.post;
-  restarted.rest.post = async (...args) => { await send(...args); throw Error('lost response'); };
+  restarted.rest.post = async (...args) => { await send(...args); throw new Error('lost response'); };
   const [a, b] = await Promise.all([restarted.interact(confirm), restarted.interact(confirm)]);
   const answer = record.messages.at(-1)!;
   expect(a.content).toContain(url + answer.id);
@@ -203,7 +203,7 @@ test('invalid options, control injections and cross-post references fail before 
     [d.post, d.first.id, d.second.id, claim.revision].flatMap(id => ['--source', id])
   ];
   for (const flags of invalid)
-    await expect(d.run(alice, 'block', d.post, 'Choose', '--claim', claim.revision, ...flags)).rejects.toThrow();
+    {await expect(d.run(alice, 'block', d.post, 'Choose', '--claim', claim.revision, ...flags)).rejects.toThrow();}
   await expect(d.run(alice, 'block', d.post, 'Choose', ...options)).rejects.toThrow('claim');
   await expect(d.run(alice, 'block', d.post, 'x'.repeat(1950), '--claim', claim.revision, ...options)).rejects.toThrow('2000');
   expect(d.reads.has(outside)).toBe(false);

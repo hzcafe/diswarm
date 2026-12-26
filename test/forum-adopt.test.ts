@@ -64,7 +64,7 @@ test('anchored conversion rejects foreign, forwarded and nested references, alte
   const post = d.create('Review', 'Original');
   const note = d.send(post, owner, 'Details');
   for (const ref of [{ channel_id: other }, { guild_id: other }, { type: 1 }, { message_id: note.id }])
-    d.send(post, owner, '!task', { message_reference: { message_id: post, ...ref } });
+    {d.send(post, owner, '!task', { message_reference: { message_id: post, ...ref } });}
   d.send(post, other, '!task', reply(post));
   d.send(post, owner, '!task', { ...reply(post), webhook_id: other });
   expect((await d.run(bob, 'show', post)).state).toBe('discussion');
@@ -100,8 +100,8 @@ test('the original bot adopts once by version across response loss, restart and 
   const post = d.create('Review', 'Use the build', alice);
   const before = await d.run(alice, 'show', post);
   expect(before.starterVersion).toMatch(/^[0-9a-f]{64}$/);
-  const transport = d.api(alice), send = transport.post;
-  transport.post = async (...args) => { await send(...args); throw Error('Lost response'); };
+  const transport = d.api(alice); const send = transport.post;
+  transport.post = async (...args) => { await send(...args); throw new Error('Lost response'); };
   const args = [post, '--for', bob, '--needs', gate, '--project', 'sample', '--version', before.starterVersion!];
   await expect(d.run(bob, 'adopt', ...args)).rejects.toThrow('creator');
   await expect(d.run(alice, 'adopt', post, '--version', 'f'.repeat(64))).rejects.toThrow('starter');
@@ -162,7 +162,7 @@ test('changing the starter between adoption and confirmation fails closed', asyn
   const d = discord();
   const post = d.create('Chat', 'Original', alice);
   const { starterVersion } = await d.run(alice, 'show', post);
-  const transport = d.api(alice), send = transport.post;
+  const transport = d.api(alice); const send = transport.post;
   transport.post = async (...args) => {
     const sent = await send(...args);
     d.posts.get(post)!.messages[0]!.content = 'Different';

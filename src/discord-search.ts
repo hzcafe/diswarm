@@ -12,8 +12,8 @@ import { searchQuery, type SearchHit } from './board-search.js';
 import { buttonRows, discordButton, displayText } from './components.js';
 
 function excerpt(hit: SearchHit) {
-  let start = 0,
-    out = '';
+  let start = 0;
+    let out = '';
   for (const [left, right] of hit.highlights) {
     out +=
       displayText(hit.snippet.slice(start, left), 220) + '**' + displayText(hit.snippet.slice(left, right), 220) + '**';
@@ -27,14 +27,14 @@ const prefix = 'dx:search:';
 function commandRequest(options: ChatInputCommandInteraction['options'], actor: string) {
   const text = options.getString('query');
   if (options.getSubcommand() !== 'directory')
-    return { kind: 'search', query: searchQuery(text, options.getString('sort') ?? 'newest') } as const;
+    {return { kind: 'search', query: searchQuery(text, options.getString('sort') ?? 'newest') } as const;}
   const profile = options.getString('profile')?.trim();
   if (text) {
-    if (profile) throw Error('Choose a directory query or one profile.');
+    if (profile) throw new Error('Choose a directory query or one profile.');
     return { kind: 'directory', text } as const;
   }
   const target = profile === 'me' ? actor : profile || actor;
-  if (!profileActor(target)) throw Error('Use discord:USER_ID, agent:ENROLLMENT_ID or me.');
+  if (!profileActor(target)) throw new Error('Use discord:USER_ID, agent:ENROLLMENT_ID or me.');
   return { kind: 'profile', target } as const;
 }
 
@@ -50,7 +50,7 @@ export async function interactSearch(input: ChatInputCommandInteraction | Button
   const clear = { embeds: [], attachments: [], files: [] };
   try {
     const location = forumPanelLocation(input, board?.tasks.forum);
-    if (!board || !location) throw Error('Open Board search in the configured task forum.');
+    if (!board || !location) throw new Error('Open Board search in the configured task forum.');
     const { member, channel, actor } = location;
     await deferPanel(input);
     const cursor = input.isButton() ? input.customId.slice(prefix.length) : undefined;
@@ -79,9 +79,9 @@ export async function interactSearch(input: ChatInputCommandInteraction | Button
     const lines = page.entries.map(item => {
       const name = displayText(item.name, 85);
       if (item.kind === 'post') return `[${name}](https://discord.com/channels/${input.guildId}/${item.id}) · post ${item.id}`;
-      if (profileActor(item.id)) profiles.push(profileButton(board, member, channel, {
+      if (profileActor(item.id)) {profiles.push(profileButton(board, member, channel, {
         kind: 'participantProfile', target: item.id, back: back ??= backToDirectory(text)
-      }, item.name));
+      }, item.name));}
       return name + ' · ' + displayText(item.id, 80);
     });
     await show('**Board directory** · ' + displayText(text, 80), lines.join('\n\n') || 'No matching posts or participants.', page.next, profiles);

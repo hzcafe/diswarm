@@ -79,7 +79,7 @@ test('a delegated question remains attributable across a lost response, an archi
     const preview = await ui.interact(modal.modal, owner, true, 'Use the still');
     const rival = await ui.interact(modal.modal, owner, true, 'A different draft');
     const send = ui.rest.post;
-    ui.rest.post = async (...args) => { await send(...args); throw Error('Lost response'); };
+    ui.rest.post = async (...args) => { await send(...args); throw new Error('Lost response'); };
     const posted = await ui.interact(preview.press('Post answer'));
     expect(posted.content).toContain('Answer posted');
     record.thread.thread_metadata.archived = true;
@@ -223,7 +223,7 @@ test('a long decision log pages by answer, safely abbreviates mentions and reche
     for (const row of page.components!) expect(row.toJSON().components.length).toBeLessThanOrEqual(5);
   }
   const original = JSON.stringify(d.posts.get(post));
-  d.beforeRead.set(post, () => { throw Object.assign(Error('Lost access'), { status: 403 }); });
+  d.beforeRead.set(post, () => { throw Object.assign(new Error('Lost access'), { status: 403 }); });
   const partial = await ui.interact(end.press('Refresh'));
   expect(partial.content).toContain('could not be checked');
   expect(partial.buttons.some(b => b.url)).toBe(false);

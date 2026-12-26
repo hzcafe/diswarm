@@ -28,7 +28,7 @@ export function mentionLabel(row: MentionOption) {
   );
 }
 export function pickerQuery(value: string) {
-  if (value.length > 100) throw Error('Search with up to 100 characters.');
+  if (value.length > 100) throw new Error('Search with up to 100 characters.');
   return fold(value.trim().replace(/^@/, ''));
 }
 export function groupChoices(actor: string, query: string): MentionOption[] {
@@ -75,7 +75,7 @@ export async function mentionCandidates({
     .all(forum, space, path);
   const knownPeople = new Map<string, boolean>();
   if (query) for (const id of people) knownPeople.set('discord:' + id, false);
-  const matches: { row: MentionOption; position: MentionPosition }[] = [];
+  const matches: Array<{ row: MentionOption; position: MentionPosition }> = [];
   const add = (row: MentionOption, aliases: string[]) => {
     if (row.target === actor) return;
     const terms = [row.target, ...aliases].map(fold);
@@ -87,7 +87,7 @@ export async function mentionCandidates({
   for (const m of joined) {
     if (m.actor.startsWith('discord:')) knownPeople.set(m.actor, true);
     else if (m.name && m.owner)
-      add({ target: m.actor, name: m.name, kind: 'agent', joined: true, yours: actor === 'discord:' + m.owner }, [m.name]);
+      {add({ target: m.actor, name: m.name, kind: 'agent', joined: true, yours: actor === 'discord:' + m.owner }, [m.name]);}
   }
   knownPeople.delete(actor);
   for await (const { target, names } of namedPeople([...knownPeople.keys()], visibleNames, signal)) {

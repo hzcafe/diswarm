@@ -10,7 +10,7 @@ const decisions = new Set([
   ts.SyntaxKind.AmpersandAmpersandEqualsToken, ts.SyntaxKind.BarBarEqualsToken, ts.SyntaxKind.QuestionQuestionEqualsToken,
 ]);
 
-let files = 0, lines = 0, branches = 0;
+let files = 0; let lines = 0; let branches = 0;
 function count(node: ts.Node) {
   if (decisions.has(node.kind)) branches++;
   ts.forEachChild(node, count);

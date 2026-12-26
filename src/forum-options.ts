@@ -26,7 +26,7 @@ export function parse(args: string[]) {
     const once = new Set<string>();
     for (const token of parsed.tokens) {
       if (token.kind !== 'option' || repeat.includes(token.name)) continue;
-      if (once.has(token.name)) throw Error('Supply --' + token.name + ' only once.');
+      if (once.has(token.name)) throw new Error('Supply --' + token.name + ' only once.');
       once.add(token.name);
     }
   }
@@ -37,12 +37,12 @@ export function duration(values: Options) {
   const value = values['lease-seconds'];
   if (value === undefined) return undefined;
   const seconds = leaseLength(value);
-  if (!seconds) throw Error('Choose a lease of 30 to 3600 seconds.');
+  if (!seconds) throw new Error('Choose a lease of 30 to 3600 seconds.');
   return seconds;
 }
 
 export function pageSize(values: Options) {
   const limit = Number(values.limit ?? 25);
-  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw Error(agentUsage);
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new Error(agentUsage);
   return limit;
 }

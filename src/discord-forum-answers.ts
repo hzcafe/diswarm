@@ -20,7 +20,7 @@ function validate(view: RecordView, reader: Reader, draft: ForumAnswer) {
   const { thread, task, messages } = view;
   if (!questionOwner(reader, view, draft.bot) || thread.thread_metadata?.archived || messages[0]?.webhook_id ||
       task.inboxBot !== draft.bot || task.questionId !== draft.question ||
-      !task.question || forumVersion(view) !== draft.version) throw Error(unavailable);
+      !task.question || forumVersion(view) !== draft.version) throw new Error(unavailable);
   return readQuestion(view);
 }
 
@@ -47,12 +47,12 @@ function heading(reader: Reader, draft: ForumAnswer, view: RecordView, question:
 type Detail = { view: RecordView; info: Question; patch: CitedPatch };
 
 function choose(reader: Reader, draft: ForumAnswer, { view, info, patch }: Detail) {
-  if (!info.detailed) throw Error(unavailable);
+  if (!info.detailed) throw new Error(unavailable);
   const token = reader.board.browser.save(reader.owner, reader.channel, draft);
   const components: ControlRows = [];
-  if (info.options.length) components.push(selectRow(reader.prefix + 'fPick:' + token,
+  if (info.options.length) {components.push(selectRow(reader.prefix + 'fPick:' + token,
     info.multiple ? 'Choose one or more' : 'Choose one', info.options.map((label, i) => ({ label, value: String(i) })),
-    info.multiple ? info.options.length : 1));
+    info.multiple ? info.options.length : 1));}
   components.push(...buttonRows([
     discordButton(reader.prefix + 'fDraft:' + token, 'Write answer'),
     discordButton(reader.prefix + 'forum:' + draft.page, 'Back')
@@ -66,9 +66,9 @@ function choose(reader: Reader, draft: ForumAnswer, { view, info, patch }: Detai
 function preview(reader: Reader, draft: ForumAnswer, input: PanelInput, detail: Detail) {
   if (input.isButton()) return choose(reader, draft, detail);
   const { view, info, patch } = detail;
-  if (input.isChatInputCommand()) throw Error(unavailable);
+  if (input.isChatInputCommand()) throw new Error(unavailable);
   const text = input.isStringSelectMenu() ? pickAnswer(info, input.values) : input.fields.getTextInputValue('answer').trim();
-  if (!text || text.length > maxLength) throw Error(unavailable);
+  if (!text || text.length > maxLength) throw new Error(unavailable);
   const token = reader.board.browser.save(reader.owner, reader.channel, { ...draft, text });
   return {
     content: '**Public reply preview** · ' + heading(reader, draft, view, info.question) +
@@ -97,7 +97,7 @@ async function respond(input: PanelInput, reader: Reader, draft: ForumAnswer, ac
   const agent = await connect(input, reader, draft.bot);
   const read = () => agent.snapshot(reader.exclude)(draft.post);
   const view = await read();
-  if (view.thread.owner_id !== (draft.publisher ?? reader.owner) || !questionOwner(reader, view, agent.me)) throw Error(unavailable);
+  if (view.thread.owner_id !== (draft.publisher ?? reader.owner) || !questionOwner(reader, view, agent.me)) throw new Error(unavailable);
   if (action === 'fPost') return postAnswer(agent, reader, draft, view);
   const patch = await citedPatch(view, validate(view, reader, draft));
   const fresh = patch ? await read() : view;
@@ -106,10 +106,10 @@ async function respond(input: PanelInput, reader: Reader, draft: ForumAnswer, ac
 }
 
 async function postAnswer(agent: ForumAgent, reader: Reader, draft: ForumAnswer, view: RecordView) {
-  if (!draft.text || view.task.inboxBot !== draft.bot) throw Error(unavailable);
+  if (!draft.text || view.task.inboxBot !== draft.bot) throw new Error(unavailable);
   if (view.task.questionId !== draft.question) {
     const answer = decisions(view).decisions?.find(item => item.id === draft.question)?.answer;
-    if (!answer) throw Error(unavailable);
+    if (!answer) throw new Error(unavailable);
     await access(reader, draft, answer.id, 'read');
     const same = answer.author === agent.me && answer.text === draft.text;
     return result(reader, draft, link(reader, draft, answer.id), same ? undefined : answer.text);
@@ -136,10 +136,10 @@ function matches(input: PanelInput, action: string) {
 function load(input: PanelInput, reader: Reader, match: RegExpExecArray) {
   const [, action, token] = match;
   if (input.isChatInputCommand() || !token || !action || !matches(input, action) ||
-      !input.message?.flags.has(MessageFlags.Ephemeral)) throw Error(unavailable);
+      !input.message?.flags.has(MessageFlags.Ephemeral)) throw new Error(unavailable);
   const draft = reader.board.browser.load(reader.owner, reader.channel, token, unavailable, 'forumAnswer');
   current(reader, draft);
-  if (draft.publisher && reader.questionOwners?.[draft.publisher] !== reader.owner) throw Error(unavailable);
+  if (draft.publisher && reader.questionOwners?.[draft.publisher] !== reader.owner) throw new Error(unavailable);
   return { draft, token, action };
 }
 

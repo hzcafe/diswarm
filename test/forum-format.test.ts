@@ -27,7 +27,7 @@ function replies(...answers: string[]) {
   const respond: Respond = async (_, prompt) => {
     prompts.push(prompt);
     const next = answers.shift();
-    if (!next) throw Error('Unexpected model call');
+    if (!next) throw new Error('Unexpected model call');
     return next;
   };
   return { prompts, respond };
@@ -36,7 +36,7 @@ function replies(...answers: string[]) {
 test('an optional format retry uses the same claim and exact candidate, with one durable round per role', async () => {
   using d = fixture();
   const child = await d.code(d.post);
-  const author = replies(broken, patch), reviewer = replies('APPROVE', approval);
+  const author = replies(broken, patch); const reviewer = replies('APPROVE', approval);
   const work = [...d.work, retry, '--limit', '1'];
   const review = [...d.review, retry, '--limit', '1', '--after', d.post];
   expect(await d.runWorker(work, author.respond)).toMatchObject({ used: 1, receipts: [{ state: 'review', formatRetried: true }] });
@@ -48,7 +48,7 @@ test('an optional format retry uses the same claim and exact candidate, with one
     expect(prompts[1]).not.toContain('partial');
   }
   for (const args of [work, review])
-    expect(await d.runWorker(args, replies().respond)).toMatchObject({ receipts: [], reason: 'limit' });
+    {expect(await d.runWorker(args, replies().respond)).toMatchObject({ receipts: [], reason: 'limit' });}
   expect(d.messages.map(m => m.content.split(' ')[0])).toEqual(['!task', '!claim', '!submit', '!accept']);
   const rebuilt = await d.checkout(alice, child);
   expect(rebuilt.prerequisites[0]?.sha256).toBe(pending.review!.hash);
@@ -87,7 +87,7 @@ test('retry requires opt-in and a format failure, never a provider error, invali
     expect(r.prompts).toHaveLength(1);
   }
   let calls = 0;
-  await expect(d.runWorker([...d.review, retry], async () => { calls++; throw Error('Provider failed'); })).rejects.toThrow('Provider failed');
+  await expect(d.runWorker([...d.review, retry], async () => { calls++; throw new Error('Provider failed'); })).rejects.toThrow('Provider failed');
   expect(calls).toBe(1);
   expect(JSON.stringify(d.messages)).toBe(pending);
 }, 30000);
@@ -136,7 +136,7 @@ test('the second review still requires access, intact patch bytes and a current 
     let calls = 0;
     await expect(d.runWorker([...d.review, retry], async () => {
       calls++;
-      if (event === 'access') d.beforeRead.set(d.post, () => { throw Error('Denied'); });
+      if (event === 'access') d.beforeRead.set(d.post, () => { throw new Error('Denied'); });
       if (event === 'bytes') d.files.set(file.id, Buffer.alloc(file.size, 42));
       if (event === 'abort') controller.abort();
       if (event === 'edit' || calls === 2) d.send(d.post, owner, 'Wait');
@@ -150,7 +150,7 @@ test('the second review still requires access, intact patch bytes and a current 
 test('a one-line preface permits a fresh answer but never supplies a patch or verdict itself', async () => {
   using d = fixture();
   const prefix = 'The prerequisite contains one line with a trailing newline.\r\n\r\n';
-  const work = [...d.work, retry], review = [...d.review, retry];
+  const work = [...d.work, retry]; const review = [...d.review, retry];
   for (const invalid of ['!release\n\n' + patch, prefix + patch.replace('receipt.txt', 'other'), prefix + '{"question":"!cancel"}', prefix + patch + patch]) {
     const r = replies(invalid, patch);
     await expect(d.runWorker(work, r.respond)).rejects.toThrow('Invalid work');

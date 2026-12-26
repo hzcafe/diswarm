@@ -157,23 +157,23 @@ export class BoardService {
   private timer?: ReturnType<typeof setTimeout>;
   private deadline: number | null = null;
   private server?: ReturnType<typeof Bun.serve>;
-  private changed = new EventTarget();
+  private readonly changed = new EventTarget();
   readonly health = new BoardHealth();
   private scopedWaiters = 0;
   private readyWaiters = 0;
-  private shutdown = new AbortController();
-  private secret: string;
-  private managed: ManagedTaskWriter;
+  private readonly shutdown = new AbortController();
+  private readonly secret: string;
+  private readonly managed: ManagedTaskWriter;
   private notified: number;
   onNativeCard?: () => void;
   onMemberReinstated?: () => void;
   onWorkChanged?: () => void;
   runWork?: (credential:string,args:string[])=>Promise<unknown>;
   constructor(
-    private store: Store,
+    private readonly store: Store,
     forum: string,
-    private flush: () => void,
-    private config?: Pick<
+    private readonly flush: () => void,
+    private readonly config?: Pick<
       Config,
       'artifacts' | 'projectRoots' | 'swarm' | 'boardNotes' | 'boardOperatorUserIds' | 'boardSpaces' | 'boardDirectMessages' | 'boardFileQuotaBytes' | 'boardRequireEnrollmentInvite'
     > & Partial<Pick<Config,'allowedUserIds'>>,
@@ -194,12 +194,12 @@ export class BoardService {
       forum,
       (task, detachedPost) => {
         if (detachedPost)
-          store.db
+          {store.db
             .query(
               `UPDATE outbox SET pending=0,blocked=0,failure=NULL WHERE channel=?
         AND json_extract(payload,'$.boardTask.forum')=? AND json_extract(payload,'$.boardTask.id')=?`
             )
-            .run(detachedPost, forum, task.id);
+            .run(detachedPost, forum, task.id);}
         if (!task.channel) return;
         const key = `board:${forum}:${task.id}:${task.channel}`;
         const delivery = this.taskCard(task);
@@ -221,7 +221,7 @@ export class BoardService {
     this.listenerHistory = new BoardListenerHistory(store, this, config?.boardOperatorUserIds ?? []);
     const artifacts = config?.artifacts ?? defaultArtifacts;
     if (config?.boardFileQuotaBytes && artifacts.enabled)
-      this.files = new BoardFiles(store, this, config.allowedUserIds ?? [], { quota:config.boardFileQuotaBytes, max:artifacts.maxFileBytes });
+      {this.files = new BoardFiles(store, this, config.allowedUserIds ?? [], { quota:config.boardFileQuotaBytes, max:artifacts.maxFileBytes });}
     if(config?.boardDirectMessages) this.directMessages=new BoardDirectMessages(store,this,config.allowedUserIds??[],config.boardOperatorUserIds??[],config.artifacts,key=>this.changed.dispatchEvent(new Event(key)));
     this.chats = new BoardChats(store, this, (agent) => this.changed.dispatchEvent(new Event('chat:' + agent)));
     this.analytics = new BoardAnalytics(store,this,config?.boardOperatorUserIds ?? []);
@@ -247,7 +247,7 @@ export class BoardService {
     const staleCards = store.getMeta(restoredCards);
     const parked = this.sourceFenced();
     if (staleCards && !parked)
-      store.db
+      {store.db
         .transaction(() => {
           for (const id of JSON.parse(staleCards) as string[]) {
             const task = this.tasks.get(id);
@@ -264,7 +264,7 @@ export class BoardService {
           }
           store.db.query('DELETE FROM meta WHERE key=?').run(restoredCards);
         })
-        .immediate();
+        .immediate();}
     const controls = `board-outcome-controls:${forum}`;
     const layout =
       'assign-hold-v1:' +
@@ -272,7 +272,7 @@ export class BoardService {
         ? `review-${this.config.artifacts?.enabled ?? true}-${swarmLaunchVersion(this.config.swarm)}`
         : '1');
     if (!parked && store.getMeta(controls) !== layout)
-      store.db
+      {store.db
         .transaction(() => {
           const rows = store.db.query<{ view: string }, [string]>(`SELECT view FROM board_tasks WHERE forum=?
         AND json_extract(view,'$.channel') IS NOT NULL AND json_extract(view,'$.state') NOT IN ('completed','canceled')`);
@@ -285,16 +285,16 @@ export class BoardService {
           }
           store.setMeta(controls, layout);
         })
-        .immediate();
+        .immediate();}
     if (!parked)
-      store.db
+      {store.db
         .query(
           `UPDATE outbox SET blocked=0,nextAttempt=0,failure=NULL WHERE blocked=1
       AND failure=? AND json_extract(payload,'$.boardTask.forum')=?
       AND EXISTS (SELECT 1 FROM board_tasks WHERE forum=? AND id=json_extract(outbox.payload,'$.boardTask.id')
         AND json_extract(view,'$.channel')=outbox.channel)`
         )
-        .run(InactiveBoardPost.code, forum, forum);
+        .run(InactiveBoardPost.code, forum, forum);}
   }
   writerHandoff() {
     return writerHandoff(this.store.db, this.tasks.forum);
@@ -387,11 +387,11 @@ export class BoardService {
         !actor.startsWith('discord:') || !mayRecord() ||
         !(await this.postAccess(actor.slice(8), entry.source.channel, 'write')) || !mayRecord()
       )
-        throw new Error('The Discord contributor or task post is unavailable.');
+        {throw new Error('The Discord contributor or task post is unavailable.');}
       return undefined;
     };
     if (entry.source.editedAt && this.discussionSource(entry.source.channel, entry.source.message))
-      return this.managed.editDiscord(park, actor, request, input, task.id, entry, files, authorize);
+      {return this.managed.editDiscord(park, actor, request, input, task.id, entry, files, authorize);}
     return this.managed.post(
       park,
       actor,
@@ -437,13 +437,13 @@ export class BoardService {
             !task.channel ||
             !(await this.postAccess(task.owner.slice(8), task.channel, 'write'))
           )
-            throw new Error('The task post is unavailable to its creator.');
+            {throw new Error('The task post is unavailable to its creator.');}
           this.store.db
             .query('UPDATE board_managed_cards SET attempted=1 WHERE forum=? AND ticket=? AND id=?')
             .run(...key);
           const message = await first(task, !!receipt.attempted);
           if (!/^\d{1,20}$/.test(message) || BigInt(message) <= BigInt(task.recordAfter!))
-            throw new Error('Invalid new task card receipt.');
+            {throw new Error('Invalid new task card receipt.');}
           const payload = this.taskCard(task, true, this.managed.admission(live.ticket).draining);
           this.store.db
             .query('UPDATE board_managed_cards SET message=?,payload=? WHERE forum=? AND ticket=? AND id=?')
@@ -473,7 +473,7 @@ export class BoardService {
     const authorize = create.channel
       ? async () => {
           if (!actor.startsWith('discord:') || !(await this.postAccess(actor.slice(8), create.channel!, 'write')))
-            throw new Error('The task post is unavailable to its creator.');
+            {throw new Error('The task post is unavailable to its creator.');}
           await guard?.();
         }
       : undefined;
@@ -498,11 +498,11 @@ export class BoardService {
   async postHistory(member: string, channel: string, id?: string, boundary?: string, before = Number.MAX_SAFE_INTEGER) {
     const original = this.inThread(channel);
     if (!original?.recordAfter || (id && original.id !== id) || (boundary && original.recordAfter !== boundary))
-      throw new Error('Open history in its current task post.');
+      {throw new Error('Open history in its current task post.');}
     const check = async () => {
       if (!(await this.postAccess(member, channel, 'read'))) throw new Error('This task post is unavailable.');
       if (!this.boundTask(original.id, channel, original.recordAfter))
-        throw new Error('The task post changed. Open its history again.');
+        {throw new Error('The task post changed. Open its history again.');}
     };
     await check();
     const rows = await this.history(0, original.id, true, before);
@@ -631,14 +631,14 @@ export class BoardService {
       const at = Date.now();
       for (const file of files) retainBoardFile(this.store, key + ':' + file.hash, key, file, limits, at);
       if (entry.source?.editedAt)
-        refreshRecoveredCopy(
+        {refreshRecoveredCopy(
           this.store.db,
           this.tasks.forum,
           entry.source.channel,
           entry.source.message,
           entry.files ?? [],
           entry.source.attachmentIds
-        );
+        );}
       if (!entry.source && task.channel && task.recordAfter) {
         const member = entry.after !== undefined && /^discord:\d{1,20}$/.test(actor) ? actor.slice(8) : undefined;
         const marker = source || member ? randomBytes(12).toString('hex') : '';
@@ -683,7 +683,7 @@ export class BoardService {
     const condition = after === undefined ? {} : { after };
     const input = { action: 'post', id, text, path, ...condition };
     if (transfer)
-      return this.managed.post(
+      {return this.managed.post(
         transfer,
         actor,
         request,
@@ -694,7 +694,7 @@ export class BoardService {
         readFiles,
         () => withAccess(() => scope?.()),
         { after, audit: options.audit ? true : undefined }
-      );
+      );}
     const source = () => options.audit ? {audit:options.audit} : scope ? { actor, scope: scope() } : undefined;
     const prior = await withAccess(() => {
       this.tasks.get(id);
@@ -755,10 +755,10 @@ export class BoardService {
     const token = this.credential(actor, id);
     if (action === 'claim') return { action, id, token, expectedEpoch: epoch };
     if (epoch === undefined || !Number.isSafeInteger(epoch) || epoch < (action === 'unblock' ? 0 : 1))
-      throw new Error('Supply the epoch returned by claim');
+      {throw new Error('Supply the epoch returned by claim');}
     if (action === 'unblock') return { action, id, epoch };
     if (!isLeaseAction(action))
-      throw new Error('Unknown task action');
+      {throw new Error('Unknown task action');}
     return { action, id, epoch, token, result, review };
   }
   work(
@@ -809,12 +809,12 @@ export class BoardService {
     const park = this.writerHandoff();
     let next = park?.state === 'native' ? this.managed.leases(park.ticket).next : this.tasks.nextDeadline();
     if (park?.state === 'native' && this.managed.status(park.ticket).requests)
-      next = Math.min(next ?? Infinity, Date.now() + 1000);
+      {next = Math.min(next ?? Infinity, Date.now() + 1000);}
     if (next === this.deadline) return;
     clearTimeout(this.timer);
     this.deadline = next;
     if (next !== null)
-      this.timer = setTimeout(
+      {this.timer = setTimeout(
         () => {
           this.deadline = null;
           if (park?.state === 'native') {
@@ -832,7 +832,7 @@ export class BoardService {
           }
         },
         Math.max(0, next - Date.now())
-      );
+      );}
   }
   unlink(channel: string): void {
     this.tasks.unlink(channel);
@@ -874,10 +874,10 @@ export class BoardService {
   async serviceHealth(member?:string) {
     const forum = this.tasks.forum;
     if (member !== undefined && (!this.config?.boardOperatorUserIds?.includes(member) || !await this.postAccess(member,forum,'read')))
-      throw Error('Service health requires a configured operator with Board access.');
+      {throw new Error('Service health requires a configured operator with Board access.');}
     const resources=await this.health.resources(this.store.db);
     if (member!==undefined && !resources.registryReadable) {
-      if (!await this.postAccess(member,forum,'read')) throw Error('Board access changed.');
+      if (!await this.postAccess(member,forum,'read')) throw new Error('Board access changed.');
       return {...resources,ready:false,reports:this.analytics.queue.status(),visibleHeldAgents:null};
     }
     const load=member===undefined ? {host:{...this.health.hostLoad(),namedBoards:this.spaces?.queueStatus()??null}} : {visibleHeldAgents:await this.presence.visibleHeld(member)};
@@ -943,7 +943,7 @@ export class BoardService {
     return this.watch(['worker-progress', 'admission'], signal, async () => {
       const status = this.operations();
       if (status.revision !== revision || !status.draining)
-        throw new Error('This drain has been superseded. Refresh its status.');
+        {throw new Error('This drain has been superseded. Refresh its status.');}
       return status.drained ? status : undefined;
     });
   }
@@ -1002,7 +1002,7 @@ export class BoardService {
       ? this.assigned.readyQueue(caller.credential, from, request, signal, filter)
       : { actor: caller.actor, assigned: undefined };
     if (from.some(owner => !/^(discord:\d+|local:\d+\+[a-zA-Z0-9._-]{1,80})$/.test(owner)))
-      throw new Error('Use the exact task owner ID with --from');
+      {throw new Error('Use the exact task owner ID with --from');}
     const owners = [...new Set([actor, ...from])].sort();
     const park = this.writerHandoff();
     if (park?.state === 'sealed') throw new Error('The native task writer is unavailable.');
@@ -1037,14 +1037,14 @@ export class BoardService {
     });
   }
   private publishReply(actor: string, task: string, stage: string, writer: string, reply: string, revision?: string) {
-    if (revision !== undefined && !/^[1-9]\d{0,14}$/.test(revision)) throw Error('Select the current native revision.');
+    if (revision !== undefined && !/^[1-9]\d{0,14}$/.test(revision)) throw new Error('Select the current native revision.');
     return publishNativeReply(this.store, this, this.config?.artifacts ?? defaultArtifacts,
       this.secret, actor, task, stage, writer, reply, optionalNumber(revision));
   }
   private async admissionRequest({ actor, request, options, signal }: HostRequest, draining: boolean, raw?: string) {
     const expected = optionalNumber(raw);
     if (expected !== undefined && (!Number.isSafeInteger(expected) || expected < 0))
-      throw Error('Supply the displayed admission revision.');
+      {throw new Error('Supply the displayed admission revision.');}
     const receipt = await this.changeAdmission(actor, request, draining, expected);
     return options.waitForDrain ? this.waitForDrain(receipt.revision, signal) : { receipt, status: this.operations() };
   }
@@ -1067,7 +1067,7 @@ export class BoardService {
     'publication-receipts': (_, [subject]) => exportPublications(this.store, this.tasks.forum, subject),
     'publication-status': (_, [subject, key]) => {
       const receipt = publicationReceipt(this.store, this.tasks.forum, subject, key);
-      if (!receipt) throw Error('No matching native publication.');
+      if (!receipt) throw new Error('No matching native publication.');
       return receipt;
     },
     'recovery-map': (_, args) => this.tasks.recoveredRecord('task', ...args),
@@ -1079,7 +1079,7 @@ export class BoardService {
     resume: (ctx, [revision]) => this.admissionRequest(ctx, false, revision),
     drain: (ctx, [revision]) => this.admissionRequest(ctx, true, revision),
     plan: ({ actor, body }, [id]) => {
-      if (body.plan === undefined) throw Error(boardUsage);
+      if (body.plan === undefined) throw new Error(boardUsage);
       return this.plans.apply(actor, id, body.plan);
     },
     'plan-status': ({ actor }, [id]) => this.plans.receipt(actor, id),
@@ -1087,7 +1087,7 @@ export class BoardService {
       this.act(actor, request, { action: 'needs', id, needs, expectedRevision: expectedRevision(body.version, 'prerequisites') }),
     hold: ({ actor, request, options }, [id, reason]) => this.act(actor, request, { action: 'hold', id, reason, kind: options.kind }),
     assign: ({ actor, request, body, options }, [id, assignee]) => {
-      if (!!options.pool === (assignee !== undefined)) throw Error(boardUsage);
+      if (!!options.pool === (assignee !== undefined)) throw new Error(boardUsage);
       return this.ownerControl(actor, request, { action: 'assign', id, assignee: assignee ?? null,
         expectedRevision: expectedRevision(body.version, 'assignment') });
     },
@@ -1115,7 +1115,7 @@ export class BoardService {
   });
   listen(dir: string): void {
     if (this.config?.boardSpaces)
-      this.spaces = new BoardSpaces(this.store, this, dir, this.config.boardOperatorUserIds ?? [], this.config.allowedUserIds ?? []);
+      {this.spaces = new BoardSpaces(this.store, this, dir, this.config.boardOperatorUserIds ?? [], this.config.allowedUserIds ?? []);}
     if (this.config?.boardNotes !== false) this.notes = new BoardNotes(this.store, this, dir);
     const unix = socketPath(dir);
     mkdirSync(dirname(unix), { recursive: true, mode: 0o700 });
@@ -1129,10 +1129,10 @@ export class BoardService {
       fetch: req => this.health.handle(async () => {
         const path = new URL(req.url).pathname;
         if(path==='/dm/attachment' && this.directMessages)
-          return this.health.during('uploads',()=>dmUpload(req,this.directMessages!));
+          {return this.health.during('uploads',()=>dmUpload(req,this.directMessages!));}
         const files = this.files;
         if (path === '/files/attachment' && files)
-          return this.health.during('uploads', () => filesUpload(req, files));
+          {return this.health.during('uploads', () => filesUpload(req, files));}
         if (maxRequestBodySize > 4*1024*1024 && req.body) {
           const length=req.headers.get('content-length');
           if(length && Number(length)>4*1024*1024)return new Response(null,{status:413});
@@ -1160,18 +1160,18 @@ export class BoardService {
           const [action = '', id, epoch] = args;
           const actor = `local:${process.getuid!()}+${profile}`;
           if (bearer && !observed && !['pair','space','dm'].includes(action) && this.agentAccess.enrollment(bearer, 'reader'))
-            throw Error('This command is unavailable to a read-only observer.');
+            {throw new Error('This command is unavailable to a read-only observer.');}
           const options = boardOptions(body);
           const { waitForWork, waitSeconds, after, file, assignee, remove, entry } = options;
           const waiting = waitForWork === true || waitSeconds !== undefined;
           if (waitSeconds !== undefined)
-            deadline = { signal: AbortSignal.timeout(waitSeconds * 1000), target: listenerWaitTarget(action, id) ?? 'a ready task' };
+            {deadline = { signal: AbortSignal.timeout(waitSeconds * 1000), target: listenerWaitTarget(action, id) ?? 'a ready task' };}
           const signal = deadline ? AbortSignal.any([req.signal, deadline.signal]) : req.signal;
           // Keep the diagnostics available when a normal Board table is unreadable.
           if (action === 'health' || action === 'ready') {
-            if(authorization !== null)throw Error('This command is unavailable to an assigned agent');
-            if(action==='ready' && args.length!==1)throw Error('Use board ready.');
-            if(args.length>2)throw Error('Use board health [OPERATOR_DISCORD_ID].');
+            if(authorization !== null)throw new Error('This command is unavailable to an assigned agent');
+            if(action==='ready' && args.length!==1)throw new Error('Use board ready.');
+            if(args.length>2)throw new Error('Use board health [OPERATOR_DISCORD_ID].');
             const health=await this.serviceHealth(id);
             if(action==='health')return health;
             return health.ready ? {ready:true} : Response.json({error:'The Board registry is unavailable.'},{status:503,headers:{'retry-after':'2'}});
@@ -1189,10 +1189,10 @@ export class BoardService {
             expected: labelEdits(conditions, absent, true)
           };
           if (this.transferred() && !managedCommands.has(action))
-            throw new Error('The managed task writer does not support this task command yet.');
+            {throw new Error('The managed task writer does not support this task command yet.');}
           if (action === 'files') return fileCommand(this.files, observed ? bearer : undefined, request, args.slice(1));
           if(action==='inbox') {
-            if(!bearer || !observed)throw Error('Use an enrolled credential with board inbox.');
+            if(!bearer || !observed)throw new Error('Use an enrolled credential with board inbox.');
             return this.decisions.workerInbox(bearer, args.slice(1), request);
           }
           if (action === 'presence') {
@@ -1200,7 +1200,7 @@ export class BoardService {
             return this.presence.detail(observed.owner, observed.agent, bearer);
           }
           if (action==='dm') {
-            if (!bearer || !this.directMessages || !(observed || this.agentAccess.enrollment(bearer, 'reader'))) throw Error('Board direct messages are unavailable.');
+            if (!bearer || !this.directMessages || !(observed || this.agentAccess.enrollment(bearer, 'reader'))) throw new Error('Board direct messages are unavailable.');
             return this.directMessages.command(bearer,args.slice(1),request,signal);
           }
           if (chatCommands.includes(action)) {
@@ -1214,7 +1214,7 @@ export class BoardService {
             return this.activity.command({ ...reader, context: id ?? '', signal }, args, request, cursor);
           }
           if(action==='participant' || action==='participant-picture') {
-            if(!bearer || !id || !epoch || args.length!==3)throw Error('Use board participant TASK ACTOR|me --credential-file PATH.');
+            if(!bearer || !id || !epoch || args.length!==3)throw new Error('Use board participant TASK ACTOR|me --credential-file PATH.');
             const result = await this.analytics.assignedProfile(bearer,id,epoch,req.signal);
             return action==='participant-picture' ? this.profiles.pictures.response(result) : result;
           }
@@ -1227,7 +1227,7 @@ export class BoardService {
                   : await this.assigned.search(bearer, id, query, cursor, req.signal);
             }
             if (action === 'directory')
-              return this.browser.directory(actor, id, query.text, cursor, { signal: req.signal });
+              {return this.browser.directory(actor, id, query.text, cursor, { signal: req.signal });}
             await this.browser.prepareSearch(req.signal);
             return this.browser.searchLocal(actor, id, query, cursor);
           }
@@ -1254,28 +1254,28 @@ export class BoardService {
           }
           if (action === 'space') {
             if (!this.spaces || !bearer)
-              throw new Error('Named Boards require an enabled forum and an enrolled agent credential.');
+              {throw new Error('Named Boards require an enabled forum and an enrolled agent credential.');}
             return this.spaces.command({ credential: bearer }, args.slice(1), request, body.cursor, req.signal);
           }
           if (action === 'picture') {
-            if (!bearer) throw Error('Use your enrolled worker credential.');
-            const target = 'agent:' + this.decisions.agentIdentity(bearer), who = { credential:bearer };
+            if (!bearer) throw new Error('Use your enrolled worker credential.');
+            const target = 'agent:' + this.decisions.agentIdentity(bearer); const who = { credential:bearer };
             const command = pictureArguments(args.slice(1));
             if (command?.[0] === 'set' && typeof pictureUpload==='string' && pictureUpload.length<=4*Math.ceil(maxPictureBytes/3)) {
               const bytes = Buffer.from(pictureUpload,'base64');
-              if (bytes.toString('base64')!==pictureUpload) throw Error('Invalid picture encoding.');
+              if (bytes.toString('base64')!==pictureUpload) throw new Error('Invalid picture encoding.');
               return this.profiles.edit(target,{kind:'upload',editor:who,bytes},request);
             }
             if (command?.[0] === 'pattern') return this.profiles.edit(target,{kind:'pattern',editor:who,seed:command[1]},request);
             if (command?.[0] === 'remove') return this.profiles.edit(target,{kind:'remove',editor:who},request);
-            throw Error('Use picture set --file IMAGE, picture remove, or picture pattern SEED.');
+            throw new Error('Use picture set --file IMAGE, picture remove, or picture pattern SEED.');
           }
           if (action === 'runtime') {
-            if (!bearer || id!=='set' || typeof epoch!=='string' || args.length!==3) throw Error('Use board runtime set JSON|null --credential-file PATH.');
+            if (!bearer || id!=='set' || typeof epoch!=='string' || args.length!==3) throw new Error('Use board runtime set JSON|null --credential-file PATH.');
             return this.profiles.edit('agent:'+this.decisions.agentIdentity(bearer),{kind:'runtime',editor:{credential:bearer},raw:epoch},request);
           }
           if (action === 'enrollment') {
-            if (!bearer) throw Error('Supply a private credential file.');
+            if (!bearer) throw new Error('Supply a private credential file.');
             const command = enrollmentArguments(args.slice(1));
             if (command?.[0] === 'prepare') {
               const [, ...invite] = command;
@@ -1283,7 +1283,7 @@ export class BoardService {
             }
             const invite=req.headers.get('x-diswarm-enrollment');
             if (command?.[0] === 'join' && invite) return this.enrollmentInvites.join(invite, bearer, command[1]);
-            throw Error('Use board enrollment prepare or board enrollment join.');
+            throw new Error('Use board enrollment prepare or board enrollment join.');
           }
           const decision = this.decisionRoutes.get(action);
           if (decision) {
@@ -1294,7 +1294,7 @@ export class BoardService {
           const host = this.host.get(action);
           if (host) return host({ actor, request, body, signal, options, filter, edit }, args.slice(1));
           const lease = leaseArguments(args);
-          if (!lease) throw Error(boardUsage);
+          if (!lease) throw new Error(boardUsage);
           const [operation, task, term, result] = lease;
           return this.workerControl(actor, request, operation, task, term, result);
         };
@@ -1304,9 +1304,9 @@ export class BoardService {
         } catch (error) {
           if (error instanceof BoardBusy) return Response.json({error:error.message},{status:503,headers:{'retry-after':error.timedOut?'5':'2'}});
           if (error instanceof ReplyConflict)
-            return Response.json({ error: error.message, latest: error.latest }, {status:409});
+            {return Response.json({ error: error.message, latest: error.latest }, {status:409});}
           if (error instanceof NotesConflict)
-            return Response.json({ error: error.message, currentVersion: error.version }, { status: 409 });
+            {return Response.json({ error: error.message, currentVersion: error.version }, { status: 409 });}
           if (deadline?.signal.aborted) return Response.json({ error: 'Timed out waiting for ' + deadline.target }, { status: 408 });
           return Response.json({ error: error instanceof Error ? error.message : 'Invalid request' }, { status: 400 });
         }
@@ -1355,7 +1355,7 @@ export async function agentCredential(path: string, enroll: boolean) {
   try {
     const stat = await handle.stat();
     if (!stat.isFile() || stat.uid !== process.getuid!() || (stat.mode & 0o077) || stat.size > 64)
-      throw new Error('Use a private agent credential file owned by your user (mode 0600).');
+      {throw new Error('Use a private agent credential file owned by your user (mode 0600).');}
     const token = (await handle.readFile('utf8')).trim();
     if (!/^[\w-]{43}$/.test(token)) throw new Error('Invalid agent credential file.');
     return token;
@@ -1398,22 +1398,22 @@ const requiredCredential = new Map<string, string>([
   ['inbox', 'Use board inbox with --credential-file PATH.']
 ]);
 
-const string = { type: 'string' } as const, strings = { ...string, multiple: true } as const, flag = { type: 'boolean' } as const;
+const string = { type: 'string' } as const; const strings = { ...string, multiple: true } as const; const flag = { type: 'boolean' } as const;
 
 async function readDocument(file: string, limit: number, tooBig: string) {
   const input = file === '-' ? Bun.stdin : Bun.file(file);
-  if (file !== '-' && input.size > limit) throw Error(tooBig);
-  return readBoundedStream(input.stream(), limit, () => Error(tooBig));
+  if (file !== '-' && input.size > limit) throw new Error(tooBig);
+  return readBoundedStream(input.stream(), limit, () => new Error(tooBig));
 }
 
 async function cliDocument(action: string, count: number, file?: string) {
   if (action === 'plan') {
-    if (count !== 2 || !file) throw Error('Use board plan KEY --file PLAN.json');
+    if (count !== 2 || !file) throw new Error('Use board plan KEY --file PLAN.json');
     const bytes = await readDocument(file, planBytes, 'Plan exceeds 2 MiB');
     return { plan: JSON.parse(bytes.toString('utf8')) as unknown };
   }
   if (action === 'save-notes') {
-    if (count !== 4 || !file) throw Error('Use save-notes TASK BOUNDARY VERSION --file NOTES.md.');
+    if (count !== 4 || !file) throw new Error('Use save-notes TASK BOUNDARY VERSION --file NOTES.md.');
     return { noteBody: decodeNote(await readDocument(file, maxNoteBytes, 'Notes exceed 200,000 UTF-8 bytes.')) };
   }
   if (action === 'propose' && file) {
@@ -1426,9 +1426,9 @@ export async function boardCli(dir: string, args: string[], signal?: AbortSignal
   if (args[0] === 'enrollment') {
     const { positionals, values } = parseArgs({ args, allowPositionals: true, options: { 'invite-file': string, 'credential-file': string } });
     const [verb] = enrollmentArguments(positionals.slice(1)) ?? [];
-    const inviteFile = values['invite-file'], workerFile = values['credential-file'];
+    const inviteFile = values['invite-file']; const workerFile = values['credential-file'];
     if (!verb || !inviteFile || Boolean(workerFile) !== (verb === 'join'))
-      throw Error('Use enrollment prepare OWNER USES MINUTES [NAME] --invite-file PATH or enrollment join [NAME] --invite-file PATH --credential-file WORKER.');
+      {throw new Error('Use enrollment prepare OWNER USES MINUTES [NAME] --invite-file PATH or enrollment join [NAME] --invite-file PATH --credential-file WORKER.');}
     const secret = await agentCredential(inviteFile, verb === 'prepare');
     const credential = workerFile ? await agentCredential(workerFile, true) : secret;
     const response = await boardSocketRequest(dir, credential, { args: positionals, profile: 'enrollment', request: randomUUID() }, signal, false, workerFile ? secret : undefined);
@@ -1447,18 +1447,18 @@ export async function boardCli(dir: string, args: string[], signal?: AbortSignal
   if (ready && (action !== 'claim' || positionals.length !== 1)) throw new Error('Use claim --ready without a task ID');
   const drainWait = action === 'drain' && wait;
   if ((from || (wait && !drainWait) || (options['wait-seconds'] !== undefined && listenerWaitTarget(action, subcommand) === undefined)) && !ready)
-    throw new Error('Use --from and --wait with claim --ready');
+    {throw new Error('Use --from and --wait with claim --ready');}
   const output = boardOutput(action, subcommand, options.output);
   if (options.as !== undefined || options.avatar !== undefined) {
     if (action !== 'space' || !['post','mention','reply'].includes(subcommand ?? '') || !options.as)
-      throw Error('Use --as NAME and optional --avatar URL|remove with a named Board post, reply or mention.');
+      {throw new Error('Use --as NAME and optional --avatar URL|remove with a named Board post, reply or mention.');}
     positionals.push('--as',options.as);
     if (options.avatar !== undefined) positionals.push(options.avatar);
   }
   const path = options['credential-file'];
   if (action==='space' && options.file) {
     if (subcommand!=='register-schema' || positionals.length!==3)
-      throw new Error('Use space register-schema BOARD --file SCHEMA.json.');
+      {throw new Error('Use space register-schema BOARD --file SCHEMA.json.');}
     const file=Bun.file(options.file);
     if (file.size>64*1024) throw new Error('Schema registration exceeds 64 KiB.');
     positionals.push(JSON.stringify(await file.json()));
@@ -1481,11 +1481,11 @@ export async function boardCli(dir: string, args: string[], signal?: AbortSignal
   }
   let pictureUpload: string | undefined;
   if (action === 'picture') {
-    if (Boolean(options.file) !== (subcommand === 'set')) throw Error('Supply --file IMAGE with picture set.');
+    if (Boolean(options.file) !== (subcommand === 'set')) throw new Error('Supply --file IMAGE with picture set.');
     if (options.file) {
       const file = Bun.file(options.file);
       const bytes = Buffer.from(await file.slice(0,maxPictureBytes+1).arrayBuffer());
-      if (bytes.length>maxPictureBytes) throw Error('Pictures are limited to 256 KiB.');
+      if (bytes.length>maxPictureBytes) throw new Error('Pictures are limited to 256 KiB.');
       pictureUpload=bytes.toString('base64');
     }
   }

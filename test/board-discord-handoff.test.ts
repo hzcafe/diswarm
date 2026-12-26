@@ -18,9 +18,9 @@ import { boardPrincipal, openBoardAuthority } from '../src/board-authority.js';
 
 test('managed evidence revisions keep native edit and file permissions across restart', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'dx-native-evidence-'));
-  const author = 'discord:222',
-    reader = 'discord:333',
-    outsider = 'discord:444';
+  const author = 'discord:222';
+    const reader = 'discord:333';
+    const outsider = 'discord:444';
   let board = await openBoardAuthority(dir);
   async function post(actor: string, path: string, body: object, status: number, can?: string) {
     const r = await board.request(actor, path, {
@@ -51,9 +51,9 @@ test('managed evidence revisions keep native edit and file permissions across re
     board.request(reader, '/attachments/' + id, { headers: { 'x-board-can': 'tasks/7=read' } });
   const observation = '9'.repeat(64);
   try {
-    const a = await upload(author, 'initial.txt'),
-      b = await upload(author, 'revised.txt'),
-      hidden = await upload(outsider, 'private.txt');
+    const a = await upload(author, 'initial.txt');
+      const b = await upload(author, 'revised.txt');
+      const hidden = await upload(outsider, 'private.txt');
     const { message: root } = await post(author, '/messages', { channel: 'tasks/7', text: 'Root', noSync: true }, 201);
     const { message: reply } = await post(
       author,
@@ -107,9 +107,9 @@ test('managed evidence revisions keep native edit and file permissions across re
 test('the native sync API attributes a removal to the registered observer through its exact Discord copy', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'dx-discord-observer-'));
   const board = await openBoardAuthority(dir);
-  const member = 'discord:888',
-    relay = 'discord-observer',
-    target = 'discordex:7';
+  const member = 'discord:888';
+    const relay = 'discord-observer';
+    const target = 'discordex:7';
   const external = { thread: 'discordex:7:90', message: '400' };
   async function post(actor: string, path: string, body: object, expected = 200) {
     const r = await board.request(actor, path, {
@@ -535,8 +535,8 @@ test('native task discussion records Discord evidence and exact replies once thr
     ({ store, board, inbox, adapter } = open());
     await inbox.catchUp();
     await receive(replacement);
-    const sameBytes = JSON.parse(receipt(1100).command),
-      sameSeq = JSON.parse(receipt(1100).response).seq;
+    const sameBytes = JSON.parse(receipt(1100).command);
+      const sameSeq = JSON.parse(receipt(1100).response).seq;
     expect(sameBytes.target).toBe(JSON.parse(receipt(1011).command).target);
     expect(sameBytes.target).not.toBe(originalCommand.root);
     expect(sameBytes.files[0].native).not.toBe(originalId);
@@ -574,8 +574,8 @@ test('native task discussion records Discord evidence and exact replies once thr
     expect(await readFile(interrupted)).toEqual(second);
     await receive(multi);
     expect(await uploadIds(upstream)).toEqual(uncertain);
-    const multiCommand = JSON.parse(receipt(1101).command),
-      multiSeq = JSON.parse(receipt(1101).response).seq;
+    const multiCommand = JSON.parse(receipt(1101).command);
+      const multiSeq = JSON.parse(receipt(1101).response).seq;
     expect(multiCommand.target).toBe(sameBytes.target);
     expect(multiCommand.files.map((f: { native: string }) => f.native)[0]).toBe(sameBytes.files[0].native);
     expect(multiCommand.files[1].native).not.toBe(multiCommand.files[0].native);

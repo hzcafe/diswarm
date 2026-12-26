@@ -18,14 +18,14 @@ const perPage = 4;
 const pageChoices = (v: Review) => v.choices.slice(v.choicePage * perPage, (v.choicePage + 1) * perPage);
 
 export class DiscordApprovalReviews {
-  private views = new Map<string, Review>();
+  private readonly views = new Map<string, Review>();
 
   private forget(v: Review) { clearTimeout(v.timer); this.views.delete(v.id); }
   close() { for (const v of this.views.values()) this.forget(v); }
 
   private pending(bridge: Bridge, token: string, i: Input) {
     if (i.guildId !== bridge.config.guildId || !bridge.config.allowedUserIds.includes(i.user.id) ||
-        !bridge.config.approverUserIds.includes(i.user.id)) throw Error('You are not configured as an approver.');
+        !bridge.config.approverUserIds.includes(i.user.id)) throw new Error('You are not configured as an approver.');
     return bridge.reviewApproval(token, i.channelId, i.user.id);
   }
 
@@ -40,7 +40,7 @@ export class DiscordApprovalReviews {
 
   private async route(bridge: Bridge, i: Input) {
     const [, , key, action] = i.customId.split(':');
-    if (!key) throw Error('Invalid approval control.');
+    if (!key) throw new Error('Invalid approval control.');
     if (!action && i.isButton()) {
       const a = this.pending(bridge, key, i);
       for (const old of this.views.values()) if (old.actor === i.user.id && old.token === key) this.forget(old);
@@ -57,19 +57,19 @@ export class DiscordApprovalReviews {
       return;
     }
     const v = this.views.get(key);
-    if (!v || v.actor !== i.user.id || v.channel !== i.channelId) throw Error('Open a fresh private review on the approval card.');
+    if (!v || v.actor !== i.user.id || v.channel !== i.channelId) throw new Error('Open a fresh private review on the approval card.');
     const a = this.pending(bridge, v.token, i);
-    if (v.snapshot !== a.packet) { this.forget(v); throw Error('The request changed. Open a fresh private review.'); }
-    if (v.busy) throw Error('Wait for the review to finish loading.');
+    if (v.snapshot !== a.packet) { this.forget(v); throw new Error('The request changed. Open a fresh private review.'); }
+    if (v.busy) throw new Error('Wait for the review to finish loading.');
     v.timer.refresh();
     const { packet, choices } = v;
     v.busy = true;
     try {
       if (i.isButton() && action === 'next-' + v.page && v.page < v.pages.length - 1)
-        return await this.move(i, v, { page: v.page + 1 });
-      if (v.page !== v.pages.length - 1 && packet.method !== 'harness/permission') throw Error('Read the remaining pages before choosing a decision.');
+        {return await this.move(i, v, { page: v.page + 1 });}
+      if (v.page !== v.pages.length - 1 && packet.method !== 'harness/permission') throw new Error('Read the remaining pages before choosing a decision.');
       if (i.isButton() && action === 'more-' + v.choicePage && choices.length > perPage)
-        return await this.move(i, v, { choicePage: (v.choicePage + 1) % Math.ceil(choices.length / perPage) });
+        {return await this.move(i, v, { choicePage: (v.choicePage + 1) % Math.ceil(choices.length / perPage) });}
       const choice = pageChoices(v).find(c => c.action === action);
       if (i.isButton() && choice) {
         if (choice.action === 'answer' || choice.action === 'form') {
@@ -98,7 +98,7 @@ export class DiscordApprovalReviews {
         }
         await this.submit(bridge, i, v, form.action); return;
       }
-      throw Error('That control is stale. Open a fresh review.');
+      throw new Error('That control is stale. Open a fresh review.');
     } finally { v.busy = false; }
   }
 

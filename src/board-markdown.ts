@@ -9,11 +9,11 @@ export function boardProse(
   link?: (href: string) => void
 ) {
   if (!text.includes(marker)) return;
-  const tree = fromMarkdown(text),
-    definitions = new Map<string, string>();
+  const tree = fromMarkdown(text);
+    const definitions = new Map<string, string>();
   const collect = (node: RootContent) => {
     if (node.type === 'definition' && !definitions.has(node.identifier))
-      definitions.set(node.identifier, node.url);
+      {definitions.set(node.identifier, node.url);}
     else if ('children' in node) for (const child of node.children) collect(child);
   };
   if (link) for (const node of tree.children) collect(node);
@@ -28,8 +28,8 @@ export function boardProse(
       return;
     }
     if (node.type === 'text') {
-      const start = node.position!.start.offset!,
-        raw = text.slice(start, node.position!.end.offset);
+      const start = node.position!.start.offset!;
+        const raw = text.slice(start, node.position!.end.offset);
       let from = 0;
       for (const url of raw.matchAll(/\b(?:https?:\/\/|www\.)[^\s<>]+/gi)) {
         const before = raw.slice(from, url.index);

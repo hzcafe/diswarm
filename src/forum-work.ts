@@ -45,7 +45,7 @@ export function validatePaths(paths: string[]) {
   };
   if (!paths.length || selected.size !== paths.length || paths.some(overlaps) ||
       paths.some(path => /[\\:\x00-\x1f]/.test(path) || path.split('/').some(invalidPart)))
-    throw Error('Use distinct repository-relative file paths.');
+    {throw new Error('Use distinct repository-relative file paths.');}
 }
 
 function promptFor(view: RecordView, files: Map<string, Source>, reviewer: string, { history, prerequisiteResults, prerequisiteDecisions }: Brief) {
@@ -58,18 +58,18 @@ function promptFor(view: RecordView, files: Map<string, Source>, reviewer: strin
     'If blocked, reply with {"question":"..."} for the creator. Optional fields are options (2–12 short labels), multiple (boolean) and sources (up to three history IDs).',
     JSON.stringify(data)
   ].join('\n');
-  if (Buffer.byteLength(prompt) > textLimit) throw Error('Work input exceeds 64 KiB. Use checkout.');
+  if (Buffer.byteLength(prompt) > textLimit) throw new Error('Work input exceeds 64 KiB. Use checkout.');
   return prompt;
 }
 
 function parse(text: string) {
-  if (Buffer.byteLength(text) > textLimit) throw Error('Work response exceeds 64 KiB.');
+  if (Buffer.byteLength(text) > textLimit) throw new Error('Work response exceeds 64 KiB.');
   const value = text.trim().replace(/^```(?:json)?\r?\n([\s\S]*)\r?\n```$/, '$1');
   let raw: unknown;
   try { raw = JSON.parse(value); }
   catch { return undefined; }
   const result = answer.safeParse(raw);
-  if (!result.success) throw Error('Invalid work response. Retry this claim.');
+  if (!result.success) throw new Error('Invalid work response. Retry this claim.');
   return result.data;
 }
 
@@ -94,11 +94,11 @@ async function propose(run: () => Promise<string>, scope: Code, recheck: () => P
   const complete = parse(first);
   if (complete) return { response: complete };
   const kind = scope.retryFormat && retryKind(first.trim(), scope.paths);
-  if (!kind) throw Error('Invalid work response. Retry this claim.');
+  if (!kind) throw new Error('Invalid work response. Retry this claim.');
   await recheck();
   const response = parse(await run());
-  if (!response) throw Error('Invalid work response. Retry this claim.');
-  if (!(kind in response)) throw Error('Work response type changed. Retry this claim.');
+  if (!response) throw new Error('Invalid work response. Retry this claim.');
+  if (!(kind in response)) throw new Error('Work response type changed. Retry this claim.');
   return { response, formatRetried: true };
 }
 
@@ -110,18 +110,18 @@ function pickup(scope: Work, target: Queue) {
 async function select(agent: ForumAgent, scope: Work, target: Target) {
   if ('post' in target) return target;
   const held = await takeReady(agent, pickup(scope, target));
-  if (!held.lease) throw Error('Work requires a timed claim.');
+  if (!held.lease) throw new Error('Work requires a timed claim.');
   return { post: held.id, claim: held.lease.id };
 }
 
 function version(view: RecordView, me: string, scope: Work, claim: string) {
   const { thread, task } = view;
   checkClaim(task, me, claim);
-  if (!matchesDirect(view,scope)) throw Error('Task left the selected scope.');
-  if (!canWork(task.team,me,scope.reviewer)) throw Error('Check the worker and reviewer on this plan.');
+  if (!matchesDirect(view,scope)) throw new Error('Task left the selected scope.');
+  if (!canWork(task.team,me,scope.reviewer)) throw new Error('Check the worker and reviewer on this plan.');
   const matches = scope.text ? canPick(view,scope) : matchesSource(task, scope);
   if (thread.thread_metadata?.archived || !scope.from.includes(thread.owner_id) || !matches ||
-      task.state !== 'claimed' || view.waitingFor.length) throw Error('Work is outside the selected scope.');
+      task.state !== 'claimed' || view.waitingFor.length) throw new Error('Work is outside the selected scope.');
   // Renewal changes only the control pointer and deadline within this claim.
   const held = { ...task, revision: claim, lease: claim };
   return sha256Json([thread.name, thread.owner_id, held, view.prerequisiteVersion, discussion(view, scope.reviewer).map(attachmentVersion)]);
@@ -130,7 +130,7 @@ function version(view: RecordView, me: string, scope: Work, claim: string) {
 export async function work(agent: ForumAgent, scope: Work, target: Target) {
   scope.signal?.throwIfAborted();
   if (!scope.text) {
-    if (scope.reviewer === agent.me) throw Error('Choose an independent reviewer.');
+    if (scope.reviewer === agent.me) throw new Error('Choose an independent reviewer.');
     validateSource(scope);
     validatePaths(scope.paths);
     if ('request' in target && (scope.project || target.direct)) await verifyLocalBase(scope);
@@ -146,7 +146,7 @@ async function runQueue(agent: ForumAgent, scope: Work, target: Queue, limit: nu
   while (completed < limit) {
     const { selected, index } = await nextReady(agent, options, { limit, completed });
     if (!selected) return { receipts, used: index, reason: index === limit ? 'limit' : selected === null ? 'closed' : 'idle' };
-    if (!selected.lease) throw Error('Work requires a timed claim.');
+    if (!selected.lease) throw new Error('Work requires a timed claim.');
     const held = { post: selected.id, claim: selected.lease.id };
     const result = await implement(agent, scope, held);
     completed = index + 1;
@@ -159,7 +159,7 @@ async function implement(agent: ForumAgent, scope: Work, { post, claim }: Claime
   const view = await agent.snapshot()(post);
   const original = version(view, agent.me, scope, claim);
   const unchanged = (fresh: RecordView) => {
-    if (version(fresh, agent.me, scope, claim) !== original) throw Error('Task changed during work. Retry this claim.');
+    if (version(fresh, agent.me, scope, claim) !== original) throw new Error('Task changed during work. Retry this claim.');
   };
   return underLease(agent, view, { claim, check: unchanged, signal: scope.signal }, async ({ signal, check, finish }) => {
     const usage = meter(view.task, scope.harness);
@@ -187,13 +187,13 @@ async function implement(agent: ForumAgent, scope: Work, { post, claim }: Claime
     const prompt = promptFor(view, files, scope.reviewer, brief);
     const recheck = async () => {
       const fresh = await checkout(agent, post, dir.path, options);
-      if (fresh.base !== base) throw Error('The working base changed before retry.');
+      if (fresh.base !== base) throw new Error('The working base changed before retry.');
       await brief.recheck(agent, check);
     };
     const { response, ...receipt } = await propose(() => infer(prompt, brief), scope, recheck);
     await brief.recheck(agent, check);
     if ('question' in response) {
-      if (controlText(response.question)) throw Error('Expected a question for the creator.');
+      if (controlText(response.question)) throw new Error('Expected a question for the creator.');
       const messages = discussion(view, scope.reviewer);
       const body = questionText({ ...view, messages }, response);
       await finish();

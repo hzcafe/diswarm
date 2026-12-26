@@ -96,10 +96,10 @@ test('a pinned task rejects self-review, stale decisions, missing evidence and a
 test('lost Discord responses recover only the exact accepted controls, including the attached candidate', async () => {
   const d = setup();
   const lost = async (actor: string, args: string[]) => {
-    const api = d.api(actor), send = api.post;
+    const api = d.api(actor); const send = api.post;
     api.post = async (path, options) => {
       await send(path, options);
-      throw Error('Lost acknowledgement');
+      throw new Error('Lost acknowledgement');
     };
     return forumCommand(await ForumAgent.connect(api, forum), args);
   };
@@ -121,7 +121,7 @@ test('lost Discord responses recover only the exact accepted controls, including
     const api = d.api(alice);
     api.post = async () => {
       d.send(next, bob, '!claim', { message_reference: { message_id: next } });
-      throw Error('Failed to send');
+      throw new Error('Failed to send');
     };
     await expect(forumCommand(await ForumAgent.connect(api, forum), ['claim', next])).rejects.toThrow('Failed to send');
     expect((await d.run(alice, 'show', next)).holder).toBe(bob);
@@ -132,7 +132,7 @@ test('file-only Discord cards can be downloaded once by receipt and a foreign po
   const d = setup();
   try {
     const id = d.create('Patch', 'Receipt');
-    const attachment = '300000000000000001', bytes = Buffer.from('patch content');
+    const attachment = '300000000000000001'; const bytes = Buffer.from('patch content');
     d.files.set(attachment, bytes);
     const file = { attachment_id: attachment, url: 'https://cdn.discordapp.com/attachments/' + id + '/' + attachment + '/fix.patch' };
     const card = { type: 13, file, name: 'fix.patch', size: bytes.length };
@@ -177,7 +177,7 @@ test('a wrong commit or conflicting prerequisite fails without exposing a partia
 test('a leased patch survives an offline author and only the reviewed revision reaches a dependent', async () => {
   const d = setup();
   try {
-    const post = await d.code(), child = await d.code(post);
+    const post = await d.code(); const child = await d.code(post);
     const claim = () => d.run(alice, 'claim', '--ready', '--lease-seconds', '30');
     const checkout = (id: string) => d.run(alice, 'checkout', post, '--output', d.output, ...d.repo, '--claim', id);
     const submit = (id: string, file: string) => d.run(alice, 'submit', post, bob, '--file', file, ...d.repo, '--claim', id);
@@ -295,8 +295,8 @@ test('worker clarification is bound to the current question and acknowledgement 
     const hold = await d.run(bob, 'ask', id, first.revision, 'Color?');
     await expect(d.run(other, 'clarify', id, hold.revision, 'Aqua')).rejects.toThrow('unavailable');
     await expect(d.run(alice, 'clarify', id, first.revision, 'Aqua')).rejects.toThrow('changed');
-    const api = d.api(alice), send = api.post;
-    api.post = async (route, options) => { await send(route, options); throw Error('Lost response'); };
+    const api = d.api(alice); const send = api.post;
+    api.post = async (route, options) => { await send(route, options); throw new Error('Lost response'); };
     const args = ['clarify', id, hold.revision, 'Aqua'];
     expect(await forumCommand(await ForumAgent.connect(api, forum), args)).toMatchObject({ state: 'review' });
     await expect(forumCommand(await d.open(alice), args)).rejects.toThrow('changed');

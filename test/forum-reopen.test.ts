@@ -9,7 +9,7 @@ import { phone } from './fixtures/forum-phone.js';
 import { reviewFixture } from './fixtures/forum-review.js';
 
 const idle = {closed:false,events:[],unavailable:[],suspended:[]};
-const never:Respond = async ()=>{throw Error('Unexpected inference');};
+const never:Respond = async ()=>{throw new Error('Unexpected inference');};
 async function setup(d=discord(),suffix=' with controls') {
   const neighbor = d.create('Other plan','Private',other);
   const {post,plan,task,release} = await proposal(d,[{text:'Choose a colour'}],suffix);

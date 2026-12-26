@@ -19,7 +19,7 @@ function fixture(suffix=grant) {
     await d.run(alice,'claim',post);
     const {cwd} = await d.checkout(alice,post);
     const sent = await d.submit(post,d.patch(cwd,'receipt.txt','aqua\n'));
-    if (!sent.review) throw Error();
+    if (!sent.review) throw new Error();
     return sent.review;
   };
   return {...d,post,submitPatch:submit,show,messages:d.posts.get(post)!.messages,[Symbol.dispose]:d.cleanup};
@@ -28,7 +28,7 @@ function fixture(suffix=grant) {
 async function dialog(ui:ReturnType<typeof phone>) {
   const menu = await ui.interact('tasks');
   const screen = await ui.interact(menu.press(change));
-  if (!screen.modal) throw Error('Missing modal');
+  if (!screen.modal) throw new Error('Missing modal');
   return (id=carol)=>ui.interact(screen.modal,owner,true,id);
 }
 
@@ -57,7 +57,7 @@ test('older Inbox grants give no reviewer authority even to the designated bridg
   expect((await ui.interact('tasks')).buttons.map(b=>b.label)).not.toContain(change);
   const {task,thread} = await (await t.open(inboxBot)).snapshot()(t.post);
   const receipt = managementReceipt({...task,reviewChanges:true},thread,'!reviewer <@'+carol+'>');
-  if (!receipt) throw Error();
+  if (!receipt) throw new Error();
   t.send(t.post,inboxBot,receipt,{message_reference:{message_id:patch.message}});
   expect((await t.show()).revision).toBe(patch.message);
 });
@@ -73,7 +73,7 @@ test('a replacement picks up the same bytes after lost confirmation, restart and
     for (const text of [bob,carol,patch.hash,'/'+t.post+'/'+patch.message]) expect(preview.content).toContain(text);
     confirm = preview.press('Confirm change');
     const post = ui.rest.post;
-    ui.rest.post = async (...args)=>{await post(...args);throw Error('Lost response');};
+    ui.rest.post = async (...args)=>{await post(...args);throw new Error('Lost response');};
     const late = forumCommand(await t.open(bob),['review','codex',t.post,patch.message,...t.repo],async()=>{
       expect((await ui.interact(confirm)).content).toContain('Reviewer changed');
       return 'APPROVE\nLooks good.';

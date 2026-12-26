@@ -34,7 +34,7 @@ export function checkChoice(view: Awaited<ReturnType<ForumAgent['inspect']>>, ac
 
 export function limitedTrial(rest: Transport, forum: string, created: (post: string) => void, scope: { limit: number; losses: number[] }) {
   const allowed = new Set<string>([Routes.user('@me'), Routes.currentApplication(), Routes.channel(forum)]);
-  let post = '', writes = 0;
+  let post = ''; let writes = 0;
   const lost = new Map<number, string>();
   const transport: Transport = {
     get(path, options) {
@@ -54,7 +54,7 @@ export function limitedTrial(rest: Transport, forum: string, created: (post: str
       }
       if (scope.losses.includes(writes)) {
         lost.set(writes, postReceipt.parse(response).id);
-        throw Error('Scripted response loss after Discord accepted the message');
+        throw new Error('Scripted response loss after Discord accepted the message');
       }
       return response;
     }

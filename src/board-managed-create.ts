@@ -56,7 +56,7 @@ export function recordNativeCreation(
     }) ||
     (command.claim ? task.claim?.actor !== by.actor : task.claim !== null)
   )
-    throw new Error('Native task creation differs from the pending request.');
+    {throw new Error('Native task creation differs from the pending request.');}
   let view: ReturnType<typeof foldBoardTask> | undefined;
   const append = nativeFactWriter(db, partition);
   for (const row of rows) {
@@ -65,7 +65,7 @@ export function recordNativeCreation(
       !matchesFields(p, { thread: post.thread, by: row.event_type === 'task.ready' ? undefined : by }) ||
       (row !== root && String(p.id) !== String(root.idx))
     )
-      throw new Error('The native creation event has a different task or author.');
+      {throw new Error('The native creation event has a different task or author.');}
     let ordinal = 0;
     const add = (fact: BoardFact, author = actor) => {
       const seq = append(command.id, author, row, fact, ordinal++);
@@ -78,14 +78,14 @@ export function recordNativeCreation(
           !matchesFields(p, { ...post, replyTo: null, along: expected.length - 1, labels: command.labels }) ||
           !isLocalPost(p) || !isDeepStrictEqual(p.attachments ?? [], []) || !isDeepStrictEqual(p.links ?? [], [])
         )
-          throw new Error('Unexpected native task post.');
+          {throw new Error('Unexpected native task post.');}
         const entry = add({ type: 'message.posted', text: post.text });
         if (Object.keys(command.labels).length) add({ type: 'message.labeled', entry, changes: command.labels });
         break;
       }
       case 'task.created':
         if (p.for !== command.nativeAssignee || !Array.isArray(p.needs) || !isDeepStrictEqual(p.needs.map(String), command.nativeNeeds))
-          throw new Error('Native creation dependencies or assignment changed.');
+          {throw new Error('Native creation dependencies or assignment changed.');}
         add({
           type: 'task.created',
           channel: command.channel ?? null,
@@ -102,7 +102,7 @@ export function recordNativeCreation(
         const claim = claimReceipt.safeParse(p);
         if (!claim.success || claim.data.token !== sha256Hex(token) || claim.data.epoch !== 1 ||
             claim.data.until !== task.claim?.until || !Number.isSafeInteger(Date.parse(claim.data.until)))
-          throw new Error('Native creation did not grant the expected claim.');
+          {throw new Error('Native creation did not grant the expected claim.');}
         add({ type: 'task.claimed', epoch: 1, until: Date.parse(claim.data.until), proof: retiredClaimProof });
         break;
       }
@@ -110,7 +110,7 @@ export function recordNativeCreation(
   }
   if (!view || view.state !== state) throw new Error('Incomplete native task creation.');
   for (const need of command.needs)
-    db.query('INSERT INTO board_needs(forum,prerequisite,dependent) VALUES(?,?,?)').run(partition, need, command.id);
+    {db.query('INSERT INTO board_needs(forum,prerequisite,dependent) VALUES(?,?,?)').run(partition, need, command.id);}
   const { proof, ...visible } = view;
   return visible;
 }

@@ -20,7 +20,7 @@ function preview(text: string, hash: string) {
 
 export function prepareReply(text: string, inlineLimit = 2000): { content: string; full?: FullReply } {
   if (text.length <= inlineLimit && !markedHash(text)) return { content: text };
-  if (!text.trim() || Buffer.byteLength(text) > fileLimit) throw Error('Use nonempty reply text up to 10 MiB.');
+  if (!text.trim() || Buffer.byteLength(text) > fileLimit) throw new Error('Use nonempty reply text up to 10 MiB.');
   const data = Buffer.from(text);
   const hash = sha256Hex(data);
   return { content: preview(text, hash), full: { name, data, hash } };
@@ -37,16 +37,16 @@ export function replyHash(message: ForumMessage) {
   if (!hash && !named) return undefined;
   if (!hash || !message.author.bot || message.webhook_id || message.edited_timestamp ||
       message.attachments.length !== 1 || !named)
-    throw Error('The full reply is missing or changed. Check the original answer.');
+    {throw new Error('The full reply is missing or changed. Check the original answer.');}
   return hash;
 }
 
 export async function readReply(message: ForumMessage, hash: string, limit = fileLimit) {
   const [file] = message.attachments;
-  if (!file || replyHash(message) !== hash) throw Error('Discord did not confirm the full reply.');
+  if (!file || replyHash(message) !== hash) throw new Error('Discord did not confirm the full reply.');
   const data = await attachmentBytes(file, message.channel_id, limit);
-  if (sha256Hex(data) !== hash) throw Error('Full reply digest mismatch.');
+  if (sha256Hex(data) !== hash) throw new Error('Full reply digest mismatch.');
   const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(data);
-  if (preview(text, hash) !== message.content) throw Error('The preview and full reply disagree.');
+  if (preview(text, hash) !== message.content) throw new Error('The preview and full reply disagree.');
   return text;
 }

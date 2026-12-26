@@ -38,11 +38,11 @@ function fixture(connected = false, dir = mkdtempSync(join(tmpdir(), 'discordex-
 const imageBytes = () => sharp({ create: { width: 10, height: 10, channels: 3, background: '#ff0000' } }).png().toBuffer();
 
 function recordQueue(codex: CodexPort) {
-  const submissions: { threadId: string; clientUserMessageId: string }[] = [];
+  const submissions: Array<{ threadId: string; clientUserMessageId: string }> = [];
   codex.request = (async (method: string, { threadId, clientUserMessageId }: { threadId: string; clientUserMessageId: string }) => {
     if (method === 'thread/read') return { thread: { id: threadId, cwd: '/work', status: { type: 'active' } } };
-    if (method === 'thread/queue/list') return { data: submissions.filter(item => item.threadId === threadId)
-      .map(item => ({ id: item.clientUserMessageId, clientUserMessageId: item.clientUserMessageId })) };
+    if (method === 'thread/queue/list') {return { data: submissions.filter(item => item.threadId === threadId)
+      .map(item => ({ id: item.clientUserMessageId, clientUserMessageId: item.clientUserMessageId })) };}
     if (method === 'thread/queue/add') {
       submissions.push({ threadId, clientUserMessageId });
       return { queuedSubmission: { id: clientUserMessageId } };

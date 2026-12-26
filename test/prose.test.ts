@@ -17,7 +17,7 @@ const ruleWords = /\b(must|never|always|cannot|can't|do not|don't|should|shall|e
 
 /** Every comment in a TypeScript file, with the line it starts on. */
 function comments(path: string): Array<{ line: number; text: string }> {
-  const text = read(path), file = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true);
+  const text = read(path); const file = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true);
   const found = new Map<number, number>();
   const note = (start: number, end: number) => void found.set(start, end);
   const walk = (node: ts.Node): void => {

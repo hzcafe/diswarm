@@ -28,7 +28,7 @@ export function slowDaemon(dir: string) {
 }
 
 export function offlineWorker(dir: string, state: object, args: string[]) {
-  const token = join(dir, 'bot-token'), remote = join(dir, 'discord.json');
+  const token = join(dir, 'bot-token'); const remote = join(dir, 'discord.json');
   writeFileSync(token, 'fixture-worker', { mode: 0o600 });
   writeFileSync(remote, JSON.stringify(state));
   const offline = join(import.meta.dir, '../no-network.ts');

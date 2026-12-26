@@ -43,7 +43,7 @@ export const jobStages = {
   sent: ['bound', 'ended'],
   external: ['ended'],
   ended: [],
-} as const satisfies Record<WorkerSession['stage'], readonly WorkerSession['stage'][]>;
+} as const satisfies Record<WorkerSession['stage'], ReadonlyArray<WorkerSession['stage']>>;
 type Job = WorkerSession & {
   id: string; request: string; forum: string; task: string; epoch: number; actor: string; channel: string; spec: string; deadline: number; renewAt: number;
   stop: string | null; ticket: string | null; retriedDispatch: number;
@@ -64,14 +64,14 @@ const renewAt = (until: number) => Math.floor((Date.now() + until) / 2);
 
 function workerAssignment(spec: LaunchSpec, submission: ReviewCandidate | undefined,
   review: Review | undefined, id: string, base: string) {
-  if (spec.reviewRole) return {
+  if (spec.reviewRole) {return {
     instructions: reviewInstructions(spec.reviewRole, spec.reviewFormat),
     schema: reviewSchema(spec.reviewRole, spec.reviewFormat),
-  };
-  if (spec.planner) return {
+  };}
+  if (spec.planner) {return {
     instructions: 'Act as the planner. Inspect this checkout and split the goal into 1 to '+taskLimit(spec.planner)+' independently implementable changes. Return tasks with a distinct short title and self-contained brief including an acceptance check that can be repeated against the submitted patch in a fresh checkout. The standard worker checkout allows working-tree edits and protects Git metadata. Give the reviewer acceptance checks that work within those permissions. Implementers check their changes before writing the separate patch file for handoff. Diswarm publishes each as a forum post and assigns an implementer and an independent reviewer. For a blocked or failed plan return an empty tasks array.',
     schema: planSchema(spec.planner),
-  };
+  };}
   const instructions = submission
     ? `Independently review the submitted patch in ${reviewerFile(submission.hash,spec.reviewInMetadata)} (SHA-256 ${submission.hash}). Your checkout starts at ${base}. Check that the patch applies, inspect it against the task and run relevant checks in this checkout. Under the standard worker profile, use the working tree for patch application and testing. Git metadata is protected. Report completed only if the submitted candidate passes as supplied. Report failed with findings if it needs changes.`
     : review
@@ -82,16 +82,16 @@ function workerAssignment(spec: LaunchSpec, submission: ReviewCandidate | undefi
 
 export class Swarm {
   readonly runs: SwarmRuns;
-  private running = new Map<string, Promise<void>>();
-  private dirty = new Set<string>();
-  private retryAt = new Map<string,number>();
+  private readonly running = new Map<string, Promise<void>>();
+  private readonly dirty = new Set<string>();
+  private readonly retryAt = new Map<string,number>();
   private threads = new Set<string>();
-  private liveTurns = new Map<string, Pick<Turn, 'id' | 'status'>>();
+  private readonly liveTurns = new Map<string, Pick<Turn, 'id' | 'status'>>();
   private timer?: ReturnType<typeof setTimeout>;
   private closed = false;
   private readonly codexWorkers: WorkerLauncher;
   private readonly claudeWorkers?: ClaudeWorkers;
-  private unregisterClaude?: () => void;
+  private readonly unregisterClaude?: () => void;
   private readonly boardChange = () => this.wake();
   private readonly reconnect = () => { this.liveTurns.clear(); this.wake(); };
   private readonly notification = (p: RpcNotification) => {
@@ -118,7 +118,7 @@ export class Swarm {
       } else if (item?.type === 'agentMessage' && item.phase !== 'commentary') this.wake(thread);
     }
   };
-  constructor(private bridge: Bridge, private board: BoardService, forumPublisher?: PipelineForum, workerSdk?: ClaudeWorkerSdk) {
+  constructor(private readonly bridge: Bridge, private readonly board: BoardService, forumPublisher?: PipelineForum, workerSdk?: ClaudeWorkerSdk) {
     this.db.exec(`CREATE TABLE IF NOT EXISTS board_workers(id TEXT PRIMARY KEY, request TEXT NOT NULL, forum TEXT NOT NULL,
       task TEXT NOT NULL, epoch INTEGER NOT NULL, actor TEXT NOT NULL, channel TEXT NOT NULL, spec TEXT NOT NULL, deadline INTEGER NOT NULL,
       renewAt INTEGER NOT NULL, stage TEXT NOT NULL, thread TEXT, turn TEXT, stop TEXT, UNIQUE(forum,request));
@@ -141,7 +141,7 @@ export class Swarm {
       const spec: LaunchSpec = JSON.parse(worker.spec);
       const thread = await readThread(bridge.codex, binding.threadId);
       if (spec.id !== worker.id || spec.cwd !== binding.cwd || !ownsWorker(spec,thread))
-        throw Error('The stored worker identity differs from the linked session.');
+        {throw new Error('The stored worker identity differs from the linked session.');}
       return openWorkerSession(bridge.codex, spec, binding.threadId);
     };
     bridge.workerApprovalStopped = (threadId, turnId) => {
@@ -200,8 +200,8 @@ export class Swarm {
     return { entry: entry.seq, hash: pair.hash, revision: spec.revision };
   }
   private prerequisites(task: Task, revision: string, scopePosts = this.board.transferred()): Prerequisite[] {
-    const inputs: Prerequisite[] = [],
-      seen = new Set<string>();
+    const inputs: Prerequisite[] = [];
+      const seen = new Set<string>();
     const visit = (id: string) => {
       if (seen.has(id)) return;
       seen.add(id);
@@ -211,13 +211,13 @@ export class Swarm {
       const patch = need.reviewedPatch ?? this.previousReviewedPatch(need);
       if (patch) {
         if (revision !== patch.revision)
-          throw new Error('A prerequisite was reviewed against another registered Git revision.');
+          {throw new Error('A prerequisite was reviewed against another registered Git revision.');}
         const post =
           scopePosts && need.channel && need.recordAfter
             ? { channel: need.channel, recordAfter: need.recordAfter }
             : undefined;
         if (scopePosts && !post)
-          throw new Error('The reviewed prerequisite no longer has its original forum post.');
+          {throw new Error('The reviewed prerequisite no longer has its original forum post.');}
         inputs.push({ task: need.id, ...patch, ...(post ? { post } : {}) });
       }
     };
@@ -237,14 +237,14 @@ export class Swarm {
   ): void | Promise<void> {
     const config = swarmForLauncher(this.bridge.config, user);
     if (!config)
-      throw new Error('Only a configured swarm launcher can start a worker');
+      {throw new Error('Only a configured swarm launcher can start a worker');}
     if (version !== swarmLaunchVersion(config))
-      throw new Error('Worker settings have changed. Use the current task card.');
+      {throw new Error('Worker settings have changed. Use the current task card.');}
     if (mode !== 'launch' && mode !== 'inspect' && this.bridge.config.artifacts?.enabled === false)
-      throw new Error('A paired review requires file sharing');
+      {throw new Error('A paired review requires file sharing');}
     const prepare = (task: Task | undefined, ticket?: string, draining = false) => {
       if (this.closed || task?.id !== taskId || !task.recordAfter)
-        throw new Error('Launch workers from the recorded forum task');
+        {throw new Error('Launch workers from the recorded forum task');}
       const prior = this.db
         .query<Job, [string, string]>('SELECT * FROM board_workers WHERE forum=? AND request=?')
         .get(this.board.tasks.forum, request);
@@ -256,13 +256,13 @@ export class Swarm {
           this.runs.ownerOf(prior.id)?.id !== runId ||
           mode !== priorMode
         )
-          throw new Error('Interaction already used');
+          {throw new Error('Interaction already used');}
         return;
       }
       if ((mode === 'review') !== Boolean(task.review))
-        throw new Error('Use the current task card to launch its worker');
+        {throw new Error('Use the current task card to launch its worker');}
       if (task.review && config.revision !== task.review.revision)
-        throw new Error('Review requires the original registered Git revision');
+        {throw new Error('Review requires the original registered Git revision');}
       checkAdmission(draining);
       if (this.runs.workerLoad(taskId).total >= config.maxWorkers) throw new Error('All configured worker slots are in use');
       this.board.transaction(() => {
@@ -288,7 +288,7 @@ export class Swarm {
         const deadline = this.runs.admit(task, user, runId, Boolean(reviewRole)) ?? Date.now() + config.timeoutMinutes * 60000;
         if (this.runs.workerLoad(taskId).total >= config.maxWorkers) throw new Error('All configured worker slots are in use');
         if (ticket && (task.state !== 'ready' || task.epoch !== epoch || task.assignee))
-          throw new Error('This launch control is out of date.');
+          {throw new Error('This launch control is out of date.');}
         this.reserve(spec, { actor: user, task: taskId, channel, epoch, deadline, ticket: ticket ?? null }, request);
         this.runs.attach(runId, spec.id);
         attachGuest?.(spec.id);
@@ -374,17 +374,17 @@ export class Swarm {
     if (Number.isFinite(next)) this.timer = setTimeout(() => this.wake(), Math.max(1, next - Date.now()));
   }
   private note(j: Job, key: string, text: string) {
-    const current=this.board.scopedTask(j.task), spec=JSON.parse(j.spec) as LaunchSpec;
+    const current=this.board.scopedTask(j.task); const spec=JSON.parse(j.spec) as LaunchSpec;
     if (current.channel !== j.channel || (spec.discussion && current.recordAfter !== spec.discussion.recordAfter)) return;
-    const actor = principal(j.id),
-      request = j.id + '-' + key,
-      input = { key, run: j.id };
+    const actor = principal(j.id);
+      const request = j.id + '-' + key;
+      const input = { key, run: j.id };
     if (j.ticket) return this.board.postWorker(actor, request, input, j.task, text, async () => []);
     this.board.post(actor, request, input, j.task, { text });
   }
   private stopping(j: Job): string | null {
-    const config = swarmForLauncher(this.bridge.config, j.actor),
-      task = this.board.scopedTask(j.task);
+    const config = swarmForLauncher(this.bridge.config, j.actor);
+      const task = this.board.scopedTask(j.task);
     const { discussion, candidate, reviewInMetadata, prerequisites, checkoutRevision, planner, reviewRole, reviewFormat, ...spec }: LaunchSpec = JSON.parse(j.spec);
     if (j.stop) return j.stop;
     const stoppedRun=this.runs.stopping(j.id,task);
@@ -393,12 +393,12 @@ export class Swarm {
       !config ||
       JSON.stringify(workerSpec(config, j.id, Boolean(reviewRole))) !== JSON.stringify(spec)
     )
-      return 'Worker launch permission or repository configuration changed.';
+      {return 'Worker launch permission or repository configuration changed.';}
     if (candidate && candidate.revision !== spec.revision) return 'Review candidate requires a different Git revision.';
     if (j.deadline <= Date.now()) return 'Worker reached its time limit.';
     if (j.stage !== 'admitting' && !holdsLease(j, task)) return 'Worker no longer holds this task.';
     if (task.channel !== j.channel || (discussion && task.recordAfter !== discussion.recordAfter))
-      return 'Task was detached from its launch post.';
+      {return 'Task was detached from its launch post.';}
     return null;
   }
   private finish(
@@ -417,7 +417,7 @@ export class Swarm {
     }
     this.board.transaction(() => {
       if (holdsLease(j, task))
-        this.board.work(principal(j.id), j.id + '-outcome', action, j.task, j.epoch, text, review);
+        {this.board.work(principal(j.id), j.id + '-outcome', action, j.task, j.epoch, text, review);}
       this.end(j);
     });
   }
@@ -433,7 +433,7 @@ export class Swarm {
   private async handoff(j: Job, spec: LaunchSpec, summary: string, submittedHash?:string): Promise<void> {
     const limits = this.bridge.config.artifacts ?? defaultArtifacts;
     if (!limits.enabled) return this.finish(j, 'fail', 'Review requires file sharing.');
-    const actor = principal(j.id), request = j.id + '-candidate';
+    const actor = principal(j.id); const request = j.id + '-candidate';
     const base = spec.checkoutRevision ?? spec.revision;
     const sizeLimit = Math.min(limits.maxFileBytes, limits.maxTotalBytes, j.ticket ? 4 * 1024 * 1024 : Infinity);
     const readCandidate = async () => {
@@ -458,7 +458,7 @@ export class Swarm {
         }, submittedHash ? authorize : undefined
       ).catch(error => {
         if (error instanceof BoardEvidenceFull || (error instanceof Error && error.message === 'Board evidence storage is full'))
-          return this.finish(j, 'fail', error.message);
+          {return this.finish(j, 'fail', error.message);}
         throw error;
       });
       this.dirty.add(j.id);
@@ -509,8 +509,8 @@ export class Swarm {
     )?.seq === candidate.entry;
     if (!receiptMatches || candidate.hash !== review.hash || candidate.revision !== spec.revision ||
         (candidate.base ?? candidate.revision) !== (spec.checkoutRevision ?? spec.revision))
-      return this.finish(j, 'fail', j.ticket ? 'The accepted patch has a different checkout base.'
-        : 'The accepted candidate no longer matches its review receipt.');
+      {return this.finish(j, 'fail', j.ticket ? 'The accepted patch has a different checkout base.'
+        : 'The accepted candidate no longer matches its review receipt.');}
     this.board.transaction(() => {
       const pair = this.review(j.id);
       if (pair?.candidate !== review.candidate || pair.reviewer || this.stopping(j)) return;
@@ -538,7 +538,7 @@ export class Swarm {
       if (cached && cached.status !== 'inProgress' && (cached.status !== 'completed' ||
           resultMessage(cached, spec))) return cached;
     }
-    const launcher = this.launcher(spec), epoch = launcher.epoch;
+    const launcher = this.launcher(spec); const epoch = launcher.epoch;
     let idle = false;
     if (!j.turn) {
       // Codex serializes this read with turn/start. The paginated history read alone can overtake dispatch.
@@ -560,7 +560,7 @@ export class Swarm {
     if (!idle || this.closed || !connectedAt(launcher, epoch)) return;
     // A notification can supply the matching turn while a history page is in flight.
     if (this.db.query("SELECT 1 FROM board_workers WHERE id=? AND turn IS NULL AND stage='sent'").get(j.id))
-      return empty ? 'empty' : 'unmatched';
+      {return empty ? 'empty' : 'unmatched';}
   }
   private async dispatchStop(j: Job) {
     const stopped = this.stopping(j);
@@ -581,17 +581,17 @@ export class Swarm {
       if (await this.launcherAccess(j)) await this.note(j, key, message);
       await this.finish(j, 'fail', reason);
     } else
-      this.board.transaction(() => {
+      {this.board.transaction(() => {
         this.finish(j, 'fail', reason);
         this.note(j, key, message);
-      });
+      });}
   }
   private async launcherAccess(j: Job) {
     if (
       !this.bridge.config.swarm?.launcherUserIds.includes(j.actor) || !(await this.runs.workerAccess(j.id)) ||
       !(await this.board.postAccess(j.actor, j.channel, 'write'))
     )
-      return false;
+      {return false;}
     const spec: LaunchSpec = JSON.parse(j.spec);
     for (const ref of spec.prerequisites ?? []) {
       const original = this.board.scopedTask(ref.task);
@@ -600,7 +600,7 @@ export class Swarm {
         (ref.post && (original.channel !== ref.post.channel || original.recordAfter !== ref.post.recordAfter)) ||
         !(await this.board.postAccess(j.actor, original.channel, 'read'))
       )
-        return false;
+        {return false;}
     }
     return true;
   }
@@ -621,7 +621,7 @@ export class Swarm {
     const release = this.releaseOnStop(j, reason);
     if (release) {
       if (holdsLease(j, this.board.scopedTask(j.task)))
-        await this.board.workerControl(principal(j.id), release, 'release', j.task, j.epoch);
+        {await this.board.workerControl(principal(j.id), release, 'release', j.task, j.epoch);}
       this.end(j);
       return;
     }
@@ -665,7 +665,7 @@ export class Swarm {
       this.db.query<Pick<Job, 'stage'>, [string]>('SELECT stage FROM board_workers WHERE id=?').get(j.id)?.stage !==
         j.stage
     )
-      return;
+      {return;}
     if (j.stage === 'admitting') {
       const stop = await this.dispatchStop(j);
       const previous = this.review(j.id);
@@ -684,7 +684,7 @@ export class Swarm {
             )
             .get(implementer, j.forum, j.ticket, j.task, task.epoch)
         )
-          throw new Error('The reviewer reservation has no matching implementer.');
+          {throw new Error('The reviewer reservation has no matching implementer.');}
         await this.board.workerControl(
           principal(implementer),
           implementer + '-handoff',
@@ -728,7 +728,7 @@ export class Swarm {
     const requested = this.runs.model(this.runs.ownerOf(j.id));
     const selection = requested && (requested.provider ?? 'codex') === launcher.kind ? requested : undefined;
     if (review?.implementer === j.id && review.candidate && !review.reviewer && !this.closed)
-      return this.reserveReviewer(j, spec, review);
+      {return this.reserveReviewer(j, spec, review);}
     const guest=this.runs.participation.guest(j.id);
     if(j.stage==='external'){
       if(guest?.hash)await this.handoff(j,spec,'Submitted by agent:'+this.externalAgent(j.id)+'.',guest.hash);
@@ -759,12 +759,12 @@ export class Swarm {
           if (this.bridge.config.artifacts?.enabled === false) throw new Error('Review file sharing is disabled');
           const data = await this.board.readEvidence(j.task, submission.entry, submission.hash);
           if (sha256Hex(data) !== submission.hash)
-            throw new Error('Candidate changed');
+            {throw new Error('Candidate changed');}
           candidate = { hash: submission.hash, data };
         }
         const discussion = spec.discussion && this.board.discussionLines(j.task, j.channel, spec.discussion, this.runs.guidanceEntries(j.id, j.task));
         if (spec.prerequisites?.length && this.bridge.config.artifacts?.enabled === false)
-          throw new Error('Prerequisite file sharing is disabled');
+          {throw new Error('Prerequisite file sharing is disabled');}
         const inputs = (spec.prerequisites ?? []).map((ref) => ({
           ...ref,
           read: () => this.board.readEvidence(ref.task, ref.entry, ref.hash)
@@ -772,7 +772,7 @@ export class Swarm {
         const packet = spec.reviewRole ? this.runs.reviews.packet(this.runs.ownerOf(j.id)!, j.task) : undefined;
         spec.checkoutRevision = await prepareWorkerCheckout(spec, candidate, discussion, inputs, JSON.stringify(packet));
         if (submission && spec.checkoutRevision !== (submission.base ?? submission.revision))
-          throw new Error('Unexpected candidate base');
+          {throw new Error('Unexpected candidate base');}
       } catch {
         await this.finish(
           j,
@@ -798,7 +798,7 @@ export class Swarm {
         thread = await launcher.open(spec, undefined, selection);
       } catch (error) {
         if (launcher.rejected(error) || error instanceof WorkerSettingsMismatch)
-          await this.finish(j, 'fail', error instanceof WorkerSettingsMismatch ? error.message : `${launcher.name} rejected the registered worker configuration.`);
+          {await this.finish(j, 'fail', error instanceof WorkerSettingsMismatch ? error.message : `${launcher.name} rejected the registered worker configuration.`);}
         else {
           await this.note(
             j,
@@ -820,7 +820,7 @@ export class Swarm {
       const connected = () => !this.closed && connectedAt(launcher, epoch);
       let thread = await launcher.read(spec, j.thread);
       if (thread.id !== j.thread || !ownsWorker(spec, thread) || !['idle', 'notLoaded'].includes(thread.status.type))
-        return this.finish(j, 'fail', 'Worker identity or idle state could not be verified before dispatch.');
+        {return this.finish(j, 'fail', 'Worker identity or idle state could not be verified before dispatch.');}
       if (startedOn !== epoch) {
         try {
           thread = await launcher.open(spec, thread.id, selection);
@@ -830,7 +830,7 @@ export class Swarm {
         }
       }
       if (selection && (thread.model !== selection.model || (selection.effort && thread.reasoningEffort !== selection.effort)))
-        return this.finish(j, 'fail', 'The worker session did not confirm the run’s model selection before dispatch.');
+        {return this.finish(j, 'fail', 'The worker session did not confirm the run’s model selection before dispatch.');}
       if (thread.status.type !== 'idle') return this.finish(j, 'fail', 'The worker session was not idle before dispatch.');
       const binding = await this.bridge.serial(() => launcher.bindSession(thread, epoch));
       if (!connected()) return;
@@ -906,7 +906,7 @@ export class Swarm {
       if (typeof turn === 'string') {
         if (await this.stopIfNeeded(j)) return;
         if (turn === 'unmatched' || j.retriedDispatch)
-          return this.finish(j, 'fail', `${launcher.name} could not confirm the worker input. Its slot was released.`);
+          {return this.finish(j, 'fail', `${launcher.name} could not confirm the worker input. Its slot was released.`);}
         await this.note(
           j,
           'retry-dispatch',
@@ -936,15 +936,15 @@ export class Swarm {
     const action = ({ completed: 'complete', blocked: 'ask', failed: 'fail' } as const)[report.status];
     try {
       if (review?.implementer === j.id && report.status === 'completed')
-        return this.handoff(j, spec, report.summary);
+        {return this.handoff(j, spec, report.summary);}
       if (spec.reviewRole) {
-        if (report.status !== 'completed') return this.finish(j, action,
-          roleName[spec.reviewRole] + ' reported ' + report.status + '. See the worker session for details.');
+        if (report.status !== 'completed') {return this.finish(j, action,
+          roleName[spec.reviewRole] + ' reported ' + report.status + '. See the worker session for details.');}
         const run = this.runs.ownerOf(j.id)!;
         const guard = async () => {
           const reason = await this.dispatchStop(j);
           if (this.closed || !this.board.writerAvailable())
-            throw new Error('Review supervisor stopped or the task writer is parked.');
+            {throw new Error('Review supervisor stopped or the task writer is parked.');}
           if (reason || this.stopping(j)) throw new InvalidReview('The Review worker lost access to its original evidence or task.');
         };
         const summary = await this.runs.reviews.accept(run, j, turn.id, spec, report, guard);

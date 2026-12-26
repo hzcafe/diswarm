@@ -23,16 +23,16 @@ export async function verifyForumRecipientPicker(
   agent: string,
   patch: Uint8Array
 ) {
-  const spaces = board.spaces!,
-    reader = { member: owner },
-    lane = 'picker/review-' + task.slice(0, 8),
-    target = 'agent:' + agent,
-    person = 'discord:' + owner;
+  const spaces = board.spaces!;
+    const reader = { member: owner };
+    const lane = 'picker/review-' + task.slice(0, 8);
+    const target = 'agent:' + agent;
+    const person = 'discord:' + owner;
   const phone = chatDevice((i) => interactSpaces(i, board, config), config.guildId, config.boardForumId!, post, owner);
   const key = join(config.stateDir, 'replacement-agent.key');
   const cli = credentialCommands(boardCommands(config.stateDir), key, 'space');
-  const marker = 'Private picker ' + task,
-    sha256 = createHash('sha256').update(patch).digest('hex');
+  const marker = 'Private picker ' + task;
+    const sha256 = createHash('sha256').update(patch).digest('hex');
   await spaces.channel(reader, name, lane, true, 'picker-lane');
   const grant = await spaces.grant(reader, name, lane, target, 'writer', 'picker-grant');
   const workerName = store.db
@@ -55,7 +55,7 @@ export async function verifyForumRecipientPicker(
   const original = await cli('read-mention', name, lane, received.message, String(received.version));
   assert(original.text.includes(marker) && original.text.includes('@[' + boardPrincipal(target) + ']'));
   const conn = await openBoardConnection(config.stateDir, name, lane, key);
-  let file: string, message: string;
+  let file: string; let message: string;
   try {
     const headers = { authorization: 'Bearer ' + conn.token };
     const upload = await fetch(conn.url + '/attachments', {

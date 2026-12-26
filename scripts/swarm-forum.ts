@@ -11,7 +11,7 @@ const pilotBrief = (fixture: boolean) => fixture ? 'This pilot uses a scripted a
 const mentions = { parse: [], replied_user: false };
 
 export class PilotForum {
-  private constructor(private rest: REST, readonly guild: string, readonly forum: string, readonly bot: string) {}
+  private constructor(private readonly rest: REST, readonly guild: string, readonly forum: string, readonly bot: string) {}
 
   static async connect(guild: string, forum?: string) {
     const token = discordToken();

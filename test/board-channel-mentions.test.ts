@@ -9,9 +9,9 @@ import { interactSpaces } from '../src/discord-spaces.js';
 import { Database } from 'bun:sqlite';
 import { ChannelMentions } from '../src/board-channel-mentions.js';
 import { taskLog } from '../src/board-task-stage.js';
-const options = { boardSpaces: true, boardOperatorUserIds: [alice] },
-  owner = { member: alice },
-  writer = { member: bob };
+const options = { boardSpaces: true, boardOperatorUserIds: [alice] };
+  const owner = { member: alice };
+  const writer = { member: bob };
 test('a captured audience reaches nobody until a committed native event carries its reference', async () => {
   const f = fixture();
   try {
@@ -19,8 +19,8 @@ test('a captured audience reaches nobody until a committed native event carries 
     log.exec('CREATE TABLE a2_events(session_id TEXT,idx INTEGER,event_type TEXT,payload TEXT,PRIMARY KEY(session_id,idx))');
     const posted = (idx: number, payload: object) =>
       log.query("INSERT INTO a2_events VALUES(?,?,'message.posted',?)").run(taskLog, idx, JSON.stringify(payload));
-    const mentions = new ChannelMentions(f.store),
-      recipient = 'discord:' + bob;
+    const mentions = new ChannelMentions(f.store);
+      const recipient = 'discord:' + bob;
     const notices = async () => {
       await mentions.sync('work', f.dir);
       return mentions.page('work', recipient, undefined, Number.MAX_SAFE_INTEGER);
@@ -37,8 +37,8 @@ test('a captured audience reaches nobody until a committed native event carries 
   }
 });
 test('a Discord group notice opens the reviewed file, and SDK retries, edits and departures keep the original audience', async () => {
-  const f = fixture(undefined, options),
-    name = 'reviews';
+  const f = fixture(undefined, options);
+    const name = 'reviews';
   try {
     const task = f.root('Group mentions', '81');
     await f.board.spaces!.create(owner, name);
@@ -72,10 +72,10 @@ test('a Discord group notice opens the reviewed file, and SDK retries, edits and
 }, 20000);
 
 test('an eligible nonparticipant receives a direct mention and code or URLs never address the roster', async () => {
-  const f = fixture(undefined, options),
-    b = () => f.board.spaces!,
-    name = 'scope',
-    path = 'a';
+  const f = fixture(undefined, options);
+    const b = () => f.board.spaces!;
+    const name = 'scope';
+    const path = 'a';
   try {
     await b().create(owner, name);
     await b().channel(owner, name, path, true, 'private');
@@ -105,11 +105,11 @@ test('an eligible nonparticipant receives a direct mention and code or URLs neve
 });
 
 test('native batches and rejected edits publish only committed audiences and delete withdraws a notice', async () => {
-  const f = fixture(undefined, options),
-    b = () => f.board.spaces!,
-    name = 'native',
-    path = 'work',
-    key = join(f.dir, 'agent.key');
+  const f = fixture(undefined, options);
+    const b = () => f.board.spaces!;
+    const name = 'native';
+    const path = 'work';
+    const key = join(f.dir, 'agent.key');
   try {
     await b().create(owner, name);
     await b().channel(owner, name, path, true, 'private');
@@ -127,8 +127,8 @@ test('native batches and rejected edits publish only committed audiences and del
       const response = await post('/tasks/batch', batch);
       expect(response.status).toBe(201);
       const { tasks } = await response.json();
-      const first = tasks[0].id,
-        second = tasks[1].id;
+      const first = tasks[0].id;
+        const second = tasks[1].id;
       const list = async () => (await b().mentions(owner, name, path)).items;
       expect((await list()).map((m) => [m.message, m.reason])).toEqual([
         [second, 'all'],
@@ -160,10 +160,10 @@ test('native batches and rejected edits publish only committed audiences and del
 }, 20000);
 
 test('scheduled group delivery selects the members present when the runner dispatches after restart', async () => {
-  const f = fixture(undefined, options),
-    b = () => f.board.spaces!,
-    name = 'timer',
-    path = 'dispatch';
+  const f = fixture(undefined, options);
+    const b = () => f.board.spaces!;
+    const name = 'timer';
+    const path = 'dispatch';
   try {
     await b().create(owner, name);
     await b().channel(owner, name, path, true, 'open');
@@ -190,14 +190,14 @@ test('scheduled group delivery selects the members present when the runner dispa
 }, 20000);
 
 test('personal pages skip revoked channels across native scan pages and recheck old private controls', async () => {
-  const f = fixture(undefined, options),
-    b = () => f.board.spaces!,
-    name = 'permission pages';
+  const f = fixture(undefined, options);
+    const b = () => f.board.spaces!;
+    const name = 'permission pages';
   try {
     await b().create(owner, name);
-    const visible = 'review',
-      hidden = 'withdrawn',
-      marker = '@[discord:' + bob + ']';
+    const visible = 'review';
+      const hidden = 'withdrawn';
+      const marker = '@[discord:' + bob + ']';
     await b().channel(owner, name, visible, true, 'create-visible');
     await b().channel(owner, name, hidden, true, 'create-hidden');
     await b().grant(owner, name, visible, 'discord:' + bob, 'reader', 'read-visible');
@@ -227,9 +227,9 @@ test('personal pages skip revoked channels across native scan pages and recheck 
 }, 20000);
 
 test('a mismatched native log or missing private audience stops mention recovery', async () => {
-  const f = fixture(undefined, options),
-    b = () => f.board.spaces!,
-    name = 'restore';
+  const f = fixture(undefined, options);
+    const b = () => f.board.spaces!;
+    const name = 'restore';
   try {
     const { id } = await b().create(owner, name);
     await b().channel(owner, name, 'review', true, 'private');

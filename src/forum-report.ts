@@ -114,7 +114,7 @@ async function verify(views: RecordView[]) {
 function current(view: Discussion, route: PublishOptions, request: Released) {
   const fresh = planRequest(view, route);
   if (fresh.digest !== request.digest || fresh.confirmation !== request.confirmation ||
-      !sameRelease(fresh.result,request.result)) throw Error(changed);
+      !sameRelease(fresh.result,request.result)) throw new Error(changed);
   return fresh.report();
 }
 
@@ -126,21 +126,21 @@ async function prepare(agent: ForumAgent, route: PublishOptions, request: Releas
   const prior = request.report();
   const status = { source, plan:result.plan, release:result.release, ...progress };
   if (!progress.terminal) {
-    if (prior) throw Error(changed);
+    if (prior) throw new Error(changed);
     return { status };
   }
   const checked = await checkPatches(original, route.source);
   const content = body(agent, request, original, checked);
-  if (prior && prior.content !== content) throw Error(changed);
-  if (body(agent, request, await inspect(agent, request), checked) !== content) throw Error(changed);
+  if (prior && prior.content !== content) throw new Error(changed);
+  if (body(agent, request, await inspect(agent, request), checked) !== content) throw new Error(changed);
   const send = async () => {
     const reply = await agent.answer(source, source, content, view => {
       const existing = current(view, route, request);
-      if (existing && existing.content !== content) throw Error(changed);
-      if (prior && prior.id !== existing?.id) throw Error(changed);
+      if (existing && existing.content !== content) throw new Error(changed);
+      if (prior && prior.id !== existing?.id) throw new Error(changed);
     });
     const saved = current(await agent.discussion(source), route, request);
-    if (saved?.id !== reply.id || saved.content !== content) throw Error(changed);
+    if (saved?.id !== reply.id || saved.content !== content) throw new Error(changed);
     return reply.id;
   };
   return { status:{ ...status, ...checked }, send };
@@ -149,7 +149,7 @@ async function prepare(agent: ForumAgent, route: PublishOptions, request: Releas
 function matches(request: Confirmed, { source, post }: PublishOptions): request is Released {
   if (!request.result) return false;
   if (source ? matchesProposal(request,source) : !request.pin) return true;
-  if (post) throw Error('Check the proposal’s project and base commit.');
+  if (post) throw new Error('Check the proposal’s project and base commit.');
   return false;
 }
 

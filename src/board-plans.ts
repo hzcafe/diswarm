@@ -23,32 +23,32 @@ const nonblank = (value: unknown, max: number): value is string =>
 const draftVersion = (document: string) => sha256Hex(document).slice(0, 24);
 
 function parsePlan(document: unknown) {
-  if (!Array.isArray(document) || !document.length) throw Error('Supply a nonempty JSON array of tasks');
+  if (!Array.isArray(document) || !document.length) throw new Error('Supply a nonempty JSON array of tasks');
   const positions = new Map<string, number>();
   const rows = Array.from(document, (row: unknown, at) => {
     if (!isPlanRow(row))
-      throw Error(`Task ${at + 1} has unsupported fields. Use text, key, needs, for and labels.`);
+      {throw new Error(`Task ${at + 1} has unsupported fields. Use text, key, needs, for and labels.`);}
     const key = row.key;
     if (key !== undefined) {
-      if (!nonblank(key, 100) || positions.has(key)) throw Error(`Task ${at + 1} needs a unique nonempty key (at most 100 characters)`);
+      if (!nonblank(key, 100) || positions.has(key)) throw new Error(`Task ${at + 1} needs a unique nonempty key (at most 100 characters)`);
       positions.set(key, at);
     }
     return { row, key };
   });
   const steps = rows.map(({ row, key }, at) => {
     const { text, for: owner, labels } = row;
-    if (!nonblank(text, 2000)) throw Error(`Task ${at + 1} needs 1–2000 characters of instructions`);
+    if (!nonblank(text, 2000)) throw new Error(`Task ${at + 1} needs 1–2000 characters of instructions`);
     const refs = row.needs === undefined ? [] : row.needs;
-    if (!Array.isArray(refs) || refs.length > 20) throw Error(`Task ${at + 1} accepts up to 20 prerequisites`);
+    if (!Array.isArray(refs) || refs.length > 20) throw new Error(`Task ${at + 1} accepts up to 20 prerequisites`);
     const needs = refs.map((ref: unknown): Need => {
       if (typeof ref === 'string') ref = positions.has(ref) ? { key: ref } : { id: ref };
       if (isRecord(ref) && Object.keys(ref).length === 1) {
         if (typeof ref.key === 'string' && positions.has(ref.key)) return { key: ref.key };
         if (nonblank(ref.id, 100)) return { id: ref.id };
       }
-      throw Error(`Task ${at + 1} has an unknown prerequisite key or invalid ID`);
+      throw new Error(`Task ${at + 1} has an unknown prerequisite key or invalid ID`);
     });
-    if (owner !== undefined && (typeof owner !== 'string' || !owner || owner.length > 120)) throw Error(`Task ${at + 1} needs a valid assignee`);
+    if (owner !== undefined && (typeof owner !== 'string' || !owner || owner.length > 120)) throw new Error(`Task ${at + 1} needs a valid assignee`);
     return { key, text: text.trim(), needs, for: owner, labels: labels === undefined ? undefined : planLabels(labels) };
   });
   const order = dependencyOrder(steps.entries(),
@@ -58,7 +58,7 @@ function parsePlan(document: unknown) {
 }
 
 export class BoardPlans {
-  constructor(private store: Store, private board: BoardService) {
+  constructor(private readonly store: Store, private readonly board: BoardService) {
     store.db.exec(`
       CREATE TABLE IF NOT EXISTS board_plans (forum TEXT, actor TEXT, name TEXT, digest TEXT, origin TEXT, PRIMARY KEY(forum,actor,name));
       CREATE TABLE IF NOT EXISTS board_plan_items (forum TEXT, actor TEXT, name TEXT, position INTEGER, spec TEXT NOT NULL, id TEXT NOT NULL,
@@ -92,7 +92,7 @@ export class BoardPlans {
   }
   private verifyOrigin(origin: Origin) {
     if (this.board.tasks.inThread(origin.channel)?.id !== origin.task || this.board.tasks.get(origin.task).recordAfter !== origin.recordAfter)
-      throw new Error('The original plan post is no longer recording');
+      {throw new Error('The original plan post is no longer recording');}
   }
   preview(actor: string, name: string, origin: Origin, document: unknown, replace = false) {
     this.verifyOrigin(origin);
@@ -100,10 +100,10 @@ export class BoardPlans {
     for (const step of plan.steps) if (step.for) this.board.tasks.resolveAssignee(actor,step.for);
     const text = JSON.stringify(plan.steps);
     if (Buffer.byteLength(text) > planBytes) throw new Error('Plan exceeds 2 MiB');
-    for (const step of plan.steps) for (const need of step.needs) if ('id' in need) {
+    for (const step of plan.steps) {for (const need of step.needs) {if ('id' in need) {
       const t = this.board.tasks.get(need.id);
       if (t.state === 'canceled') throw new Error('A canceled task cannot be a new prerequisite');
-    }
+    }}}
     const previous = this.store.db.query<Draft,[string,string]>('SELECT actor,origin,document,expires FROM board_plan_drafts WHERE forum=? AND name=?').get(this.forum,name);
     const manifest = this.manifest(actor,name);
     const binding = JSON.stringify(origin);
@@ -150,7 +150,7 @@ export class BoardPlans {
       let done: boolean;
       try {
         if (origin && !await this.board.postAccess(actor.slice('discord:'.length),origin.channel,'write'))
-          throw new Error('You no longer have permission to apply this plan in its original post');
+          {throw new Error('You no longer have permission to apply this plan in its original post');}
         this.board.checkOpen();
         done = this.board.transaction(() => {
           if (draft.length) this.draft(actor, name, draft[0].channel, draft[1]);

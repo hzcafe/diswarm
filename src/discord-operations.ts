@@ -60,13 +60,13 @@ async function operationsPanel(input: Input, board: BoardService, forum: string)
   const button = (action: string, label: string, revision = 0) => discordButton(`dx:ops:${action}:${forum}:${revision}:${member}`, label);
   if (input.isButton()) {
     const [, , action = '', target, revision, owner] = input.customId.split(':');
-    if (target !== forum || owner !== member || !/^\d+$/.test(revision ?? '')) throw Error('Open your own Board operations panel.');
+    if (target !== forum || owner !== member || !/^\d+$/.test(revision ?? '')) throw new Error('Open your own Board operations panel.');
     const back = button('refresh', 'Operations');
-    if (action === 'health') return {
+    if (action === 'health') {return {
       content: healthContent(await board.serviceHealth(member)), components: [actionRow(button('health', 'Refresh'), back)]
-    };
+    };}
     if (action.startsWith('analytics-')) {
-      const view = analyticsView(action), report = await board.analytics.report(member, view.from, view.to);
+      const view = analyticsView(action); const report = await board.analytics.report(member, view.from, view.to);
       return analyticsPanel(view, report, { scope: 'Readable recorded task posts and your enabled agent chats.', button, back });
     }
     const window = listenerWindows.get(action);
@@ -78,9 +78,9 @@ async function operationsPanel(input: Input, board: BoardService, forum: string)
       return { content: listenerContent(report, window.title), components: [actionRow(...choices, back)] };
     }
     if (action === 'drain' || action === 'resume') {
-      if (!(await board.postAccess(member, forum, 'write'))) throw Error('You need write access to manage this board.');
+      if (!(await board.postAccess(member, forum, 'write'))) throw new Error('You need write access to manage this board.');
       await board.changeAdmission('discord:' + member, input.id, action === 'drain', Number(revision));
-    } else if (action !== 'refresh') throw Error('Open Board operations again.');
+    } else if (action !== 'refresh') throw new Error('Open Board operations again.');
   }
   const status = board.operations();
   const control = (action: string, label: string) => button(action, label, status.revision);
@@ -89,17 +89,17 @@ async function operationsPanel(input: Input, board: BoardService, forum: string)
     control('health', 'Service health'), control('refresh', 'Refresh')
   ];
   if (!status.writer || status.writer === 'released' || status.writer === 'native')
-    controls.unshift(status.draining ? control('resume', 'Reopen claims') : control('drain', 'Drain new claims'));
+    {controls.unshift(status.draining ? control('resume', 'Reopen claims') : control('drain', 'Drain new claims'));}
   return { content: statusContent(status), components: [actionRow(...controls)] };
 }
 
 export async function interactOperations(input: Input, board: BoardService | undefined, config: Config) {
-  const member = input.user.id, forum = config.boardForumId;
+  const member = input.user.id; const forum = config.boardForumId;
   try {
     if (!board || !forum || !config.boardOperatorUserIds?.includes(member) || input.guildId !== config.guildId || !inBoardForum(input, forum))
-      throw Error('Open Board operations as a configured operator in the task forum.');
+      {throw new Error('Open Board operations as a configured operator in the task forum.');}
     await deferPanel(input);
-    if (!(await board.postAccess(member, forum, 'read'))) throw Error('Board operations are unavailable here.');
+    if (!(await board.postAccess(member, forum, 'read'))) throw new Error('Board operations are unavailable here.');
     await input.editReply({ ...await operationsPanel(input, board, forum), allowedMentions: { parse: [] } });
   } catch (error) {
     await panelError(input, error, 'Board operations are unavailable.');

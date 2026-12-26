@@ -25,15 +25,15 @@ export function isSelection(input:PanelInput) {
 }
 
 export function selectedPlan(input:PanelInput, reader:Reader) {
-  if (input.isChatInputCommand()) throw Error();
+  if (input.isChatInputCommand()) throw new Error();
   const token = /^([a-f0-9-]{36}):/.exec(input.customId.slice(route.length))?.[1];
-  if (!token) throw Error();
+  if (!token) throw new Error();
   const selected = reader.board.browser.load(reader.owner,reader.channel,token,'Refresh Forum plans.','forumPlan');
   current(reader,selected);
-  if (!canPublish(reader,selected.publisher)) throw Error();
+  if (!canPublish(reader,selected.publisher)) throw new Error();
   const prefix = route+token+':';
   const page = planPage(input,prefix,selected.post);
-  if (!page) throw Error();
+  if (!page) throw new Error();
   const selection = {...selected,back:reader.prefix+'plans:'+selected.page,inbox:reader.prefix};
   return { reader:{...reader,channel:selected.post,prefix,selection}, page };
 }
@@ -92,7 +92,7 @@ function controls(reader:Reader, page:Page, items:Entry[], partial:boolean):Inte
   if (page.pages>1) lines.push('-# Page '+(page.index+1)+'/'+page.pages);
   if (page.archived) lines.push('Reopen the proposal in Discord to use its controls.');
   if (!items.length) lines.push('No available plans on this page.');
-  const actions = [], links = [];
+  const actions = []; const links = [];
   for (const [i,{source,status,selection}] of items.entries()) {
     const number = i+1;
     lines.push('', '**'+number+' · '+displayText(source.name,72).toWellFormed()+'**',status);
@@ -115,7 +115,7 @@ export async function plansPanel(input:PanelInput, reader:Reader, requested:numb
   const memberVersion = board.memberAccess.status(owner).version;
   const site = {post:board.tasks.forum,memberVersion};
   current(reader,site);
-  if (!await board.postAccess(owner,site.post,'read')) throw Error();
+  if (!await board.postAccess(owner,site.post,'read')) throw new Error();
   if (!reader.publishers?.some(publisher=>canPublish(reader,publisher))) {
     const home = discordButton(reader.prefix+'resume','Private Inbox');
     return {content:'**Forum plans** · No publisher is linked to your account. Ask the operator to check your publisher mapping.',
@@ -133,7 +133,7 @@ export async function plansPanel(input:PanelInput, reader:Reader, requested:numb
     await result.value.recheck();
     items.push(result.value.entry);
   }
-  if (!await board.postAccess(owner,site.post,'read')) throw Error();
+  if (!await board.postAccess(owner,site.post,'read')) throw new Error();
   current(reader,site);
   return controls(reader,page,items,results.some(r=>r.status==='rejected'));
 }

@@ -11,10 +11,10 @@ async function fixture(rows: unknown[] = [{ text:'Copy', needs:['write'] }, { ke
   const dir = await temporaryDirectory(join(process.cwd(), 'plan-scope-'));
   const file = join(dir.path, 'plan.json');
   await Bun.write(file, JSON.stringify(rows));
-  const d = discord(), rest = d.api(publisher);
+  const d = discord(); const rest = d.api(publisher);
   const publish = async (request = 'first') => {
     const result = await (await ForumAgent.connect(rest, forum, d.now)).plan(file, { request });
-    if (!('plan' in result)) throw Error('Missing release.');
+    if (!('plan' in result)) throw new Error('Missing release.');
     return result;
   };
   return { ...d, rest, publish, [Symbol.asyncDispose]: () => dir[Symbol.asyncDispose]() };
@@ -27,7 +27,7 @@ test('one plan survives restarts in input order without listing or reading adjac
   await d.publish('unrelated');
   const { plan, release, tasks: [copy, write] } = await d.publish();
   await d.run(publisher,'create','Extra','Same dependency','--needs',plan,'--for',alice);
-  const rest = d.api(alice), get = rest.get;
+  const rest = d.api(alice); const get = rest.get;
   rest.get = async (path, opts) => {
     expect([Routes.guildActiveThreads(guild), Routes.channelThreads(forum, 'public')]).not.toContain(path);
     return get(path, opts);
@@ -61,7 +61,7 @@ test.each(['ordinary','pending','order','webhook','missing','outside','changed',
   await using d = await fixture();
   const ordinary = d.create('Other','!task',publisher);
   const { plan, tasks } = await d.publish();
-  const message = d.posts.get(plan)!.messages.at(-1)!, member = d.posts.get(tasks[0]!.id)!;
+  const message = d.posts.get(plan)!.messages.at(-1)!; const member = d.posts.get(tasks[0]!.id)!;
   if (kind === 'pending') d.posts.get(plan)!.messages.pop();
   if (kind === 'order') {
     const lines = message.content.split('\n');
@@ -95,7 +95,7 @@ test('a long plan survives disconnect during indexing and refuses truncated or e
   const send = d.rest.post;
   d.rest.post = async (path, options) => {
     const result = await send(path, options);
-    if (JSON.stringify(options?.body).includes('Plan index')) throw Error('Disconnected');
+    if (JSON.stringify(options?.body).includes('Plan index')) throw new Error('Disconnected');
     return result;
   };
   await expect(d.publish()).rejects.toThrow('Disconnected');
@@ -122,7 +122,7 @@ test('a plan author and reviewer stay inside one release and recover the author 
     const creator = await d.open(publisher);
     const publish = async (request: string) => {
       const result = await creator.plan(file, { base:d.base, request });
-      if (!('plan' in result)) throw Error('Missing plan.');
+      if (!('plan' in result)) throw new Error('Missing plan.');
       return result;
     };
     const decoy = await publish('decoy');
@@ -149,7 +149,7 @@ test('an external prerequisite can unblock a plan but is never a pickup candidat
   const path = join(dir.path,'parent.json');
   await Bun.write(path, JSON.stringify([{ text:'Depends', needs:[external] }]));
   const receipt = await (await d.open(publisher)).plan(path, { request:'outside' });
-  if (!('plan' in receipt)) throw Error('Missing plan.');
+  if (!('plan' in receipt)) throw new Error('Missing plan.');
   const worker = await d.open(alice);
   const cmd = ['claim',...scope(receipt.plan)];
   await expect(forumCommand(worker,cmd)).rejects.toThrow('No ready');

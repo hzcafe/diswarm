@@ -18,7 +18,7 @@ export function memberCheckedAccess(status: MemberStatus, access: DecisionAccess
   return guarded;
 }
 
-export async function inboxAudience(owner: string, channels: { channel: string }[], access: DecisionAccess, single: DecisionAccess) {
+export async function inboxAudience(owner: string, channels: Array<{ channel: string }>, access: DecisionAccess, single: DecisionAccess) {
   const batch = channels.length > 1 && access.readPosts;
   const { posts, individual = [] } = Object.groupBy(channels.map(row => row.channel),
     id => batch && !id.startsWith('dm:') ? 'posts' : 'individual');

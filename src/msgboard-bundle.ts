@@ -104,7 +104,7 @@ const manifest = z.object({
 export type ChannelManifest = z.infer<typeof manifest>;
 
 function requireValid(ok: unknown, problem: string): asserts ok {
-  if (!ok) throw Error('Invalid msgboard bundle. ' + problem);
+  if (!ok) throw new Error('Invalid msgboard bundle. ' + problem);
 }
 function uniqueKeys<T, K>(rows: readonly T[], key: (row: T) => K, label: string) {
   const keys = new Set<K>();
@@ -144,8 +144,8 @@ export function linkedFiles(m: ChannelManifest) {
         if (files.has(raw.slice(6))) ids.add(raw.slice(6));
         continue;
       }
-      let end = raw.length,
-        depth = 0;
+      let end = raw.length;
+        let depth = 0;
       for (let i = 0; i < raw.length; i++) {
         if (raw[i] === '(') depth++;
         if (raw[i] === ')' && --depth < 0) {
@@ -220,7 +220,7 @@ export function channelManifest(raw: unknown) {
     requireValid(people.has(f.owner_id), 'Unknown storage owner.');
     const parts = f.path.split('/');
     while (parts.pop() && parts.length)
-      requireValid(!occupied.has(storageKey(f.owner_id, parts.join('/'))), 'Storage file/folder collision.');
+      {requireValid(!occupied.has(storageKey(f.owner_id, parts.join('/'))), 'Storage file/folder collision.');}
   }
   const links = linkedFiles(m);
   for (const msg of m.messages) {
@@ -234,7 +234,7 @@ export function channelManifest(raw: unknown) {
   for (const f of m.attachments) requireValid(people.has(f.uploader_id), 'Unknown attachment author.');
   uniqueKeys(m.reactions, r => JSON.stringify([r.message_id, r.principal_id, r.emoji]), 'reaction');
   for (const r of m.reactions)
-    requireValid(threads.byId.has(r.message_id) && people.has(r.principal_id), 'Unknown reaction target.');
+    {requireValid(threads.byId.has(r.message_id) && people.has(r.principal_id), 'Unknown reaction target.');}
   if (m.doc) {
     requireValid(people.has(m.doc.author_id), 'Unknown document author.');
     links(m.doc.body);
@@ -253,7 +253,7 @@ export const bundleCounts = (m: ChannelManifest) => ({
 
 const intake = (dir: string, forum: string) => join(dir, 'board', 'history', forum);
 export function bundleDirectory(dir: string, forum: string, digest: string) {
-  if (!digestPattern.test(digest)) throw Error('Supply the 64-character digest from prepare-history.');
+  if (!digestPattern.test(digest)) throw new Error('Supply the 64-character digest from prepare-history.');
   return join(intake(dir, forum), digest);
 }
 const fileSizes = (m: ChannelManifest) => {
@@ -275,7 +275,7 @@ export async function verifyHistoryFile(path: string, sha: string, expected: num
     }
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT')
-      throw Error('The prepared history bundle or one of its files is unavailable.');
+      {throw new Error('The prepared history bundle or one of its files is unavailable.');}
     throw error;
   }
   requireValid(size === expected && sum.digest('hex') === sha, 'A stored file changed.');
@@ -288,7 +288,7 @@ export async function readBundleManifest(dir: string, forum: string, digest: str
     return channelManifest(JSON.parse(stored.toString('utf8')));
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT')
-      throw Error('The prepared history bundle or one of its files is unavailable.');
+      {throw new Error('The prepared history bundle or one of its files is unavailable.');}
     throw error;
   }
 }
@@ -296,7 +296,7 @@ export async function readBundleManifest(dir: string, forum: string, digest: str
 export async function readBundle(dir: string, forum: string, digest: string) {
   const m = await readBundleManifest(dir, forum, digest);
   for (const [sha, expected] of fileSizes(m))
-    await verifyHistoryFile(join(bundleDirectory(dir, forum, digest), sha), sha, expected);
+    {await verifyHistoryFile(join(bundleDirectory(dir, forum, digest), sha), sha, expected);}
   return m;
 }
 
@@ -308,8 +308,8 @@ export async function prepareHistory(dir: string, forum: string, source: string)
   await using scratch = await temporaryDirectory(join(parent, '.prepare-'));
   const zip = await openPromise(source, { strictFileNames: true, autoClose: false });
   const actual = new Map<string, number>();
-  let total = 0,
-    manifestBytes: Buffer | undefined;
+  let total = 0;
+    let manifestBytes: Buffer | undefined;
   try {
     requireValid(zip.entryCount <= historyLimits.files + 1, 'Too many ZIP members.');
     for await (const entry of zip.eachEntry()) {
@@ -344,7 +344,7 @@ export async function prepareHistory(dir: string, forum: string, source: string)
   const sizes = fileSizes(m);
   requireValid(actual.size === sizes.size + 1, 'ZIP contents differ from the manifest.');
   for (const [sha, size] of sizes)
-    requireValid(actual.get('blobs/' + sha) === size, 'Missing file or incorrect length.');
+    {requireValid(actual.get('blobs/' + sha) === size, 'Missing file or incorrect length.');}
   // The schema emits object keys in declaration order, so this ID is independent of ZIP compression, JSON spacing and key order.
   const json = JSON.stringify(m);
   const digest = sha256Hex(json);

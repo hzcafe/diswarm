@@ -95,7 +95,7 @@ test('the automatic probe accepts one edited card per turn across plain messages
   const d = fixture();
   const site = d.site(owner);
   const send = site.rest.post;
-  let cursor = '0', project = '', shade = '';
+  let cursor = '0'; let project = ''; let shade = '';
   const references: boolean[] = [];
   site.rest.post = async (route, options) => {
     const receipt = await send(route, options);
@@ -136,10 +136,10 @@ for (const failure of ['duplicate', 'wrong bot', 'webhook', 'missing input', 'in
       const { messages } = d.posts.get(post)!;
       const answer = messages[0]!.content.match(/Firefly-\w+/)![0];
       if (failure === 'failed card') d.send(post, alice, '', { components: card(answer, 'failed') });
-      else if (failure === 'forward' || failure === 'wrong input') d.send(post, alice, answer,
-        { message_reference: failure === 'forward' ? { message_id: post, type: 1 } : { message_id: other } });
-      else d.send(post, failure === 'wrong bot' ? bob : alice, failure === 'incorrect' ? 'wrong' : answer,
-        failure === 'webhook' ? { webhook_id: 'fake' } : {});
+      else if (failure === 'forward' || failure === 'wrong input') {d.send(post, alice, answer,
+        { message_reference: failure === 'forward' ? { message_id: post, type: 1 } : { message_id: other } });}
+      else {d.send(post, failure === 'wrong bot' ? bob : alice, failure === 'incorrect' ? 'wrong' : answer,
+        failure === 'webhook' ? { webhook_id: 'fake' } : {});}
       if (failure === 'duplicate') d.send(post, alice, answer);
       if (failure === 'missing input') messages.shift();
     })).rejects.toThrow({
@@ -151,7 +151,7 @@ for (const failure of ['duplicate', 'wrong bot', 'webhook', 'missing input', 'in
 }
 
 test('the restart probe checks both identities and the destination before opening a post', async () => {
-  const d = fixture(), site = d.site(bob);
+  const d = fixture(); const site = d.site(bob);
   expect(await d.run(alice, 'whoami')).toEqual({ me: alice, guild, forum });
   expect(d.reads.size).toBe(0);
   await expect(restartTrial(site, bob, 'codex', async () => {})).rejects.toThrow('distinct responder');
@@ -160,19 +160,19 @@ test('the restart probe checks both identities and the destination before openin
   expect(tagged).toEqual({ me: alice, guild, forum, chatTags: [other] });
   expect((await restartTrial(site, alice, 'codex', async () => tagged)).worker).toBe(alice);
   for (const invalid of [{ me: bob }, { guild: other }, { forum: other }, { chatTags: ['wrong'] }])
-    await expect(restartTrial(site, alice, 'codex', async () => ({ ...tagged, ...invalid })))
-      .rejects.toThrow('Wrong worker');
+    {await expect(restartTrial(site, alice, 'codex', async () => ({ ...tagged, ...invalid })))
+      .rejects.toThrow('Wrong worker');}
   expect(d.posts.size).toBe(0);
 });
 
 for (const failure of ['none', 'stale reference', 'mismatched receipt', 'replayed']) {
   test('fresh workers confirm the exact transcript across restarts with failure set to ' + failure, async () => {
-    const d = fixture(), site = d.site(bob);
-    let project = '', color = '', starts = 0;
+    const d = fixture(); const site = d.site(bob);
+    let project = ''; let color = ''; let starts = 0;
     const trial = await restartTrial(site, alice, 'claude', async args => {
       if (args[0] === 'whoami') return d.run(alice, 'whoami');
       const [post] = d.posts.keys();
-      if (!post) throw Error('Listener started before the post opened');
+      if (!post) throw new Error('Listener started before the post opened');
       const messages = d.posts.get(post)!.messages;
       const last = messages.at(-1)!;
       const idle = ++starts === 5;
@@ -190,9 +190,9 @@ for (const failure of ['none', 'stale reference', 'mismatched receipt', 'replaye
     if (failure === 'none') {
       expect((await result).ids).toHaveLength(8);
       expect(starts).toBe(5);
-    } else await expect(result).rejects.toThrow({
+    } else {await expect(result).rejects.toThrow({
       'stale reference': 'reply directly', 'mismatched receipt': 'receipt disagrees', replayed: 'replayed'
-    }[failure]!);
+    }[failure]!);}
   });
 }
 
@@ -250,7 +250,7 @@ test('an independent CLI worker discovers four turns, downloads evidence and res
     expect(new Headers(init.headers as HeadersInit).get('authorization')).toBe('Bot fixture-worker');
     const route = target.pathname.replace('/api/v10', '') as `/${string}`;
     if (init.method === 'GET') return Response.json(await api.get(route, { query: target.searchParams })) as unknown as ResponseLike;
-    if (init.method !== 'POST' || typeof init.body !== 'string') throw Error('Expected a JSON reply');
+    if (init.method !== 'POST' || typeof init.body !== 'string') throw new Error('Expected a JSON reply');
     const reply = await api.post(route, { body: JSON.parse(init.body) });
     return Response.json(reply) as unknown as ResponseLike;
   });

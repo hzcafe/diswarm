@@ -49,8 +49,8 @@ test('hold and resume confirmations survive dropped replies and reject stale ver
   const d = discord();
   const post = d.create('Decision', '!task', alice);
   const rows = d.posts.get(post)!.messages;
-  const transport = d.api(alice), send = transport.post;
-  transport.post = async (...args) => { await send(...args); throw Error('Lost acknowledgement'); };
+  const transport = d.api(alice); const send = transport.post;
+  transport.post = async (...args) => { await send(...args); throw new Error('Lost acknowledgement'); };
   const run = async (...args: string[]) => forumCommand(await ForumAgent.connect(transport, forum, d.now), args);
   await expect(run('hold', post, 'Review', '--version', post)).resolves.toMatchObject({ state: 'blocked' });
   const hold = rows.at(-1)!.id;

@@ -7,8 +7,8 @@ import { boardSocketRequest } from '../src/board-service.js';
 import { DiscordAdapter } from '../src/discord.js';
 import { alice, bob, config, fixture, forum } from './board-navigation-fixture.js';
 
-const base = Date.UTC(2026, 0, 1),
-  minute = 60000;
+const base = Date.UTC(2026, 0, 1);
+  const minute = 60000;
 const operator = '333333333333333333';
 const cfg = { ...config, boardOperatorUserIds: [operator, bob], allowedUserIds: [alice, bob, operator] };
 const iso = (at: number) => new Date(at).toISOString();
@@ -22,7 +22,7 @@ type Bucket = {
 };
 
 test('permission lookup shares in-flight reads for the same viewer and post', async () => {
-  const calls: string[][] = [], pending = Promise.withResolvers<void>();
+  const calls: string[][] = []; const pending = Promise.withResolvers<void>();
   const read = cachedPermission(async (member: string, channel: string) => {
     calls.push([member, channel]);
     await pending.promise;
@@ -36,8 +36,8 @@ test('permission lookup shares in-flight reads for the same viewer and post', as
 
 test('listener history respects the observation time, private consent, task grants, downtime and operator controls', async () => {
   let now = base + 5000;
-  const clock = spyOn(Date, 'now').mockImplementation(() => now),
-    f = fixture(undefined, cfg);
+  const clock = spyOn(Date, 'now').mockImplementation(() => now);
+    const f = fixture(undefined, cfg);
   const device = (member: string, channel = forum, parent: string | null = forum) =>
     chatDevice(
       (i) => (new DiscordAdapter(cfg, f.store, f.board) as any).interact(i),
@@ -51,8 +51,8 @@ test('listener history respects the observation time, private consent, task gran
     f.run('listeners', viewer, iso(start), iso(end));
   const counts = (r: { series: Bucket[] }) => r.series.map((b) => b.count);
   try {
-    const key = join(f.dir, 'a.key'),
-      privateKey = join(f.dir, 'b.key');
+    const key = join(f.dir, 'a.key');
+      const privateKey = join(f.dir, 'b.key');
     const { agent } = await f.run('pair', alice, 'A', '--credential-file', key);
     const { agent: chatAgent } = await f.run('pair', bob, 'B', '--credential-file', privateKey);
     const task = f.root('Shared task', '81');
@@ -125,12 +125,12 @@ test('listener history respects the observation time, private consent, task gran
 
 test('window bounds, weighted bucket means, missing minutes, retained samples and disabled sampling', async () => {
   let now = base;
-  const clock = spyOn(Date, 'now').mockImplementation(() => now),
-    f = fixture(undefined, cfg);
+  const clock = spyOn(Date, 'now').mockImplementation(() => now);
+    const f = fixture(undefined, cfg);
   try {
     const history = f.board.listenerHistory;
-    const key = join(f.dir, 'a.key'),
-      { agent } = await f.run('pair', alice, 'A', '--credential-file', key);
+    const key = join(f.dir, 'a.key');
+      const { agent } = await f.run('pair', alice, 'A', '--credential-file', key);
     const task = f.root('Shared task', '81');
     f.board.act(task.owner, 'assign', { action: 'assign', id: task.id, assignee: 'agent:' + agent });
     now += minute;
@@ -171,8 +171,8 @@ test('window bounds, weighted bucket means, missing minutes, retained samples an
 
 test('a peer leaving and returning changes its own interval while a continuous listener stays in one run', async () => {
   let now = base;
-  const clock = spyOn(Date, 'now').mockImplementation(() => now),
-    f = fixture(undefined, cfg);
+  const clock = spyOn(Date, 'now').mockImplementation(() => now);
+    const f = fixture(undefined, cfg);
   try {
     const workers = await Promise.all(
       ['steady', 'occasional'].map(async (name) => {

@@ -15,10 +15,10 @@ async function run(harness: string) {
     d.send(id, alice, 'Closed', { message_reference: { message_id: id } });
     return id;
   });
-  const member = d.api(bob), worker = d.api(alice);
-  const ask = member.post, send = worker.post;
-  const timings: { beforeHarnessMs: number; harnessMs: number; totalMs: number }[] = [];
-  let start = 0, ready = 0, finished = 0;
+  const member = d.api(bob); const worker = d.api(alice);
+  const ask = member.post; const send = worker.post;
+  const timings: Array<{ beforeHarnessMs: number; harnessMs: number; totalMs: number }> = [];
+  let start = 0; let ready = 0; let finished = 0;
   member.post = (route, options) => {
     start = performance.now();
     return ask(route, options);

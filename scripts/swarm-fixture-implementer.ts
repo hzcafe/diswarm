@@ -15,7 +15,7 @@ export class FixtureImplementer extends CodexClient {
   private turn?: Turn;
   private launchId?: string;
 
-  constructor(socket: string, private workers: string, private completedReceipt?: string) {
+  constructor(socket: string, private readonly workers: string, private readonly completedReceipt?: string) {
     super(socket);
     if (completedReceipt && existsSync(completedReceipt)) {
       const saved = JSON.parse(readFileSync(completedReceipt, 'utf8')) as {thread: Thread; turn: Turn};
@@ -78,7 +78,7 @@ export class FixtureImplementer extends CodexClient {
       text: JSON.stringify({ status: 'completed', summary: 'The scripted fixture approval released the receipt copy.' }) });
     this.turn.status = 'completed';
     if (this.completedReceipt)
-      writeFileSync(this.completedReceipt, JSON.stringify({thread: this.thread, turn: this.turn}), {flag: 'wx', mode: 0o600});
+      {writeFileSync(this.completedReceipt, JSON.stringify({thread: this.thread, turn: this.turn}), {flag: 'wx', mode: 0o600});}
     const ids = { threadId: this.fixtureThread, turnId: this.turn.id };
     this.emit('notification', { method: 'item/completed', params: { ...ids, item } });
     this.emit('notification', { method: 'serverRequest/resolved', params: { ...ids, requestId: id } });

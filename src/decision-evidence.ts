@@ -20,7 +20,7 @@ export type DecisionBlock = NonNullable<z.infer<typeof details>['blocks']>[numbe
 
 export function decisionEvidence(task: string, entries: number[], input?: unknown) {
   const parsed = details.safeParse(input === undefined ? {} : input);
-  if (!parsed.success) throw Error('Use a description, up to 40 text or quote blocks, and up to 20 evidence sources.');
+  if (!parsed.success) throw new Error('Use a description, up to 40 text or quote blocks, and up to 20 evidence sources.');
   const description = parsed.data.description ?? '';
   const sources = new Map<string, DecisionReference>();
   function add(ref: DecisionReference) {
@@ -29,7 +29,7 @@ export function decisionEvidence(task: string, entries: number[], input?: unknow
     return normalized;
   }
   const listed = [...entries, ...(parsed.data.sources ?? [])];
-  if (listed.length > 20) throw Error('List at most 20 explicit evidence sources.');
+  if (listed.length > 20) throw new Error('List at most 20 explicit evidence sources.');
   for (const ref of listed) add(ref);
   let size = [...description].length;
   const blocks: DecisionBlock[] = (parsed.data.blocks ?? []).map((b) => {
@@ -37,7 +37,7 @@ export function decisionEvidence(task: string, entries: number[], input?: unknow
     size += [...b.text].length;
     return b;
   });
-  if (size > 16000) throw Error('The description and text blocks exceed 16,000 characters.');
-  if (sources.size > 20) throw Error('A question can reference up to 20 distinct evidence sources.');
+  if (size > 16000) throw new Error('The description and text blocks exceed 16,000 characters.');
+  if (sources.size > 20) throw new Error('A question can reference up to 20 distinct evidence sources.');
   return { description, blocks, sources: [...sources.values()] };
 }

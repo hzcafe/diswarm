@@ -77,12 +77,12 @@ export function discordObservationMatches(
 // notices and original text even for an attachment-only message that could not be downloaded.
 export function replyContent(c: ManagedReply): Pick<MessageView, 'text' | 'labels'> {
   if (!c.incoming)
-    return {
+    {return {
       text: c.text,
       labels: c.after
         ? { 'discordex.after-entry': String(c.after.entry), 'discordex.after-native': c.after.native }
         : {}
-    };
+    };}
   const { source, notices } = c.incoming;
   const observedIds = c.files.map((f) => f.artifact.discordId);
   const snapshot = JSON.stringify([
@@ -123,7 +123,7 @@ function replyFact(c: ManagedReply, actor: string, files: Artifact[]) {
     (parent && !source.replyTo) ||
     (source.editedAt !== undefined && (!Number.isSafeInteger(source.editedAt) || source.editedAt < 0))
   )
-    throw new Error('Invalid Discord source on the native task reply.');
+    {throw new Error('Invalid Discord source on the native task reply.');}
   return { ...entry, source, ...(notices.length ? { notices } : {}) };
 }
 export const replyTables = managedUploadTables + `CREATE TABLE IF NOT EXISTS board_managed_replies (
@@ -138,7 +138,7 @@ function checkReplyGrant(actor: string, task: Task, c: ManagedReply, at: number)
   if (actor.startsWith('agent:')) {
     const { scope } = assignmentGrant(task, actor, at);
     if (!c.scope || !isDeepStrictEqual(c.scope, scope))
-      throw new Error('The managed evidence differs from its task grant.');
+      {throw new Error('The managed evidence differs from its task grant.');}
   } else if (c.scope) throw new Error('Unexpected task grant for the managed reply.');
 }
 
@@ -177,7 +177,7 @@ export function recordManagedReply(
     String(post.re) !== c.root ||
     (post.replyTo == null ? null : String(post.replyTo)) !== parent
   )
-    throw new Error('The native reply differs from its accepted author, evidence or task post.');
+    {throw new Error('The native reply differs from its accepted author, evidence or task post.');}
   checkReplyGrant(actor, task, c, row.created_at);
   const fact = replyFact(c, actor, files);
   const append = nativeFactWriter(store.db, historyPartition(forum, ticket));
@@ -212,7 +212,7 @@ export function replyDelivery(
   native: string
 ): Delivery | undefined {
   if (!c.channel || !c.boundary || c.incoming) return;
-  const marker = c.key, recordAfter = c.boundary, member = /^discord:\d{1,20}$/.test(actor) ? actor.slice(8) : undefined;
+  const marker = c.key; const recordAfter = c.boundary; const member = /^discord:\d{1,20}$/.test(actor) ? actor.slice(8) : undefined;
   return taskReplyCard(actor, c.text, c.files.map(f => f.artifact), {
     forum, id: c.id, state: task.state, entry: seq, scopedNonce: true,
     managedReply: { origin, native, recordAfter, marker },
@@ -232,7 +232,7 @@ export type ReplyHistory = { [K in keyof CorrectionCopy]: CorrectionCopy[K] | nu
   delivered: number | null; native_cursor: number | null;
 };
 
-const replyActions = new Map<string, readonly ReplyCommand['action'][]>([
+const replyActions = new Map<string, ReadonlyArray<ReplyCommand['action']>>([
   ['message.posted', ['post']],
   ['message.edited', ['correct-reply', 'discord-edit']],
   ['message.deleted', ['correct-reply']]
@@ -271,10 +271,10 @@ export function recoverManagedReply(
     c.files.length !== m.attachments.length ||
     receipt.entry !== acceptedReplyEntry(receipt.response)
   )
-    throw invalid();
+    {throw invalid();}
   checkReplyGrant(actor, task, c, row.created_at);
   if (c.after && !isDeepStrictEqual(c.after,previousCondition()))
-    throw new Error('The guarded reply no longer identifies the reviewed native message.');
+    {throw new Error('The guarded reply no longer identifies the reviewed native message.');}
   if (
     m.replyTo &&
     !store.db
@@ -283,7 +283,7 @@ export function recoverManagedReply(
       )
       .get(forum, origin, m.replyTo, task.id, task.channel!, task.recordAfter!, c.incoming!.source.replyTo!)
   )
-    throw invalid();
+    {throw invalid();}
   const files = c.files.map((binding, i) => {
     const attachment = m.attachments[i];
     if (!attachment || !matchesFields(attachment, nativeAttachment(binding))) throw invalid();
@@ -307,14 +307,14 @@ export function recoverManagedReply(
       !isDeepStrictEqual(JSON.parse(JSON.stringify(payload)), JSON.parse(receipt.payload ?? 'null')) ||
       !confirmedFiles(store, task.channel, receipt.message, payload)
     )
-      throw invalid();
+      {throw invalid();}
     store.restoreDelivery('board-entry:' + forum + ':' + seq, task.channel, receipt.message, payload);
   } else if (receipt.message !== (c.incoming?.source.message ?? null) || receipt.payload) throw invalid();
   if (receipt.message)
-    replay.copies.record({
+    {replay.copies.record({
       native: m.id, task: task.id, entry: seq, revision: seq, post: task.channel!,
       message: receipt.message, boundary: task.recordAfter!, direction: c.incoming ? 'incoming' : 'outgoing'
-    });
+    });}
   return seq;
 }
 
@@ -360,10 +360,10 @@ export async function deliverPendingReply(
   const command = JSON.parse(record.command) as ManagedCommand;
   if (command.action === 'correct-reply') verifyCorrectionCopy(store, forum, ctx.ticket, next, false);
   else if (command.action !== 'post' || payload.boardTask?.contributor?.correction)
-    throw new Error('The delivery differs from its native reply request.');
+    {throw new Error('The delivery differs from its native reply request.');}
   for (const a of payload.artifacts ?? []) {
     if (!limits.enabled || a.size > Math.min(limits.maxFileBytes, limits.maxTotalBytes))
-      throw new Error('Current Discord file sharing settings do not permit this evidence.');
+      {throw new Error('Current Discord file sharing settings do not permit this evidence.');}
     if (store.artifactBlob(a.hash)) continue;
     const source = command.files.find((f) => f.artifact.hash === a.hash);
     if (!source) throw new Error('Missing native attachment binding.');
@@ -377,15 +377,15 @@ export async function deliverPendingReply(
     BigInt(sent.id) <= BigInt(next.boundary) ||
     (next.message && sent.id !== next.message)
   )
-    throw new Error('Invalid Discord evidence receipt.');
+    {throw new Error('Invalid Discord evidence receipt.');}
   const files = sent.complete ? confirmedFiles(store, next.post, sent.id, payload) : undefined;
   const complete = !!files;
   store.db
     .transaction(() => {
       if (files && command.action === 'correct-reply')
-        store.db
+        {store.db
           .query('UPDATE board_managed_corrections SET files=? WHERE forum=? AND ticket=? AND entry=?')
-          .run(JSON.stringify(files), ...key);
+          .run(JSON.stringify(files), ...key);}
       store.db
         .query('UPDATE board_managed_replies SET message=?,delivered=? WHERE forum=? AND ticket=? AND entry=?')
         .run(sent.id, complete ? 1 : 0, ...key);

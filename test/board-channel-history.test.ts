@@ -84,7 +84,7 @@ test('a bundle keeps its ID when its ZIP is stored uncompressed and its manifest
     const rebuilt = new ZipFile();
     rebuilt.addBuffer(Buffer.from(respaced), 'manifest.json', { compress: false });
     for (const file of new Set([...m.attachments, ...m.storage_files].map((f) => f.sha256)))
-      rebuilt.addBuffer(await readFile(join(bundleDirectory(join(dir, 'first'), forum, original.digest), file)), 'blobs/' + file, { compress: false });
+      {rebuilt.addBuffer(await readFile(join(bundleDirectory(join(dir, 'first'), forum, original.digest), file)), 'blobs/' + file, { compress: false });}
     rebuilt.end();
     const copy = join(dir, 'rebuilt.zip');
     await pipeline(rebuilt.outputStream, createWriteStream(copy));
@@ -140,7 +140,7 @@ test('a Discord operator imports a reviewed channel quietly and a newly authoriz
       'bindings',
       'board_decisions'
     ])
-      expect(f.store.db.query('SELECT COUNT(*) AS n FROM ' + table).get()).toEqual({ n: 0 });
+      {expect(f.store.db.query('SELECT COUNT(*) AS n FROM ' + table).get()).toEqual({ n: 0 });}
     expect((await open(bob)).content).toContain('unavailable');
     const grant = await spaces().grant(admin, b.name, 'history', 'discord:' + bob, 'reader', 'read');
     const mine = await open(bob);
@@ -187,8 +187,8 @@ test('a Discord operator imports a reviewed channel quietly and a newly authoriz
     await expect(cli('file', b.name, 'history', 'h1', 's1', '--output', dest)).rejects.toThrow();
     const changed = await readBundle(f.dir, forum, digest);
     changed.messages[0]!.body = 'new source snapshot';
-    const json = JSON.stringify(changed),
-      otherDigest = sha(Buffer.from(json));
+    const json = JSON.stringify(changed);
+      const otherDigest = sha(Buffer.from(json));
     const different = bundleDirectory(f.dir, forum, otherDigest);
     await cp(bundleDirectory(f.dir, forum, digest), different, { recursive: true });
     await writeFile(join(different, 'manifest.json'), json);
@@ -223,8 +223,8 @@ test('a Discord operator imports a reviewed channel quietly and a newly authoriz
 
 test('another member posts to the Board while an import preview is still checksumming its bundle', async () => {
   const f = fixture(undefined, { boardSpaces: true, boardOperatorUserIds: [alice] });
-  const admin = { member: alice },
-    spaces = f.board.spaces!;
+  const admin = { member: alice };
+    const spaces = f.board.spaces!;
   try {
     const b = await spaces.create(admin, 'archive');
     await spaces.channel(admin, b.name, 'history', false, 'history');
@@ -282,9 +282,9 @@ test('a native watcher sees the first live post after import and skips the entir
 
 test('an operator exports mixed history through Discord and the CLI with a fresh actor-bound preview', async () => {
   const f = fixture(undefined, { boardSpaces: true, boardOperatorUserIds: [alice] });
-  const owner = { member: alice },
-    name = 'illustration',
-    path = 'work/art';
+  const owner = { member: alice };
+    const name = 'illustration';
+    const path = 'work/art';
   const gate = { ...config, boardSpaces: true, boardOperatorUserIds: [alice] };
   const phone = chatDevice(
     (i) => (new DiscordAdapter(gate, f.store, f.board) as any).interact(i),
@@ -293,8 +293,8 @@ test('an operator exports mixed history through Discord and the CLI with a fresh
     '81',
     alice
   );
-  const key = join(f.dir, 'operator.key'),
-    output = join(f.dir, 'channel.zip');
+  const key = join(f.dir, 'operator.key');
+    const output = join(f.dir, 'channel.zip');
   const spaces = () => f.board.spaces!;
   let connection;
   try {
@@ -319,7 +319,7 @@ test('an operator exports mixed history through Discord and the CLI with a fresh
         body: JSON.stringify(data)
       });
       const result = await response.json();
-      if (!response.ok) throw Error(JSON.stringify(result));
+      if (!response.ok) throw new Error(JSON.stringify(result));
       return result.message;
     };
     const bytes = Buffer.from('native attachment bytes');
@@ -401,7 +401,7 @@ test('an operator exports mixed history through Discord and the CLI with a fresh
         new Response(check.stderr).text(),
         check.exited
       ]);
-      if (code) throw Error(err);
+      if (code) throw new Error(err);
       console.log(out.trim());
     }
   } finally {
@@ -412,9 +412,9 @@ test('an operator exports mixed history through Discord and the CLI with a fresh
 
 test('a reverse transfer omits the skipped document and its files and preserves distinct authors with colliding handles', async () => {
   const f = fixture(undefined, { boardSpaces: true, boardOperatorUserIds: [alice] });
-  const owner = { member: alice },
-    name = 'archive',
-    path = 'selected';
+  const owner = { member: alice };
+    const name = 'archive';
+    const path = 'selected';
   try {
     const spaces = f.board.spaces!;
     await spaces.create(owner, name);
@@ -434,8 +434,8 @@ test('a reverse transfer omits the skipped document and its files and preserves 
     historicalReactor.id = Number.MAX_SAFE_INTEGER;
     input.reactions[0]!.principal_id = historicalReactor.id;
     oldRoot.seq = Number.MAX_SAFE_INTEGER;
-    const bytes = Buffer.from(JSON.stringify(channelManifest(input))),
-      digest = sha(bytes);
+    const bytes = Buffer.from(JSON.stringify(channelManifest(input)));
+      const digest = sha(bytes);
     const copy = bundleDirectory(f.dir, forum, digest);
     await cp(bundleDirectory(f.dir, forum, original.digest), copy, { recursive: true });
     await writeFile(join(copy, 'manifest.json'), bytes);
@@ -458,8 +458,8 @@ test('a reverse transfer omits the skipped document and its files and preserves 
     expect(names).toContain('diswarm.discord:' + alice + '-1');
     expect(m.messages.at(-1)!.sender_id).not.toBe(m.reactions[0]!.principal_id);
     const included = input.attachments.find((f) => f.filename === 'screen.png')!;
-    const includedPath = join(copy, included.sha256),
-      saved = await readFile(includedPath);
+    const includedPath = join(copy, included.sha256);
+      const saved = await readFile(includedPath);
     await rm(includedPath);
     await expect(spaces.exportResponse(owner, name, path, preview.expected)).rejects.toThrow(
       'A file in this channel is unavailable'
@@ -487,7 +487,7 @@ test('a reverse transfer omits the skipped document and its files and preserves 
 test('native history keeps forward-page cursors distinct from the Board head', async () => {
   const f = fixture(undefined, { boardSpaces: true, boardOperatorUserIds: [alice] });
   try {
-    const spaces = f.board.spaces!, reader = { member: alice };
+    const spaces = f.board.spaces!; const reader = { member: alice };
     const { name } = await spaces.create(reader, 'checkpoints');
     for (const path of ['updates', 'elsewhere']) await spaces.channel(reader, name, path, false, path);
     const post = (path: string, text: string) => spaces.post(reader, name, path, text, text);
@@ -495,7 +495,7 @@ test('native history keeps forward-page cursors distinct from the Board head', a
     for (const text of ['one', 'two', 'three']) ids.push((await post('updates', text)).id);
     await post('elsewhere', 'later event');
     const history = (after?: string) => spaces.history(reader, name, 'updates', after);
-    const full = await history('0'), latest = await history();
+    const full = await history('0'); const latest = await history();
     expect(full.items.map(item => item.id)).toEqual(ids);
     expect(full.next).toBeNull();
     expect(full.checkpoint).toBe(ids[2]!);

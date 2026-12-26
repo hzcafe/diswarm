@@ -14,7 +14,7 @@ export interface PlanPost {
   marker: string;
   origin: string;
   launcher: string;
-  buttons?: { id: string; label: string }[];
+  buttons?: Array<{ id: string; label: string }>;
 }
 // begin() records the send attempt before the external write and returns false on replay.
 export type PublishPlanPost = (post: PlanPost, begin: () => boolean, authorize: () => Promise<void>) => Promise<string>;
@@ -49,7 +49,7 @@ export function planSchema(slots: number) {
 
 function stepsFrom(input: unknown, slots: number): Step[] {
   if (!Array.isArray(input) || !input.length || input.length > taskLimit(slots))
-    throw new InvalidPipelinePlan('The planner returned an empty or oversized work plan.');
+    {throw new InvalidPipelinePlan('The planner returned an empty or oversized work plan.');}
   const titles = new Set<string>();
   const parsed = step.array().safeParse(input);
   if (!parsed.success) throw new InvalidPipelinePlan('The planner returned a task without a valid title and brief.');
@@ -62,9 +62,9 @@ function stepsFrom(input: unknown, slots: number): Step[] {
       title.length + brief.length + 2 > 2000 ||
       titles.has(title.toLowerCase())
     )
-      throw new InvalidPipelinePlan(
+      {throw new InvalidPipelinePlan(
         'Planned work needs distinct titles and briefs of at most 2,000 combined characters.'
-      );
+      );}
     titles.add(title.toLowerCase());
   }
   return parsed.data;
@@ -72,9 +72,9 @@ function stepsFrom(input: unknown, slots: number): Step[] {
 
 export class PipelinePlanner {
   constructor(
-    private db: Database,
-    private board: BoardService,
-    private forum?: PipelineForum
+    private readonly db: Database,
+    private readonly board: BoardService,
+    private readonly forum?: PipelineForum
   ) {
     db.exec(
       'CREATE TABLE IF NOT EXISTS board_pipeline_plans(run TEXT PRIMARY KEY,worker TEXT,thread TEXT,turn TEXT,document TEXT);' +
@@ -114,7 +114,7 @@ export class PipelinePlanner {
   // The Board's saved receipt for that creation then names the child.
   recoverStopped(attach: (run: string, child: Task) => void) {
     if (!this.db.query('SELECT 1 FROM board_pipeline_steps WHERE task IS NULL AND post IS NOT NULL LIMIT 1').get())
-      return;
+      {return;}
     const park = this.board.writerHandoff();
     if (!writerAvailable(park)) return;
     const native = park?.state === 'native';
@@ -169,7 +169,7 @@ export class PipelinePlanner {
     if (!step) return 'ready';
     const root = this.board.boundTask(r.task, r.channel, r.boundary);
     if (!root || task.channel !== step.post || task.recordAfter !== step.post || !task.needs.includes(r.task))
-      return 'lost';
+      {return 'lost';}
     if (this.completed(r, root)) return 'ready';
     return taskEnded(root.state) ? 'lost' : 'waiting';
   }
@@ -182,7 +182,7 @@ export class PipelinePlanner {
         if (!saved) throw new Error('Planner run is unavailable.');
         if (saved.document !== null) {
           if (!matchesFields(saved, result))
-            throw new InvalidPipelinePlan('The planner result differs from the accepted turn.');
+            {throw new InvalidPipelinePlan('The planner result differs from the accepted turn.');}
           return;
         }
         this.db
@@ -217,7 +217,7 @@ export class PipelinePlanner {
       if (s.task) {
         const child = this.board.boundTask(s.task, s.post, s.post);
         if (!child || (s.dependency===null ? !child.needs.includes(r.task) : JSON.stringify(child.needs)!==JSON.stringify(needs)))
-          throw new InvalidPipelinePlan('A generated task lost its original post or planning prerequisite.');
+          {throw new InvalidPipelinePlan('A generated task lost its original post or planning prerequisite.');}
         continue;
       }
       await authorize();
@@ -243,21 +243,21 @@ export class PipelinePlanner {
       }
       const checkDestination = async () => {
         if (!(await this.board.postAccess(r.actor, post, 'write')))
-          throw new InvalidPipelinePlan('The launcher cannot write to a generated task post.');
+          {throw new InvalidPipelinePlan('The launcher cannot write to a generated task post.');}
         await authorize();
         check();
       };
       await checkDestination();
-      const owner = 'discord:' + r.actor, command = createChild(post, needs, s);
+      const owner = 'discord:' + r.actor; const command = createChild(post, needs, s);
       const linked = this.board.inThread(post);
       if (linked && !matchesFields(linked, { recordAfter: post, owner, text: command.text, needs }))
-        throw new InvalidPipelinePlan('Another task has adopted the planned forum post.');
+        {throw new InvalidPipelinePlan('Another task has adopted the planned forum post.');}
       const child = await this.board.createTask(owner, post, command, false, checkDestination);
       this.db
         .transaction(() => {
           check();
           if (!adopted(child, post, needs) || this.board.inThread(post)?.id !== child.id)
-            throw new InvalidPipelinePlan('Generated task adoption changed.');
+            {throw new InvalidPipelinePlan('Generated task adoption changed.');}
           this.bind(r.id, s.position, child, attach);
         })
         .immediate();

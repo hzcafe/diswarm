@@ -9,7 +9,7 @@ import { checkKinds, draftBrief, releasedIds, taskKind, unavailable } from './fo
 
 export function originalPlan({ messages, task }: RecordView) {
   const opening = messages.find(m => m.id === task.adoption?.message);
-  if (!messages[0] || !draftBrief(messages[0]) || !opening) throw Error(unavailable);
+  if (!messages[0] || !draftBrief(messages[0]) || !opening) throw new Error(unavailable);
   return task.plan ?? opening.content.match(/ after <#(\d+)>/)?.[1];
 }
 
@@ -17,24 +17,24 @@ export type Audience = { origin: string; allow: (ids: string[]) => Promise<void>
 type ReadOptions = { audience?: Audience; release?: string; expected?: Plan; internal?: boolean };
 
 function memberIds(gate: RecordView, release?: string, origin?: string) {
-  if (release !== undefined && gate.task.revision !== release) throw Error('Use this plan’s release ID for --after.');
+  if (release !== undefined && gate.task.revision !== release) throw new Error('Use this plan’s release ID for --after.');
   const initial = releasedIds(gate);
   const extra = gate.task.additions ? additions(gate,initial) : undefined;
   const ids = extra?.ids ?? initial;
-  if (origin && origin !== gate.thread.id && !ids.includes(origin)) throw Error(unavailable);
+  if (origin && origin !== gate.thread.id && !ids.includes(origin)) throw new Error(unavailable);
   return { ids,extra,initial };
 }
 
 function verifyMembers(views: RecordView[], gate: RecordView, members:ReturnType<typeof memberIds>, expected?: Plan) {
   const { thread } = gate;
   const plan = thread.id;
-  if (!views.every(view => view.thread.owner_id === thread.owner_id && originalPlan(view) === plan)) throw Error(unavailable);
-  if (views.some(view => !!view.task.plan !== !!gate.task.operator)) throw Error(unavailable);
+  if (!views.every(view => view.thread.owner_id === thread.owner_id && originalPlan(view) === plan)) throw new Error(unavailable);
+  if (views.some(view => !!view.task.plan !== !!gate.task.operator)) throw new Error(unavailable);
   const initial = views.slice(0,members.initial.length);
   if (expected) verifyPublished(expected, gate, initial);
   for (const view of views.slice(initial.length)) {
     const added = members.extra?.members.get(view.thread.id);
-    if (!added) throw Error(unavailable);
+    if (!added) throw new Error(unavailable);
     verifyAddition({gate,views:initial},view,added);
   }
   return checkKinds(gate,initial);
@@ -42,10 +42,10 @@ function verifyMembers(views: RecordView[], gate: RecordView, members:ReturnType
 
 export async function readPlan(agent: ForumAgent, plan: string, trusted?: Set<string>, { audience, release, expected, internal }: ReadOptions = {}) {
   const [thread] = await agent.threads(true, plan);
-  if (!thread || (trusted && !trusted.has(thread.owner_id))) throw Error('Choose a trusted plan publisher with --from.');
+  if (!thread || (trusted && !trusted.has(thread.owner_id))) throw new Error('Choose a trusted plan publisher with --from.');
   const scope = new Set([plan]);
   const read = agent.snapshot(undefined, async id => {
-    if ((expected || internal) && !scope.has(id)) throw Error(unavailable);
+    if ((expected || internal) && !scope.has(id)) throw new Error(unavailable);
     await audience?.beforeRead(id);
   }, release !== undefined);
   const gate = await read(plan, thread);
@@ -117,8 +117,8 @@ export async function planStatus(agent: ForumAgent, plan: string) {
 export async function stopPlan(agent: ForumAgent, plan: string, release: string) {
   const gate = await agent.snapshot()(plan);
   if (gate.thread.owner_id !== agent.me || !gate.task.operator || gate.task.revision !== release)
-    throw Error('Choose your own plan with a stop operator and its release ID.');
+    {throw new Error('Choose your own plan with a stop operator and its release ID.');}
   const { stopped } = gate.task.stopped ? gate.task : await agent.change(plan, '!stop-plan', { expected:release, owner:agent.me });
-  if (!stopped) throw Error('Unconfirmed plan stop. Check the release.');
+  if (!stopped) throw new Error('Unconfirmed plan stop. Check the release.');
   return { plan, release, stopped };
 }

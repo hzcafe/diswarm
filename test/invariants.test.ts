@@ -26,7 +26,7 @@ async function host(overrides: Partial<Config> = {}) {
   const config: Config = { stateDir: dir, guildId: 'guild', channelId: 'parent', sessionForumId: 'parent', projectRoots: [dir], allowedUserIds: ['owner'],
     approverUserIds: ['owner'], autoDiscover: false, socketPath: '/unused', harnesses: { codex: { enabled: false } }, ...overrides };
   const chat: ChatPort = { createThread: async t => 'discord/' + t.id, checkThread: async () => {}, send: async () => '1', edit: async () => {} };
-  const codex = Object.assign(new EventEmitter(), { epoch: 'codex', connected: false, request: async () => { throw Error('unused'); }, respond: async () => {} }) as unknown as CodexPort;
+  const codex = Object.assign(new EventEmitter(), { epoch: 'codex', connected: false, request: async () => { throw new Error('unused'); }, respond: async () => {} }) as unknown as CodexPort;
   const store = new Store(join(dir, 'state.sqlite'));
   const bridge = new Bridge(config, codex, store, chat, () => {});
   const sdk = fakeSdk();
@@ -98,7 +98,7 @@ test('steering a Claude session declines its open permission request instead of 
 
 /** What a source module can load from each package, following its own imports of other source modules. */
 function loadedFrom(entry: string): Map<string, string> {
-  const packages = new Map<string, string>(), seen = new Set<string>(), queue = [resolve(import.meta.dir, '../src', entry)];
+  const packages = new Map<string, string>(); const seen = new Set<string>(); const queue = [resolve(import.meta.dir, '../src', entry)];
   while (queue.length) {
     const file = queue.shift()!;
     if (seen.has(file) || !existsSync(file)) continue;

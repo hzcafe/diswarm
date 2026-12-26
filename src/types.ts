@@ -53,7 +53,7 @@ export interface Item extends JsonObject {
   type: string;
   clientId?: string | null;
   command?: string | null;
-  changes?: (JsonObject & { path: string; diff?: string | null })[] | null;
+  changes?: Array<JsonObject & { path: string; diff?: string | null }> | null;
   moderation?: (JsonObject & { moderated?: boolean; display?: unknown }) | null;
 }
 export interface Turn {

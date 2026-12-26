@@ -29,7 +29,7 @@ export async function verifyForumActivity(
   const worker = (...args: string[]) =>
     boardCli(dir, [...args, '--credential-file', join(dir, 'replacement-agent.key')]).then(JSON.parse);
   const mobile = async (token?: string) => {
-    let reply: any, flags: number | undefined;
+    let reply: any; let flags: number | undefined;
     await interactActivity(
       {
         user: { id: owner },
@@ -56,8 +56,8 @@ export async function verifyForumActivity(
     if (!token) assert.equal(flags, MessageFlags.Ephemeral);
     return reply;
   };
-  const first = await mobile(),
-    link = 'https://discord.com/channels/' + discord.guild + '/' + post.id + '/';
+  const first = await mobile();
+    const link = 'https://discord.com/channels/' + discord.guild + '/' + post.id + '/';
   assert(
     first.content.includes(link + evidenceMessage) && first.content.includes('Evidence from the assigned worker.')
   );
@@ -91,7 +91,7 @@ export async function verifyForumActivity(
     assert(host.ready && host.registryReadable && host.host.waits>=1 && host.storage.databaseBytes>0 && host.storage.freeBytes>0);
     assert(member.ready && member.visibleHeldAgents===1 && !('host' in member));
     const ops=chatDevice(i=>interactOperations(i as Parameters<typeof interactOperations>[0],board,historyConfig),discord.guild,board.tasks.forum,post.id,owner);
-    const dash=await ops({command:'operations'}), service=await ops({button:dash.control('Service health')});
+    const dash=await ops({command:'operations'}); const service=await ops({button:dash.control('Service health')});
     assert.equal(dash.flags,MessageFlags.Ephemeral);
     assert(service.content.includes('Board service health** · Ready') && service.content.includes('Visible agents holding a poll · 1'));
     health={hostWaits:host.host.waits,visibleHeld:member.visibleHeldAgents,registryBytes:host.storage.databaseBytes,
@@ -138,10 +138,10 @@ export async function verifyForumActivity(
   let advanced=await worker('presence');
   assert.equal(advanced.poll.waiting,false);
   assert(advanced.poll.cursor>pending.poll.cursor);
-  let listeners, analytics;
+  let listeners; let analytics;
   if (historyConfig) {
     // Keep the real consumer polling until the daemon's regular sampler sees it.
-    const until=Date.now()+80_000, from=new Date(quiet.poll.polledAt-60_000).toISOString();
+    const until=Date.now()+80_000; const from=new Date(quiet.poll.polledAt-60_000).toISOString();
     let sampledAt:number|undefined;
     while(Date.now()<until) {
       const report=JSON.parse(await boardCli(dir,['listeners',owner,from,new Date(Date.now()+1).toISOString()]));

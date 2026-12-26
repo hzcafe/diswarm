@@ -42,7 +42,7 @@ export function queueSummary({items,counts}:Queue) {
 function entry(plan:Plan, reader:Reader, item:QueueItem, steps:Map<string,number>) {
   const {number,state,since} = item;
   const view = plan.views[number-1];
-  if (!view || item.post!==view.thread.id) throw Error('Refresh the plan.');
+  if (!view || item.post!==view.thread.id) throw new Error('Refresh the plan.');
   const title = displayText(view.thread.name,72).toWellFormed();
   const lines = ['**'+number+' · '+states[state]+'** · '+title];
   const details = taskPeople(view,steps);

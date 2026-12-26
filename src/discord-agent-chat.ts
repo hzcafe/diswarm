@@ -13,23 +13,23 @@ export async function interactAgentChat(input: PanelInput, board: BoardService |
   let ownInput = '';
   try {
     if (input.isModalSubmit() && /^dx:chat:(send|save):/.test(input.customId))
-      ownInput = (input.fields.getTextInputValue('body') ?? '').slice(0, maxChatLength);
-    const owner = input.user.id,
-      channel = input.channelId,
-      forum = board?.tasks.forum;
+      {ownInput = (input.fields.getTextInputValue('body') ?? '').slice(0, maxChatLength);}
+    const owner = input.user.id;
+      const channel = input.channelId;
+      const forum = board?.tasks.forum;
     if (!board || !channel || !forum || !input.guildId) throw new Error('This Board conversation is unavailable here.');
-    const slash = input.isChatInputCommand(),
-      custom = slash ? '' : input.customId.slice('dx:chat:'.length);
+    const slash = input.isChatInputCommand();
+      const custom = slash ? '' : input.customId.slice('dx:chat:'.length);
     const inTaskPost = threadIn(input.channel, forum);
     if (slash && channel !== forum && !inTaskPost)
-      throw new Error('Use this command in the Board forum, or open Chat with agent from your private Inbox.');
+      {throw new Error('Use this command in the Board forum, or open Chat with agent from your private Inbox.');}
     // An Inbox can open anywhere in the configured guild. The chat itself belongs to the Board forum.
     const checkLocation = async () => {
-      if (inTaskPost && !(await board.postAccess(owner, channel, 'read'))) throw Error('This Board conversation is unavailable here.');
+      if (inTaskPost && !(await board.postAccess(owner, channel, 'read'))) throw new Error('This Board conversation is unavailable here.');
     };
     const [action = '', key = ''] = custom.split(':');
-    const controls = board.browser,
-      actor = 'discord:' + owner;
+    const controls = board.browser;
+      const actor = 'discord:' + owner;
     const load = () => controls.load(actor, channel, key, 'Open the conversation again.', 'chat');
     const form = chatForms.get(action);
     if (form && input.isButton()) {
@@ -45,9 +45,9 @@ export async function interactAgentChat(input: PanelInput, board: BoardService |
     await deferPanel(input, action === 'open' || action === 'activity');
     await checkLocation();
     const base = { allowedMentions: { parse: [] }, embeds: [] };
-    let agent = slash ? input.options.getString('agent') : null,
-      before: number | undefined,
-      generation: number | undefined;
+    let agent = slash ? input.options.getString('agent') : null;
+      let before: number | undefined;
+      let generation: number | undefined;
     if (action === 'choose' && input.isStringSelectMenu()) agent = input.values[0]!;
     else if (action === 'open' && input.isButton()) agent = key;
     else if (!['', 'list', 'unread', 'activity'].includes(action)) {
@@ -61,7 +61,7 @@ export async function interactAgentChat(input: PanelInput, board: BoardService |
         generation = panel.generation;
       } else if (action === 'read') await board.chats.mark({ member: owner }, agent, panel.generation, panel.shown);
       else if (action === 'enable' || action === 'disable')
-        await board.chats.toggle(owner, agent, panel.generation, action === 'enable', input.id);
+        {await board.chats.toggle(owner, agent, panel.generation, action === 'enable', input.id);}
       else if ((action === 'save' || action === 'send') && input.isModalSubmit()) {
         const body = input.fields.getTextInputValue('body');
         if (action === 'save') await board.chats.draft(owner, agent, panel.generation, panel.draftVersion, body);
@@ -72,24 +72,24 @@ export async function interactAgentChat(input: PanelInput, board: BoardService |
       } else if (action !== 'refresh') throw new Error('Open the conversation again.');
     }
     if (!agent) {
-      const after = action === 'activity' ? 0 : Number(key),
-        unreadOnly = action === 'unread' || (action === 'activity' && key === 'unread'),
-        list = await board.chats.list(owner, after, unreadOnly);
+      const after = action === 'activity' ? 0 : Number(key);
+        const unreadOnly = action === 'unread' || (action === 'activity' && key === 'unread');
+        const list = await board.chats.list(owner, after, unreadOnly);
       const components: ControlRows = [];
       if (list.items.length)
-        components.push(selectRow('dx:chat:choose', 'Choose your agent', list.items.map(a => ({
+        {components.push(selectRow('dx:chat:choose', 'Choose your agent', list.items.map(a => ({
           label: a.name,
           description: a.agent + ' · ' + (a.unread ? a.unread + ' unread' : a.enabled ? 'Chat enabled' : 'Chat off'),
           value: a.agent
-        }))));
+        }))));}
       const nav = actionRow(
         button(unreadOnly ? 'All agents' : after ? 'First page' : 'Refresh', 'list:0')
       );
       if (list.next !== null) nav.addComponents(button('More agents', (unreadOnly ? 'unread:' : 'list:') + list.next));
-      if(board.directMessages && (channel===forum || inTaskPost)) nav.addComponents(discordButton(
+      if(board.directMessages && (channel===forum || inTaskPost)) {nav.addComponents(discordButton(
         'dx:dm:list:'+controls.save(actor,channel,{kind:'dm'}),
         'Board DMs'
-      ));
+      ));}
       components.push(nav);
       const heading = unreadOnly ? '**Unread agent chats**' : '**My agent chats**';
       const empty = unreadOnly ? 'No unread agent chats.' : 'No enrolled agents on this page.';
@@ -118,10 +118,10 @@ export async function interactAgentChat(input: PanelInput, board: BoardService |
       ? actionRow(button('Write a message', 'write:' + token), button('Turn off agent access', 'disable:' + token))
       : actionRow(button(page.generation ? 'Restore agent access' : 'Enable chat', 'enable:' + token));
     actions.addComponents(button(page.hasDraft ? 'Edit saved draft' : 'Save a draft', 'draft:' + token));
-    if(board.directMessages && (channel===forum || inTaskPost)) actions.addComponents(discordButton(
+    if(board.directMessages && (channel===forum || inTaskPost)) {actions.addComponents(discordButton(
       'dx:dm:settings:'+controls.save(actor,channel,{kind:'dm',agent}),
       'Peer messaging settings'
-    ));
+    ));}
     const policy = page.enabled ? 'Readers on this Board are you and this agent.'
       : page.generation ? 'Agent access is off. Restoring access shares this conversation’s history with this agent.'
       : 'Enable this conversation to exchange private messages with this agent.';

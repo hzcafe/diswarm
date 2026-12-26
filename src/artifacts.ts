@@ -26,7 +26,7 @@ export function retainBoardFile(
 ) {
   const expires = at + limits.retentionDays * 86_400_000;
   if (!store.saveArtifact(id, delivery, JSON.stringify({ name: file.name }), file.hash, file.data, limits.cacheBytes, expires))
-    throw new BoardEvidenceFull('Board evidence storage is full');
+    {throw new BoardEvidenceFull('Board evidence storage is full');}
 }
 
 export async function readSharedFile(path: string, roots: string[], limit: number, extensions = artifactExtensions): Promise<{ result: { path: string; artifact: Artifact }; bytes: Buffer }> {
@@ -65,7 +65,7 @@ export async function readSharedFile(path: string, roots: string[], limit: numbe
 
 /** Snapshots live in SQLite, independently of the source file and Discord attachment URLs. */
 export class Artifacts {
-  constructor(private store: Store, private options: ArtifactConfig = defaultArtifacts) {}
+  constructor(private readonly store: Store, private readonly options: ArtifactConfig = defaultArtifacts) {}
 
   async prepare(deliveryKey: string, delivery: Delivery): Promise<Delivery> {
     const request = delivery.artifactRequest;

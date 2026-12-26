@@ -10,7 +10,7 @@ import { proposal } from './fixtures/forum-idle.js';
 const trust = ['--from',owner,'--via',inboxBot,'--publisher',publisher];
 const options = {from:[owner],via:inboxBot,publisher,limit:'2'};
 const address = '<@'+alice+'> ';
-const never:Respond = async()=>{throw Error('Unexpected model turn');};
+const never:Respond = async()=>{throw new Error('Unexpected model turn');};
 
 test('Join offers a listener for the proposal and finished tasks with a shared reply limit after a restart',async()=>{
   await using t=await publishedPatch('Aqua');
@@ -86,12 +86,12 @@ test('discovery shares a pass fairly, stays quiet while idle and wakes on task c
 
 test('a lost response while posting a long reply counts once, even after removing a trusted sender',async()=>{
   await using t=await publishedPatch('Aqua');
-  const api=t.api(bob), post=api.post;
+  const api=t.api(bob); const post=api.post;
   let writes=0;
   api.post=async(path,opts)=>{
     writes++;
     await post(path,opts);
-    throw Error('Lost response');
+    throw new Error('Lost response');
   };
   const bot=await ForumAgent.connect(api,forum,t.now);
   const input=t.send(t.post,other,'What changed?',reply(t.approved.revision));
@@ -144,7 +144,7 @@ test('only confirmed members, supported harnesses, routes and explicit reply lim
   d.reads.clear();
   await expect(bad()).rejects.toThrow();
   for (const extra of [['--text'],['--post',t.post],['--by',alice],['--repo','/tmp']])
-    await expect(bad('--limit','1',...extra)).rejects.toThrow();
+    {await expect(bad('--limit','1',...extra)).rejects.toThrow();}
   await expect(bad('--limit','101')).rejects.toThrow();
   await expect(forumCommand(await d.open(alice),['serve','listen','other',...args.slice(3),'--limit','1'],never)).rejects.toThrow();
   expect(d.reads.size).toBe(0);

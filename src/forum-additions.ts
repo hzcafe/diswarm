@@ -16,7 +16,7 @@ export const briefLimit = 1050;
 export const taskLimit = 500;
 
 function checkText(text:string) {
-  if (!text || text.trim()!==text || text.length>briefLimit || text.includes('\u0000')) throw Error(invalid);
+  if (!text || text.trim()!==text || text.length>briefLimit || text.includes('\u0000')) throw new Error(invalid);
 }
 
 export function declineReceipt(pending:Pending) {
@@ -26,9 +26,9 @@ export function declineReceipt(pending:Pending) {
 export function additionBody({ thread,task }:Gate, ids:string[], after:string, draft:FollowUp) {
   const { text,kind,needs,assignee } = draft;
   checkText(text);
-  if (!canAssign(task.team,assignee)) throw Error(invalid);
+  if (!canAssign(task.team,assignee)) throw new Error(invalid);
   if (ids.length>=taskLimit ||
-      needs.length>20 || new Set(needs).size!==needs.length || needs.some(id=>!ids.includes(id))) throw Error(invalid);
+      needs.length>20 || new Set(needs).size!==needs.length || needs.some(id=>!ids.includes(id))) throw new Error(invalid);
   const forBot = assignee ? ' for <@'+discordId(assignee)+'>' : '';
   const dependencies = needs.length ? ' after '+needs.map(id=>'<#'+id+'>').join(' ') : '';
   const header = '!plan-add <@'+discordId(task.operator)+'> · '+kind+forBot+dependencies;
@@ -39,11 +39,11 @@ export function additionBody({ thread,task }:Gate, ids:string[], after:string, d
 function parse(gate:Gate, message:ForumMessage, ids:string[], after:string) {
   const [header,...lines] = message.content.split('\n');
   const parts = /^!plan-add <@\d+> · (code|text)(?: for <@(\d+)>)?(?: after (.+))?$/.exec(header ?? '');
-  if (!parts || parts[1]!=='code' && parts[1]!=='text') throw Error(invalid);
+  if (!parts || parts[1]!=='code' && parts[1]!=='text') throw new Error(invalid);
   const needs = parts[3]?.split(' ').map(part=>discordId(part.slice(2,-1))) ?? [];
   const draft:FollowUp = { text:lines.slice(0,-1).join('\n'), kind:parts[1], needs, assignee:parts[2] };
   const { content,digest } = additionBody(gate,ids,after,draft);
-  if (message.content!==content) throw Error(invalid);
+  if (message.content!==content) throw new Error(invalid);
   return { ...draft,id:message.id,after,digest };
 }
 
@@ -53,10 +53,10 @@ export function additionReceipt(pending:Pending, post:string, opening:string, ve
 
 function acknowledged(message:ForumMessage, request:Pending, ids:string[]) {
   const parts = /^\*\*Task added\*\* · <#(\d+)>\n-# Request [a-f0-9]{64} · opening (\d+) · ([a-f0-9]{64})$/.exec(message.content);
-  const post = discordId(parts?.[1]), opening = discordId(parts?.[2]);
+  const post = discordId(parts?.[1]); const opening = discordId(parts?.[2]);
   const version = parts?.[3];
   if (!version || ids.includes(post) || compareIds(post,request.id)<=0 || compareIds(opening,post)<=0 ||
-      compareIds(message.id,opening)<=0 || message.content!==additionReceipt(request,post,opening,version)) throw Error(invalid);
+      compareIds(message.id,opening)<=0 || message.content!==additionReceipt(request,post,opening,version)) throw new Error(invalid);
   return { post,opening,version };
 }
 
@@ -78,13 +78,13 @@ function action(message:ForumMessage, gate:Gate, after:string) {
 }
 
 function accept(message:ForumMessage, gate:Gate, pending?:Pending) {
-  if (!pending || !clean(message) || !references(message,gate.thread,pending.id)) throw Error(invalid);
+  if (!pending || !clean(message) || !references(message,gate.thread,pending.id)) throw new Error(invalid);
   return pending;
 }
 
 export function additions(gate:Gate, initial:string[]) {
   const ids = [...initial];
-  const members = new Map<string,Added>(), requests = new Map<string,Pending>();
+  const members = new Map<string,Added>(); const requests = new Map<string,Pending>();
   let pending:Pending|undefined;
   let after = gate.task.revision;
   let rejection:string|undefined;
@@ -105,7 +105,7 @@ export function additions(gate:Gate, initial:string[]) {
       members.set(post,{ request,receipt:after,opening,version });
       rejection = undefined;
     } else {
-      if (message.content!==declineReceipt(request)) throw Error(invalid);
+      if (message.content!==declineReceipt(request)) throw new Error(invalid);
       rejection = message.id;
     }
     pending = undefined;

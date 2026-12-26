@@ -14,7 +14,7 @@ export async function interactPlan(interaction: ChatInputCommandInteraction | Bu
   const actor = 'discord:' + interaction.user.id;
   try {
     if (!board || channel?.guildId !== guild)
-      throw new Error('Use a post in the configured task forum');
+      {throw new Error('Use a post in the configured task forum');}
     const parent = channel.parent ?? await channel.client.channels.fetch(channel.parentId!);
     if (parent?.type !== ChannelType.GuildForum || parent.guildId !== guild) throw new Error('The configured forum is unavailable');
     const task = board.tasks.inThread(channel.id);
@@ -98,7 +98,7 @@ https://discord.com/channels/${guild}/${current.channel}` : '') +
       return;
     }
     if (!interaction.isModalSubmit() || action !== 'needs' || key !== task.id || boundary !== task.recordAfter || !/^\d+$/.test(revision ?? ''))
-      throw new Error('This task control is out of date');
+      {throw new Error('This task control is out of date');}
     await interaction.deferReply(privateReply);
     await checkAccess('write');
     const needs = interaction.fields.getTextInputValue('needs').trim().split(/\s+/).filter(Boolean);

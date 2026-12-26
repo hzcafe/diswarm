@@ -20,12 +20,12 @@ export async function interactNotes(input: PanelInput, board: BoardService | und
   try {
     const thread = threadIn(input.channel, forum);
     if (!board?.notes || !thread)
-      throw new Error('Open an adopted task post with notes enabled.');
-    const member = input.user.id,
-      channel = thread.id;
+      {throw new Error('Open an adopted task post with notes enabled.');}
+    const member = input.user.id;
+      const channel = thread.id;
     const [, , action = 'read', boundary, position] = input.isChatInputCommand() ? [] : input.customId.split(':');
-    const notes = board.notes,
-      access = notes.member(member, channel, boundary);
+    const notes = board.notes;
+      const access = notes.member(member, channel, boundary);
     const id = (name: string, arg = '') => ['dx', 'notes', name, access.boundary, arg].join(':');
     const button = (name: string, label: string, arg = '', primary = false) =>
       discordButton(id(name, arg), label, primary ? ButtonStyle.Primary : ButtonStyle.Secondary);
@@ -44,7 +44,7 @@ export async function interactNotes(input: PanelInput, board: BoardService | und
       if (action === 'edit') {
         const note = await notes.read(access, version);
         if (note.body.length > 4000)
-          throw new Error('Use Upload Markdown to replace a document over 4,000 characters.');
+          {throw new Error('Use Upload Markdown to replace a document over 4,000 characters.');}
         const text = modalText('body', 4000, TextInputStyle.Paragraph, false);
         if (note.body) text.setValue(note.body);
         modal.addLabelComponents(new LabelBuilder().setLabel('Shared Markdown').setTextInputComponent(text));
@@ -76,13 +76,13 @@ export async function interactNotes(input: PanelInput, board: BoardService | und
     if (action === 'history') {
       const token = position && board.browser.load(member, channel, position);
       if (token && (token.kind !== 'noteHistory' || token.boundary !== access.boundary))
-        throw new Error('Open the note history again.');
+        {throw new Error('Open the note history again.');}
       const page = await notes.history(access, token ? token.before : undefined);
       const actions = [button('read', 'Current notes')];
       if (page.older)
-        actions.push(
+        {actions.push(
           button('history', 'Older versions', board.browser.noteHistory(member, channel, access.boundary, page.older))
-        );
+        );}
       const options = page.versions.map(saved => ({
         label: 'Version ' + saved.version,
         description: compact(saved.author + ' · ' + saved.bytes + ' bytes', 100),

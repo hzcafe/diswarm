@@ -11,9 +11,9 @@ import { verifyForumRecipientPicker } from '../scripts/swarm-recipient-picker-fi
 
 const opts = { boardSpaces: true, boardOperatorUserIds: [alice], allowedUserIds: [alice, bob] };
 test('picker delivery, departed agent, replay, file and original private search survive restart', async () => {
-  const f = fixture(async (kind, id) => (kind === 'actor' ? [id === bob ? 'Bob' : 'Alice'] : []), opts),
-    name = 'release',
-    owner = { member: alice };
+  const f = fixture(async (kind, id) => (kind === 'actor' ? [id === bob ? 'Bob' : 'Alice'] : []), opts);
+    const name = 'release';
+    const owner = { member: alice };
   try {
     const task = f.root('Picker', '81');
     await f.board.spaces!.create(owner, name);
@@ -44,18 +44,18 @@ test('picker delivery, departed agent, replay, file and original private search 
   }
 }, 30000);
 
-const owner = { member: alice },
-  carol = '333333333333333333';
+const owner = { member: alice };
+  const carol = '333333333333333333';
 test('search resolves a readable nonparticipant by display name or handle while selection binds its immutable actor', async () => {
   const aliases = new Map([
     [bob, ['Lumi', 'silver']],
     [carol, ['Other', 'green']]
   ]);
   const f = fixture(async (_, id) => aliases.get(id) ?? [], { ...opts, allowedUserIds: [alice, bob, carol] });
-  const b = () => f.board.spaces!,
-    name = 'people',
-    path = 'reviews',
-    target = 'discord:' + bob;
+  const b = () => f.board.spaces!;
+    const name = 'people';
+    const path = 'reviews';
+    const target = 'discord:' + bob;
   try {
     await b().create(owner, name);
     await b().channel(owner, name, path, true, 'channel');
@@ -90,18 +90,18 @@ test('autocomplete uses the same eligible recipients as the app, checks both the
     if (id === bob && hide) f.access(async (who) => who !== bob);
     return [id === bob ? 'Design lead' : 'Owner'];
   }, opts);
-  const b = f.board.spaces!,
-    name = 'autocomplete',
-    path = 'work';
+  const b = f.board.spaces!;
+    const name = 'autocomplete';
+    const path = 'work';
   try {
     await b.create(owner, name);
     await b.channel(owner, name, path, true, 'room');
     await b.grant(owner, name, path, 'discord:' + bob, 'reader', 'read');
-    const local = { ...config, ...opts },
-      phone = chatDevice((i) => interactSpaces(i, f.board, local), local.guildId, local.boardForumId!, '81', alice);
+    const local = { ...config, ...opts };
+      const phone = chatDevice((i) => interactSpaces(i, f.board, local), local.guildId, local.boardForumId!, '81', alice);
     const adapter = new DiscordAdapter(local, f.store, f.board);
     const suggestions = async (user = alice, channel = '81', parent = local.boardForumId, search = 'design') => {
-      let choices: { name: string; value: string }[] | undefined;
+      let choices: Array<{ name: string; value: string }> | undefined;
       await (adapter as any).interact({
         isAutocomplete: () => true,
         commandName: 'diswarm',
@@ -141,10 +141,10 @@ test('autocomplete uses the same eligible recipients as the app, checks both the
 });
 
 test('owned agents lead, groups remain available and the next page is bound to reader, search and channel', async () => {
-  const f = fixture(undefined, opts),
-    b = () => f.board.spaces!,
-    name = 'ranks',
-    path = 'review';
+  const f = fixture(undefined, opts);
+    const b = () => f.board.spaces!;
+    const name = 'ranks';
+    const path = 'review';
   try {
     await b().create(owner, name);
     await b().channel(owner, name, path, true, 'review');
@@ -185,11 +185,11 @@ test('owned agents lead, groups remain available and the next page is bound to r
 }, 30000);
 
 test('a posting rule that strips the selected mention aborts publication and a retry can succeed once the rule is removed', async () => {
-  const f = fixture(undefined, opts),
-    b = f.board.spaces!,
-    name = 'rules',
-    path = 'work',
-    target = 'discord:' + bob;
+  const f = fixture(undefined, opts);
+    const b = f.board.spaces!;
+    const name = 'rules';
+    const path = 'work';
+    const target = 'discord:' + bob;
   try {
     await b.create(owner, name);
     await b.channel(owner, name, path, false, 'room');
@@ -209,10 +209,10 @@ test('a posting rule that strips the selected mention aborts publication and a r
 });
 
 test('the live interaction proves only the invoking member’s read permission and expires with autocomplete', async () => {
-  const f = fixture(async (_, id) => [id === bob ? 'Studio' : 'Owner'], opts),
-    b = f.board.spaces!,
-    name = 'proof',
-    path = 'private';
+  const f = fixture(async (_, id) => [id === bob ? 'Studio' : 'Owner'], opts);
+    const b = f.board.spaces!;
+    const name = 'proof';
+    const path = 'private';
   try {
     await b.create(owner, name);
     await b.channel(owner, name, path, true, 'create');
@@ -221,8 +221,8 @@ test('the live interaction proves only the invoking member’s read permission a
     const target = 'agent:' + agent;
     await b.grant(owner, name, path, target, 'reader', 'show-own');
     await b.memberChange(owner, name, path, target, true, { expected: 0, request: 'join' });
-    let senderChecks = 0,
-      peerChecks = 0;
+    let senderChecks = 0;
+      let peerChecks = 0;
     f.access(async (who) => {
       if (who === alice) {
         senderChecks++;
@@ -231,11 +231,11 @@ test('the live interaction proves only the invoking member’s read permission a
       peerChecks++;
       return false;
     });
-    const local = { ...config, ...opts },
-      adapter = new DiscordAdapter(local, f.store, f.board);
+    const local = { ...config, ...opts };
+      const adapter = new DiscordAdapter(local, f.store, f.board);
     let replies = 0;
     const choices = async (member: boolean, app: boolean, type: number = ChannelType.PublicThread, createdTimestamp = Date.now()) => {
-      let result: { value: string }[] = [];
+      let result: Array<{ value: string }> = [];
       await (adapter as any).interact({
         commandName: 'diswarm',
         isAutocomplete: () => true,

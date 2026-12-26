@@ -6,7 +6,7 @@ export async function temporaryDirectory(prefix: string) {
   return {
     path,
     async publish(destination: string) {
-      if (!owned) throw Error('This temporary directory has already been released.');
+      if (!owned) throw new Error('This temporary directory has already been released.');
       owned = false;
       try {
         await rename(path, destination);

@@ -7,11 +7,11 @@ import { openBoardConnection } from '../src/board-connect.js';
 
 test('Discord and the worker CLI keep the exact parent, canonical root, participants and cursor after restart', async () => {
   const f = fixture(undefined, { boardSpaces: true, boardOperatorUserIds: [alice], allowedUserIds: [alice, bob] });
-  const phone = profilePhone(() => f.board, config, '81', alice),
-    owner = { member: alice };
-  const name = 'project',
-    path = 'work',
-    key = join(f.dir, 'worker.key');
+  const phone = profilePhone(() => f.board, config, '81', alice);
+    const owner = { member: alice };
+  const name = 'project';
+    const path = 'work';
+    const key = join(f.dir, 'worker.key');
   const run = credentialCommands(f.run, key, 'space');
   try {
     const agent = (await f.run('pair', alice, 'Reviewer', '--credential-file', key)).agent;

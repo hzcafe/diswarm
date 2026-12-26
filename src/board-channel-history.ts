@@ -32,7 +32,7 @@ type Imported = {
   attachments: HistoryFile[];
   blocks: [];
   schedule: null;
-  reactions: { author: string; emoji: string; createdAt: number }[];
+  reactions: Array<{ author: string; emoji: string; createdAt: number }>;
 };
 const historical = (id: number | null) => (id === null ? null : 'h' + id);
 const archiveAuthor = (p: Person) => p.external_id + ' (imported)';
@@ -41,9 +41,9 @@ const summaryColumns = "id, json_extract(item,'$.author') author, json_extract(i
 const overview = ({ id, author, text, replyTo }: Summary) => ({ id, author, text, replyTo, deleted: false });
 export class BoardChannelHistory {
   constructor(
-    private store: Store,
-    private dir: string,
-    private forum: string
+    private readonly store: Store,
+    private readonly dir: string,
+    private readonly forum: string
   ) {
     store.db.exec(`CREATE TABLE IF NOT EXISTS board_channel_imports(
       space TEXT NOT NULL,channel TEXT NOT NULL,digest TEXT NOT NULL,operator TEXT NOT NULL,
@@ -64,13 +64,13 @@ export class BoardChannelHistory {
       // Older imports keep this same identity in their digest-verified manifest.
       const origin: Source = row.source ? JSON.parse(row.source) :
         (await readBundleManifest(this.dir,this.forum,row.digest)).source;
-      if (!row.source) this.store.db.query(
+      if (!row.source) {this.store.db.query(
         'UPDATE board_channel_imports SET source=? WHERE space=? AND channel=? AND digest=? AND source IS NULL'
-      ).run(JSON.stringify(origin),space,row.channel,row.digest);
+      ).run(JSON.stringify(origin),space,row.channel,row.digest);}
       if (origin.board_id === source.board_id && origin.board_url.replace(/\/$/, '') === source.board_url.replace(/\/$/, ''))
-        names.set(row.channel, origin.channel_name.toLowerCase());
+        {names.set(row.channel, origin.channel_name.toLowerCase());}
     }
-    const paths = [...names.keys()], visible = JSON.stringify(paths);
+    const paths = [...names.keys()]; const visible = JSON.stringify(paths);
     const matches = this.store.db.query<{ channel: string }, [string, string, string]>(
       'SELECT channel FROM board_channel_history WHERE space=? AND channel IN (SELECT value FROM json_each(?)) AND id=?'
     );
@@ -136,7 +136,7 @@ export class BoardChannelHistory {
   page(space: string, path: string, after: number | null, limit: number, search?: string) {
     const match = search === undefined ? '' : " AND instr(lower(json_extract(item,'$.text')),lower(?))>0";
     const order = after === null ? 'DESC' : 'ASC';
-    const rows = this.store.db.query<Summary & { pos: number }, (string | number)[]>(
+    const rows = this.store.db.query<Summary & { pos: number }, Array<string | number>>(
       `SELECT pos, ${summaryColumns} FROM board_channel_history WHERE space=? AND channel=? AND pos>?${match} ORDER BY pos ${order} LIMIT ?`
     ).all(space, path, after ?? 0, ...(search === undefined ? [] : [search]), limit);
     if (after === null) rows.reverse();
@@ -192,7 +192,7 @@ export class BoardChannelHistory {
 
   private file(space: string, path: string, messageId: string, fileId: string) {
     const file = this.message(space, path, messageId)?.attachments.find((x) => x.id === fileId);
-    if (!file) throw Error('This Board file is unavailable.');
+    if (!file) throw new Error('This Board file is unavailable.');
     const receipt = this.receipt(space, path)!;
     return { ...file, source: join(bundleDirectory(this.dir, this.forum, receipt.digest), file.sha256) };
   }
@@ -209,10 +209,10 @@ export class BoardChannelHistory {
   }
   async download(space: string, path: string, messageId: string, fileId: string, limit: number) {
     const file = this.file(space, path, messageId, fileId);
-    if (file.size > limit) throw Error('This file exceeds the attachment limit.');
+    if (file.size > limit) throw new Error('This file exceeds the attachment limit.');
     const bytes = await readFile(file.source);
     if (bytes.length !== file.size || sha256Hex(bytes) !== file.sha256)
-      throw Error('The stored file differs from its verified history receipt.');
+      {throw new Error('The stored file differs from its verified history receipt.');}
     return { name: file.name, bytes };
   }
 }

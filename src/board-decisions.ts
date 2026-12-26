@@ -19,7 +19,7 @@ interface Grant { grantId: string; owner: string; agent: string; name: string; t
 interface Answer { text: string; entry: number; destination?:'chat' }
 export const inboxFilters = ['open', 'unread', 'archived'] as const;
 export const inboxSorts = ['manual', 'latest', 'channel', 'agent'] as const;
-const order = z.enum(inboxSorts), direction = z.enum(['asc', 'desc']), index = z.int().nonnegative();
+const order = z.enum(inboxSorts); const direction = z.enum(['asc', 'desc']); const index = z.int().nonnegative();
 const inboxLocation = z.object({ filter: z.enum(inboxFilters), sort: order, direction, page: index, afterId: index.optional() });
 export type InboxLocation = z.output<typeof inboxLocation>;
 export const defaultInbox: InboxLocation = { filter: 'open', sort: 'manual', direction: 'asc', page: 0 };
@@ -30,11 +30,11 @@ const inboxPages = {
   search: z.tuple([z.string().trim().toLowerCase().min(1).max(200).transform(query => ({ filter: 'all' as const, query })), ...pageOptions])
 };
 const decimal = z.string().regex(/^\d+$/).transform(Number);
-const itemId = decimal.pipe(z.int().positive()), offset = decimal.pipe(index);
+const itemId = decimal.pipe(z.int().positive()); const offset = decimal.pipe(index);
 const numberError = 'Use a valid Inbox item, page or version number.';
 const itemUsage = 'Workers can list, search, get, move, close, restore or download evidence from authorized Inbox questions. Only the owner can answer or mark them read.';
 const itemRoute = commandRoute<{ token: string; owner: string; id: number; request: string }>(itemUsage);
-const text = z.string(), triple = z.tuple([text, text, text]);
+const text = z.string(); const triple = z.tuple([text, text, text]);
 export const inboxPageSize = 10;
 export class DecisionUnavailable extends Error { }
 export class StaleDecision extends Error { }
@@ -65,7 +65,7 @@ const items = joined + ` JOIN board_decisions d ON d.grantId=g.grantId AND NOT E
 export class BoardDecisions {
   readonly notices: BoardNotices;
   credentialChanged?: (agent: string) => void;
-  constructor(private store: Store, private board: BoardService, private postAccess: DecisionAccess, private flush: () => void, sendNotice?: InboxNoticeSender) {
+  constructor(private readonly store: Store, private readonly board: BoardService, private readonly postAccess: DecisionAccess, private readonly flush: () => void, sendNotice?: InboxNoticeSender) {
     this.notices = new BoardNotices(store, board.tasks.forum, async (owner, id) => {
       try {
         const row = await this.allowedRow(owner,id,'read');
@@ -122,14 +122,14 @@ export class BoardDecisions {
     const digest = this.board.agentAccess.credentialDigest(token);
     return this.store.db.transaction(() => {
       if (this.retired(digest) || this.store.db.query('SELECT 1 FROM board_agent_rotations WHERE forum=? AND newDigest=? AND applied IS NULL').get(this.forum, digest))
-        throw new Error('This credential cannot be used for enrollment.');
+        {throw new Error('This credential cannot be used for enrollment.');}
       const prior=this.store.db.query<{agent:string;owner:string;name:string},string[]>('SELECT agent,owner,name FROM board_agents WHERE forum=? AND digest=?').get(this.forum,digest);
       if(prior){
         if (!this.board.agentAccess.canManageKey(prior.agent)) throw unavailable();
         if(prior.owner!==owner || prior.name!==name)throw new Error('That credential already belongs to another enrollment.');
         return prior;
       }
-      if (existingOnly) throw Error('New workers need an owner-approved enrollment invitation.');
+      if (existingOnly) throw new Error('New workers need an owner-approved enrollment invitation.');
       if (this.store.db.query(`SELECT 1 FROM board_agent_access s JOIN board_agents a ON a.forum=s.forum AND a.agent=s.agent
           WHERE s.forum=? AND s.suspended=1 AND a.owner=? AND a.name=? COLLATE NOCASE`).get(this.forum,owner,name)) throw unavailable();
       const agent=randomUUID();
@@ -151,9 +151,9 @@ export class BoardDecisions {
         'SELECT agent,requestId,expires,applied,baseDigest FROM board_agent_rotations WHERE forum=? AND newDigest=?').get(this.forum, digest);
       if (existing && existing.agent !== agent) throw unavailable();
       if (existing && (existing.applied || (existing.expires > Date.now() && identity.digest === existing.baseDigest)))
-        return { agent, request: existing.requestId, applied: Boolean(existing.applied) };
+        {return { agent, request: existing.requestId, applied: Boolean(existing.applied) };}
       if (this.store.db.query('SELECT 1 FROM board_agents WHERE forum=? AND digest=?').get(this.forum, digest))
-        throw new Error('Prepare a separate private file for the replacement credential.');
+        {throw new Error('Prepare a separate private file for the replacement credential.');}
       const request = randomUUID();
       this.store.db.query(`INSERT INTO board_agent_rotations VALUES (?,?,?,?,?,?,NULL) ON CONFLICT(forum,newDigest)
         DO UPDATE SET requestId=excluded.requestId,baseDigest=excluded.baseDigest,expires=excluded.expires`)
@@ -232,8 +232,8 @@ export class BoardDecisions {
     return { enabled: !!enabled, token };
   }
   async confirmDelegation(owner: string, channel: string, token: string) {
-    const actor = 'discord:' + owner,
-      panel = this.board.browser.load(actor, channel, token);
+    const actor = 'discord:' + owner;
+      const panel = this.board.browser.load(actor, channel, token);
     if (panel.kind !== 'inboxDelegate' || !(await this.permitted(owner, channel, 'write'))) throw unavailable();
     return this.store.db
       .transaction(() => {
@@ -391,8 +391,8 @@ export class BoardDecisions {
       const { sources, description, blocks } = content!;
       if (!title.trim() || title.length > 360 || choices.length > 20 || choices.some(s => !s.trim() || s.length > 100) ||
         new Set(choices).size !== choices.length || sources.some(ref => !this.evidence(typeof ref === 'number' ? grant : grants.get(ref.task)!, typeof ref === 'number' ? ref : ref.seq)))
-        throw new Error('Supply a question (up to 360 characters), up to 20 distinct choices and recorded evidence entries visible to the agent and owner.');
-      const options = JSON.stringify(choices), refs = JSON.stringify(sources), ordered = JSON.stringify(blocks);
+        {throw new Error('Supply a question (up to 360 characters), up to 20 distinct choices and recorded evidence entries visible to the agent and owner.');}
+      const options = JSON.stringify(choices); const refs = JSON.stringify(sources); const ordered = JSON.stringify(blocks);
       const bind = (id:number) => {
         this.store.db.query('DELETE FROM board_decision_audiences WHERE item=?').run(id);
         const insert = this.store.db.query('INSERT INTO board_decision_audiences(item,grantId,channel) VALUES(?,?,?)');
@@ -453,7 +453,7 @@ export class BoardDecisions {
     return this.store.db.transaction(() => {
       const count = this.store.db.query<{ count: number }, [...typeof params, string, string]>('SELECT COUNT(*) AS count ' + visible).get(...params, acl, acl)!.count;
       const { index, pages, start } = pageBounds(count, inboxPageSize, page);
-      const records = this.store.db.query<{ id: number; title: string; seen: number }, (string | number)[]>(
+      const records = this.store.db.query<{ id: number; title: string; seen: number }, Array<string | number>>(
         'SELECT d.id,d.title,d.seen ' + visible + ' ORDER BY ' + order + ' LIMIT ? OFFSET ?').all(...params, acl, acl, ...(sort === 'channel' ? [acl] : []), inboxPageSize, start);
       return { items: records, count, location: { ...location, page: index }, pages, orderVersion: this.orderVersion(owner) };
     })();
@@ -461,14 +461,14 @@ export class BoardDecisions {
   // A link is scoped to one post incarnation. Sharing the owner's Discord identity grants no sibling access.
   private workerScope(token: string, id: number) {
     if (this.board.transferred()) throw unavailable();
-    const reader = this.agentEnrollment(token),
-      row = this.row(reader.owner, id);
+    const reader = this.agentEnrollment(token);
+      const row = this.row(reader.owner, id);
     const own = reader.agent === row.agent;
     const tasks = new Set([row.task]);
     for (const ref of JSON.parse(row.sources) as DecisionReference[]) if (typeof ref !== 'number') tasks.add(ref.task);
     const grants = [...tasks].map((task) => {
-      const source = this.grant(row.agent, task),
-        linked = this.grant(reader.agent, task);
+      const source = this.grant(row.agent, task);
+        const linked = this.grant(reader.agent, task);
       if (source.channel !== linked.channel || source.boundary !== linked.boundary) throw unavailable();
       return { task, channel: source.channel, source: source.grantId, reader: linked.grantId };
     });
@@ -531,8 +531,8 @@ export class BoardDecisions {
   ) {
     const reader = this.board.agentAccess.enrollment(token, 'worker');
     if (!reader || this.board.transferred()) throw unavailable();
-    const { owner, agent } = reader,
-      orderVersion = this.orderVersion(owner);
+    const { owner, agent } = reader;
+      const orderVersion = this.orderVersion(owner);
     const ids = this.store.db
       .query<{ id: number }, string[]>(
         `SELECT d.id ${items} WHERE g.forum=? AND a.owner=?
@@ -553,8 +553,8 @@ export class BoardDecisions {
     }
     return this.store.db.transaction(() => {
       if (this.board.agentAccess.enrollment(token, 'worker')?.accessVersion !== reader.accessVersion || this.board.transferred())
-        throw unavailable();
-      if (this.orderVersion(owner) !== orderVersion) throw Error('The Inbox order changed. Reload this page.');
+        {throw unavailable();}
+      if (this.orderVersion(owner) !== orderVersion) throw new Error('The Inbox order changed. Reload this page.');
       const matches = [];
       for (const item of visible) {
         try {
@@ -564,7 +564,7 @@ export class BoardDecisions {
             (filter === 'unread' && (v.seen || v.state !== 'open')) ||
             (filter === 'archived' && v.state === 'open')
           )
-            continue;
+            {continue;}
           if (
             query &&
             ![
@@ -575,7 +575,7 @@ export class BoardDecisions {
               ...v.sources.flatMap((s) => ('text' in s ? [s.text] : []))
             ].some((s) => s.toLowerCase().includes(query))
           )
-            continue;
+            {continue;}
           matches.push({
             id: v.id,
             title: v.title,
@@ -594,8 +594,8 @@ export class BoardDecisions {
       if (sort === 'agent' || sort === 'channel') {
         const key = sort === 'agent' ? 'agentName' : 'channelName';
         matches.sort((a, b) => {
-          const left = a[key].normalize('NFKC').toLowerCase(),
-            right = b[key].normalize('NFKC').toLowerCase();
+          const left = a[key].normalize('NFKC').toLowerCase();
+            const right = b[key].normalize('NFKC').toLowerCase();
           return left < right ? -1 : left > right ? 1 : 0;
         });
       }
@@ -623,7 +623,7 @@ export class BoardDecisions {
       const item = (await this.workerItem(token, id))();
       if (!task || task === 'chat' || !hash || !item.sources.some(source =>
         source.task === task && source.seq === seq && 'files' in source && source.files?.some(f => f.hash === hash)))
-        throw unavailable();
+        {throw unavailable();}
       return boardFileResponse(this.board.evidence(task, seq, hash, true), hash);
     })
   }));
@@ -637,7 +637,7 @@ export class BoardDecisions {
     const [subject, ...params] = args;
     const id = checked(itemId, subject, numberError);
     const route = this.inboxItems.get(action);
-    if (!route) throw Error(itemUsage);
+    if (!route) throw new Error(itemUsage);
     return route({ token, owner, id, request }, params);
   }
   async markRead(owner: string, ids: number[]) {
@@ -710,7 +710,7 @@ export class BoardDecisions {
   async preserveDraft(owner: string, id: number, note: string) {
     const row = this.checked(await this.allowedRow(owner, id, 'read'));
     if (row.state === 'open' && note.trim() && note.length <= 1200)
-      this.store.db.query('INSERT INTO board_decision_drafts(id,owner,note) VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET note=excluded.note').run(id, owner, note);
+      {this.store.db.query('INSERT INTO board_decision_drafts(id,owner,note) VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET note=excluded.note').run(id, owner, note);}
     return this.view(row, true);
   }
   async change(

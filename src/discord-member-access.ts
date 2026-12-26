@@ -12,13 +12,13 @@ export const interactMemberAccess: BoardButtonHandler = savedForumPanel({
   location: 'member access', stale: 'Open member access again.', fallback: 'Member access is unavailable.'
 }, async (access, moderator, source, save) => {
   if (source.kind === 'control' && source.control.kind === 'memberAccess')
-    return { content: describeMember(await access.confirm(moderator, source.control, source.token)) };
+    {return { content: describeMember(await access.confirm(moderator, source.control, source.token)) };}
 
   const options = source.kind === 'command' ? source.options : undefined;
   const target = options?.getUser('member')?.id;
-  const action = options?.getString('action'), reason = options?.getString('reason') ?? '';
+  const action = options?.getString('action'); const reason = options?.getString('reason') ?? '';
   if (!target) {
-    if (action || reason) throw Error('Select the member to moderate.');
+    if (action || reason) throw new Error('Select the member to moderate.');
     const after = source.kind === 'control' && source.control.kind === 'memberAccessList' ? source.control.after : '';
     const list = await access.list(moderator, after);
     const names = list.items.length ? list.items.map(id => '<@' + id + '>') : ['No suspended members on this page.'];
@@ -27,7 +27,7 @@ export const interactMemberAccess: BoardButtonHandler = savedForumPanel({
       components: list.next ? [actionRow(discordButton(save({ kind: 'memberAccessList', after: list.next }), 'Next page'))] : []
     };
   }
-  if (reason && action !== 'suspend') throw Error('Choose Suspend to include a reason.');
+  if (reason && action !== 'suspend') throw new Error('Choose Suspend to include a reason.');
   const proposal = action ? await access.preview(moderator, target, action === 'suspend', reason) : undefined;
   const view = proposal?.view ?? await access.inspect(moderator, target);
   let content = describeMember(view);

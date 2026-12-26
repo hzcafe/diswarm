@@ -7,16 +7,16 @@ import { chatDevice, verifyForumChat } from '../scripts/swarm-chat-fixture.js';
 import { fixture, alice, bob, config, forum } from './board-navigation-fixture.js';
 
 test('owner opt-in, chat from the Inbox, private exchange and separate answers through Discord and the agent socket', async () => {
-  const f = fixture(),
-    file = join(f.dir, 'agent.key'),
-    twinFile = join(f.dir, 'twin.key');
+  const f = fixture();
+    const file = join(f.dir, 'agent.key');
+    const twinFile = join(f.dir, 'twin.key');
   const phone = (member = alice, channel = '81') =>
     chatDevice((i) => (new DiscordAdapter(config, f.store, f.board) as any).interact(i), '6', forum, channel, member);
-  const mobile = phone(),
-    other = phone(bob);
+  const mobile = phone();
+    const other = phone(bob);
   try {
-    const { agent } = await f.run('pair', alice, 'Reviewer', '--credential-file', file),
-      twin = await f.run('pair', bob, 'Reviewer', '--credential-file', twinFile);
+    const { agent } = await f.run('pair', alice, 'Reviewer', '--credential-file', file);
+      const twin = await f.run('pair', bob, 'Reviewer', '--credential-file', twinFile);
     const worker = credentialCommands(f.run, file);
     const task = f.root('One decision', '81');
     await f.board.decisions.link(alice, agent, '81', 'link');
@@ -63,7 +63,7 @@ test('owner opt-in, chat from the Inbox, private exchange and separate answers t
     expect(JSON.stringify(await f.run('history', task.id))).not.toContain('private suggestion');
     expect(JSON.stringify(await f.run('search', 'all', 'suggestion'))).not.toContain('private suggestion');
     for (const table of ['inputs', 'approvals', 'bindings'])
-      expect(f.store.db.query('SELECT COUNT(*) AS n FROM ' + table).get()).toEqual({ n: 0 });
+      {expect(f.store.db.query('SELECT COUNT(*) AS n FROM ' + table).get()).toEqual({ n: 0 });}
     expect(
       f.store.db
         .query(
@@ -109,14 +109,14 @@ test('Activity shows private unread chats and its captured read-all preserves a 
     const mobile = (id: string) =>
       chatDevice((i) => (new DiscordAdapter(config, f.store, f.board) as any).interact(i), '6', forum, forum, id);
     const chat = async (owner: string, filename: string) => {
-      const key = join(f.dir, filename),
-        { agent } = await f.run('pair', owner, 'same-name', '--credential-file', key);
+      const key = join(f.dir, filename);
+        const { agent } = await f.run('pair', owner, 'same-name', '--credential-file', key);
       const panel = await mobile(owner)({ agent });
       await mobile(owner)({ button: panel.control('Enable chat') });
       return credentialCommands(f.run, key);
     };
-    const a = await chat(alice, 'a'),
-      b = await chat(bob, 'b');
+    const a = await chat(alice, 'a');
+      const b = await chat(bob, 'b');
     await a('chat-send', 'First private');
     await b('chat-send', 'Other owner');
     const activity = (token?: string) => f.mobile('', 'unread', token, alice, forum, 'activity');
@@ -140,12 +140,12 @@ test('Activity shows private unread chats and its captured read-all preserves a 
 });
 
 test('held chat reads wake on a reply, removal or credential rotation, and recheck grants during a concurrent write', async () => {
-  const f = fixture(),
-    file = join(f.dir, 'key'),
-    repl = join(f.dir, 'new');
+  const f = fixture();
+    const file = join(f.dir, 'key');
+    const repl = join(f.dir, 'new');
   try {
-    const { agent } = await f.run('pair', alice, 'Reader', '--credential-file', file),
-      worker = credentialCommands(f.run, file);
+    const { agent } = await f.run('pair', alice, 'Reader', '--credential-file', file);
+      const worker = credentialCommands(f.run, file);
     await f.board.chats.toggle(alice, agent, 0, true, 'enable');
     const begin = async () => {
       const checked = Promise.withResolvers<void>();
@@ -184,8 +184,8 @@ test('held chat reads wake on a reply, removal or credential rotation, and reche
     await gate.promise;
     f.board.decisions.rotation(alice, saved.request, true);
     expect(await waiting).toMatch(/unavailable|credential/i);
-    const entered = Promise.withResolvers<void>(),
-      release = Promise.withResolvers<void>();
+    const entered = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
     f.access(async () => {
       entered.resolve();
       await release.promise;
@@ -207,8 +207,8 @@ test('held chat reads wake on a reply, removal or credential rotation, and reche
 });
 
 test('saved drafts are private to the owner and agent, with conflict recovery and persistent history navigation', async () => {
-  const f = fixture(),
-    file = join(f.dir, 'key');
+  const f = fixture();
+    const file = join(f.dir, 'key');
   try {
     const { agent } = await f.run('pair', alice, 'Companion', '--credential-file', file);
     const { agent: twin } = await f.run('pair', alice, 'Companion', '--credential-file', join(f.dir, 'twin'));
@@ -262,8 +262,8 @@ test('saved drafts are private to the owner and agent, with conflict recovery an
 });
 
 test('a chat-targeted Inbox answer and closure commit together, survive replay and never resolve as a task grant', async () => {
-  const f = fixture(),
-    file = join(f.dir, 'agent');
+  const f = fixture();
+    const file = join(f.dir, 'agent');
   try {
     const { agent } = await f.run('pair', alice, 'Helper', '--credential-file', file);
     const worker = credentialCommands(f.run, file);
@@ -368,8 +368,8 @@ test('the mobile pilot submits a private Inbox decision through the displayed co
 });
 
 test('large multi-choice answers stay readable on Discord and keep adjacent history positions', async () => {
-  const f = fixture(),
-    key = join(f.dir, 'large.key');
+  const f = fixture();
+    const key = join(f.dir, 'large.key');
   try {
     const { agent } = await f.run('pair', alice, '_'.repeat(80), '--credential-file', key);
     const worker = credentialCommands(f.run, key);

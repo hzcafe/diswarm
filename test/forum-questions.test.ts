@@ -96,12 +96,12 @@ test('an interrupted refresh clears old links, distinguishes incomplete results 
   expect(first.content).not.toContain('<@' + other + '>');
   expect(first.allowedMentions?.parse).toEqual([]);
   const refresh = first.press('Refresh');
-  d.beforeRead.set(post, () => { throw Error('Private diagnostic'); });
+  d.beforeRead.set(post, () => { throw new Error('Private diagnostic'); });
   const failed = await f.interact(refresh);
   expect(failed.buttons).toEqual([]);
   expect(failed.content).toContain('unavailable');
   expect(failed.content).not.toContain('diagnostic');
-  d.beforeRead.set(post, () => { throw Object.assign(Error('Gone'), { status: 404 }); });
+  d.beforeRead.set(post, () => { throw Object.assign(new Error('Gone'), { status: 404 }); });
   const partial = await f.interact();
   expect(partial.content).toContain('could not be checked');
   expect(partial.content).not.toContain('Missing question');
@@ -119,7 +119,7 @@ test('only an unedited creator reply to the live question resumes a blocked work
   d.send(post, owner, '!clarify Fake', { ...reply, webhook_id: other });
   d.send(post, owner, '!clarify Edited', { ...reply, edited_timestamp: 'later' });
   for (const extra of [{ type: 1 }, { guild_id: other }, { channel_id: other }, { message_id: post }])
-    d.send(post, owner, '!clarify Unrelated', { message_reference: { ...reply.message_reference, ...extra } });
+    {d.send(post, owner, '!clarify Unrelated', { message_reference: { ...reply.message_reference, ...extra } });}
   expect((await d.run(alice, 'show', post)).state).toBe('blocked');
   const first = d.send(post, owner, '!clarify First frame', reply);
   d.send(post, owner, '!clarify Duplicate', reply);

@@ -50,12 +50,12 @@ export function addButton({ reader,agent,memberVersion }:Context, plan:Plan) {
 function load(reader:Reader, token:string) {
   const draft = reader.board.browser.load(reader.owner,reader.channel,token,unavailable,'forumAdd');
   current(reader,draft);
-  if (!canPublish(reader,draft.publisher)) throw Error();
+  if (!canPublish(reader,draft.publisher)) throw new Error();
   return draft;
 }
 
 export async function composeTask(input:PanelInput, reader:Reader, token:string) {
-  if (!input.isButton()) throw Error();
+  if (!input.isButton()) throw new Error();
   try {
     const draft = load(reader,token);
     await access(reader,draft,draft.after);
@@ -72,21 +72,21 @@ export async function composeTask(input:PanelInput, reader:Reader, token:string)
   }
 }
 
-function panel(reader:Reader, content:string, actions:ReturnType<typeof discordButton>[]=[]):InteractionEditReplyOptions {
+function panel(reader:Reader, content:string, actions:Array<ReturnType<typeof discordButton>>=[]):InteractionEditReplyOptions {
   const back = discordButton(reader.prefix+'plan:'+reader.channel+':0:0','Back to plan');
   return { content,components:buttonRows([...actions,back]),embeds:[],flags:MessageFlags.SuppressEmbeds,allowedMentions:{parse:[]} };
 }
 
 function request(input:PanelInput, plan:Plan) {
-  if (!input.isModalSubmit()) throw Error();
+  if (!input.isModalSubmit()) throw new Error();
   const field = (name:string)=>input.fields.getTextInputValue(name).trim();
-  const text = field('brief'), kind = field('kind').toLowerCase(), numbers = field('needs');
-  if ((kind!=='text' && kind!=='code') || !plan.views.some(v=>taskKind(v.task)===kind)) throw Error();
+  const text = field('brief'); const kind = field('kind').toLowerCase(); const numbers = field('needs');
+  if ((kind!=='text' && kind!=='code') || !plan.views.some(v=>taskKind(v.task)===kind)) throw new Error();
   const assignee = field('assignee') ? discordId(field('assignee')) : undefined;
-  if (assignee && [plan.gate.task.stopVia,plan.operator,plan.publisher].includes(assignee)) throw Error();
+  if (assignee && [plan.gate.task.stopVia,plan.operator,plan.publisher].includes(assignee)) throw new Error();
   const needs = numbers ? numbers.split(',').map(n=>{
     const view = plan.views[Number(n)-1];
-    if (!view || !/^[1-9]\d*$/.test(n.trim()) || view.task.state==='cancelled') throw Error();
+    if (!view || !/^[1-9]\d*$/.test(n.trim()) || view.task.state==='cancelled') throw new Error();
     return view.thread.id;
   }) : [];
   const task:FollowUp = { text,kind,needs,assignee };
@@ -94,7 +94,7 @@ function request(input:PanelInput, plan:Plan) {
 }
 
 function body(plan:Plan, draft:AddDraft) {
-  if (!draft.task || !plan.extra) throw Error();
+  if (!draft.task || !plan.extra) throw new Error();
   return additionBody(plan.gate,plan.extra.ids,draft.after,draft.task);
 }
 
@@ -110,7 +110,7 @@ function preview(reader:Reader, draft:AddDraft, plan:Plan, input:PanelInput) {
   if (plan.gate.task.deadline) lines.push('Ends <t:'+Math.floor(plan.gate.task.deadline/1000)+':R>.');
   if (plan.gate.task.usage) lines.push('Token counts are public.');
   const content = lines.join('\n');
-  if (content.length>2000) throw Error();
+  if (content.length>2000) throw new Error();
   return panel(reader,content,[discordButton(reader.prefix+'add-task:send:'+token,'Confirm task',ButtonStyle.Primary),
     discordButton(reader.prefix+'add-task:write:'+token,'Edit')]);
 }
@@ -118,7 +118,7 @@ function preview(reader:Reader, draft:AddDraft, plan:Plan, input:PanelInput) {
 function origin(ctx:Context, plan:Plan, draft:AddDraft) {
   if (!plan.extra || plan.proposalReceipt!==draft.receipt || plan.release!==draft.release || plan.post!==draft.post ||
       ctx.agent.me!==draft.bot || plan.publisher!==draft.publisher || plan.operator!==ctx.reader.owner ||
-      plan.gate.task.stopVia!==draft.bot) throw Error();
+      plan.gate.task.stopVia!==draft.bot) throw new Error();
   return plan.extra;
 }
 
@@ -127,9 +127,9 @@ async function checked(ctx:Context, plan:Plan, draft:AddDraft) {
   await access(ctx.reader,draft,draft.after);
   const existing = extra.requests.get(draft.after);
   if (existing && existing.digest===draft.digest) return existing.id;
-  if (!canAdd(plan) || extra.after!==draft.after) throw Error();
-  if (draft.task && body(plan,draft).digest!==draft.digest) throw Error();
-  if (draft.task?.needs.some(id=>!plan.views.some(view=>view.thread.id===id && view.task.state!=='cancelled'))) throw Error();
+  if (!canAdd(plan) || extra.after!==draft.after) throw new Error();
+  if (draft.task && body(plan,draft).digest!==draft.digest) throw new Error();
+  if (draft.task?.needs.some(id=>!plan.views.some(view=>view.thread.id===id && view.task.state!=='cancelled'))) throw new Error();
   return undefined;
 }
 
@@ -150,7 +150,7 @@ export async function addPanel(ctx:Context, plan:Plan, {input,control,reload}:Ac
   const draft = load(reader,control.token);
   await checked(ctx,plan,draft);
   if (control.action==='check') return reviewForm(reader,draft,plan,{ input,control });
-  if (control.action!=='send' || !draft.task) throw Error();
+  if (control.action!=='send' || !draft.task) throw new Error();
   return deliveries.run(plan.post,async ()=>{
     let id = await checked(ctx,await reload(),draft);
     if (!id) {
@@ -162,7 +162,7 @@ export async function addPanel(ctx:Context, plan:Plan, {input,control,reload}:Ac
       }}).catch(()=>{});
       id = await checked(ctx,await reload(),draft);
     }
-    if (!id) throw Error();
+    if (!id) throw new Error();
     await access(reader,draft,id);
     return panel(reader,'[Task requested]('+link(reader,draft,id)+'). Refresh the plan for the publisher’s reply.');
   });

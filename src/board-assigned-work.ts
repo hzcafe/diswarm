@@ -18,7 +18,7 @@ function sameAudience(a: Audience, b: Audience) {
 export const assignedCommands = [...activityCommands, 'claim-ready', 'directory', 'search', 'notes', 'note-history', 'save-notes', ...assignedTaskNames];
 
 export class BoardAssignedWork {
-  constructor(private board: BoardService) {}
+  constructor(private readonly board: BoardService) {}
 
   private scope(actor: string, id: string) {
     let view:Task;
@@ -48,7 +48,7 @@ export class BoardAssignedWork {
       this.checkActor(token, actor);
       const current = this.scope(actor,id);
       if (!sameAudience(before,current) || (mode === 'write' && (current.held !== before.held || current.revision !== before.revision)))
-        throw new AssignmentUnavailable();
+        {throw new AssignmentUnavailable();}
       return apply(current);
     },leasesChanged);
   }
@@ -83,7 +83,7 @@ export class BoardAssignedWork {
   async canSeePresence(agent: string, id: string, audience: AssignmentAudience, viewer: string, access = this.board.postAccess) {
     if (!this.presenceBindingCurrent(agent, id, audience)) return false;
     for (const member of new Set([audience.owner, viewer]))
-      if (!(await this.postAccess(audience, member, 'read', access))) return false;
+      {if (!(await this.postAccess(audience, member, 'read', access))) return false;}
     this.board.checkOpen();
     return this.presenceBindingCurrent(agent, id, audience);
   }
@@ -179,8 +179,8 @@ export class BoardAssignedWork {
     }
     if (!id) throw new AssignmentUnavailable();
     if (verb === 'history') return this.history(token, actor, subject, arg);
-    if (verb === 'watch-lease') return this.board.watchLease(actor, subject, arg, signal,
-      ()=>this.authorized(token,actor,id,'read',()=>{},false));
+    if (verb === 'watch-lease') {return this.board.watchLease(actor, subject, arg, signal,
+      ()=>this.authorized(token,actor,id,'read',()=>{},false));}
     if (this.board.transferred() && isLeaseAction(action)) {
       if (!isLeaseCommand(command)) throw new Error('Invalid worker control.');
       const [action, taskId, epoch, result] = command;
@@ -195,17 +195,17 @@ export class BoardAssignedWork {
         const current = this.board.scopedTask(id);
         this.checkActor(token, actor);
         if (!original || current.channel !== before.channel || current.recordAfter !== before.boundary)
-          throw new AssignmentUnavailable();
+          {throw new AssignmentUnavailable();}
         return task;
       }
       return this.authorized(token,actor,id,'read',()=>task,false);
     }
     if (verb === 'show' && this.board.transferred())
-      return this.read(token, actor, id, () => this.board.readTask(id));
+      {return this.read(token, actor, id, () => this.board.readTask(id));}
     if (verb === 'file' && this.board.transferred())
-      return this.read(token, actor, id, async () => boardFileResponse(await this.board.readEvidence(id, arg, value, true)));
+      {return this.read(token, actor, id, async () => boardFileResponse(await this.board.readEvidence(id, arg, value, true)));}
     if (verb === 'reply-tip')
-      return this.read(token, actor, id, () => this.board.readReplyTip(id));
+      {return this.read(token, actor, id, () => this.board.readReplyTip(id));}
     if (verb === 'post') {
       const withAccess = <T,>(work:()=>T) => this.authorized(token,actor,id,'write',work);
       return this.board.postLocal(actor, request, subject, arg, {
@@ -216,7 +216,7 @@ export class BoardAssignedWork {
     return this.authorized(token,actor,id,read?'read':'write',() => {
       signal.throwIfAborted();
       if (['labels', 'label', 'react', 'reactions'].includes(action))
-        this.board.tasks.checkDiscussionEntry(this.board.tasks.get(id),edit.entry);
+        {this.board.tasks.checkDiscussionEntry(this.board.tasks.get(id),edit.entry);}
       if (verb === 'reactions') return this.board.tasks.reactionGroups(actor,id,edit.entry,true);
       if (verb === 'react') return this.board.tasks.react(actor,request,id,edit.entry,arg,!remove,true);
       if (verb === 'labels') return this.board.tasks.labels(id,edit.entry);

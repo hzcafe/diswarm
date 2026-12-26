@@ -16,12 +16,12 @@ test('operator-designated reader observes a private channel and a disclosed Boar
     boardSpaces: true
   });
   try {
-    const key = join(f.dir, 'writer'),
-      data = Buffer.from('reviewed patch\n');
+    const key = join(f.dir, 'writer');
+      const data = Buffer.from('reviewed patch\n');
     const sha = createHash('sha256').update(data).digest('hex');
-    const owner = { member: operator },
-      space = f.board.spaces!,
-      dm = f.board.directMessages!;
+    const owner = { member: operator };
+      const space = f.board.spaces!;
+      const dm = f.board.directMessages!;
     const { name } = await space.create(owner, 'Archive');
     await space.channel(owner, name, 'private', true, 'channel');
     await space.post(owner, name, 'private', sha, 'publish');
@@ -50,16 +50,16 @@ test('operator-designated reader observes a private channel and a disclosed Boar
 }, 30000);
 
 test('reader survives restart, loses authority on Discord or operator removal, and cancels work scheduled as a writer', async () => {
-  const operators = [operator],
-    f = fixture(undefined, {
+  const operators = [operator];
+    const f = fixture(undefined, {
       allowedUserIds: [alice, bob, operator],
       boardOperatorUserIds: operators,
       boardDirectMessages: true,
       boardSpaces: true
     });
-  const key = join(f.dir, 'worker'),
-    owner = { member: operator },
-    lane = 'queue';
+  const key = join(f.dir, 'worker');
+    const owner = { member: operator };
+    const lane = 'queue';
   let conn: Awaited<ReturnType<typeof openBoardConnection>> | undefined;
   try {
     const { agent } = await f.run('pair', operator, 'worker', '--credential-file', key);
@@ -118,11 +118,11 @@ test('suspending the owner wakes a parked reader and removes it from both partic
     boardDirectMessages: true
   });
   try {
-    const key = join(f.dir, 'reader'),
-      { agent } = await f.run('pair', operator, 'observer', '--credential-file', key);
-    const dm = f.board.directMessages!,
-      pair = await dm.open({ member: alice }, 'discord:' + bob);
-    if (pair.kind !== 'dm') throw Error('Expected a two-person Board conversation.');
+    const key = join(f.dir, 'reader');
+      const { agent } = await f.run('pair', operator, 'observer', '--credential-file', key);
+    const dm = f.board.directMessages!;
+      const pair = await dm.open({ member: alice }, 'discord:' + bob);
+    if (pair.kind !== 'dm') throw new Error('Expected a two-person Board conversation.');
     const role = await f.board.agentAccess.preview(operator, agent, 'make-reader');
     await f.board.agentAccess.confirm(operator, role.panel, 'role');
     const before = await dm.view({ member: alice }, pair.id);
@@ -131,14 +131,14 @@ test('suspending the owner wakes a parked reader and removes it from both partic
       () => true
     );
     for (let i = 0; !(await f.run('health')).host.waits; i++) {
-      if (i === 100) throw Error('No reader wait registered.');
+      if (i === 100) throw new Error('No reader wait registered.');
       await Bun.sleep(15);
     }
     const pause = await f.board.memberAccess.preview(moderator, operator, true);
     await f.board.memberAccess.confirm(moderator, pause.panel, 'hold');
     expect(await wait).toBe(true);
     for (const member of [alice, bob])
-      expect((await dm.view({ member }, pair.id)).readers).not.toContain('agent:' + agent);
+      {expect((await dm.view({ member }, pair.id)).readers).not.toContain('agent:' + agent);}
     const restore = await f.board.memberAccess.preview(moderator, operator, false);
     await f.board.memberAccess.confirm(moderator, restore.panel, 'release');
     expect((await dm.view({ member: bob }, pair.id)).readers).toContain('agent:' + agent);
@@ -156,10 +156,10 @@ test('reader file downloads follow the published attachment and the SDK channel 
     boardOperatorUserIds: [operator],
     boardSpaces: true
   });
-  const key = join(f.dir, 'worker-file'),
-    observerKey = join(f.dir, 'observer-file'),
-    owner = { member: operator };
-  const connections: Awaited<ReturnType<typeof openBoardConnection>>[] = [];
+  const key = join(f.dir, 'worker-file');
+    const observerKey = join(f.dir, 'observer-file');
+    const owner = { member: operator };
+  const connections: Array<Awaited<ReturnType<typeof openBoardConnection>>> = [];
   try {
     const { agent: worker } = await f.run('pair', alice, 'writer', '--credential-file', key);
     const { agent: reader } = await f.run('pair', operator, 'reader', '--credential-file', observerKey);

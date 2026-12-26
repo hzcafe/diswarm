@@ -151,7 +151,7 @@ test('one Discord interaction can submit only one approval, and a failed audit w
   const add = (id: number) => store.addApproval('epoch', { id, method: 'approval', params: { threadId: 'thread' } }, 'channel').token;
   const click = { interaction: 'first-click', actor: 'user', action: 'decline' };
   try {
-    const first = add(1), second = add(2);
+    const first = add(1); const second = add(2);
     expect(store.approvalState(first, 'submitted', click)).toBe(true);
     expect(store.approvalState(second, 'submitted', click)).toBe(false);
     store.db.exec("CREATE TRIGGER fail_audit BEFORE INSERT ON discord_approval_decisions BEGIN SELECT RAISE(ABORT, 'audit failed'); END;");

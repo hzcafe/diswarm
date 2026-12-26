@@ -130,7 +130,7 @@ export const pilotCommands = new Set(Object.values(checks).flatMap(steps =>
 export function forumChecks(mode: string) {
   if (mode === 'list') return [step('forum modes', 'scripts/forum-checks.ts')];
   const steps = Object.hasOwn(checks, mode) && checks[mode];
-  if (!steps) throw Error('Unknown forum check "' + mode + '". Run bun run verify forum list.');
+  if (!steps) throw new Error('Unknown forum check "' + mode + '". Run bun run verify forum list.');
   return steps;
 }
 

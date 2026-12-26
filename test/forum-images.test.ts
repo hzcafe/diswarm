@@ -7,7 +7,7 @@ import { alice, bob, other, owner } from './fixtures/forum.js';
 import { pictureChat, swatch } from './fixtures/forum-images.js';
 
 const listen = (post: string) => ['listen', 'codex', '--images', '--from', owner, '--post', post];
-const stop: Respond = async () => { throw Error('Unexpected model call'); };
+const stop: Respond = async () => { throw new Error('Unexpected model call'); };
 const rgb = async (data: string) => [...await sharp(Buffer.from(data, 'base64')).removeAlpha().raw().toBuffer()].slice(0, 3);
 
 test('a phone-size image-only starter is resized, stripped and sent once with no signed URL or original', async () => {
@@ -95,7 +95,7 @@ test('a changed, answered, removed or hidden post during a download never reache
       if (race === 'detach') starter.attachments = [];
       if (race === 'path') starter.attachments[0]!.url = starter.attachments[0]!.url.replace(post, other);
       if (race === 'answer') d.send(post, alice, 'Already done', { message_reference: { message_id: post } });
-      if (race === 'denied') d.beforeRead.set(post, () => { throw Object.assign(Error('Denied'), { status: 403 }); });
+      if (race === 'denied') d.beforeRead.set(post, () => { throw Object.assign(new Error('Denied'), { status: 403 }); });
       if (race === 'archived') thread.thread_metadata.archived = true;
       if (race === 'author') starter.author.id = other;
       if (race === 'task') d.send(post, owner, '!task');

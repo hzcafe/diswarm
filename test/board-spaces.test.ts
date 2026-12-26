@@ -5,8 +5,8 @@ import { join } from 'node:path';
 import { renameSync } from 'node:fs';
 import { alice, bob, fixture, forum } from './board-navigation-fixture.js';
 
-const admin = { member: alice },
-  member = { member: bob };
+const admin = { member: alice };
+  const member = { member: bob };
 const setup = () => fixture(undefined, { boardSpaces: true, boardOperatorUserIds: [alice] });
 test('named Board paging clamps a saved page when rows disappear and binds controls to the new token', () => {
   const page = (rows: string[], current: number, action: string) => listPage(rows, 2, current, action, 'previous-grants', 'more-grants');
@@ -48,23 +48,23 @@ test('named Board commands reject malformed arguments before performing the oper
 test('named upstream Boards start closed, resolve hierarchy and membership independently, and survive restart', async () => {
   const f = setup();
   try {
-    const key = join(f.dir, 'worker.key'),
-      twinKey = join(f.dir, 'twin.key');
+    const key = join(f.dir, 'worker.key');
+      const twinKey = join(f.dir, 'twin.key');
     const { agent } = await f.run('pair', bob, 'lane-worker', '--credential-file', key);
     await f.run('pair', alice, 'lane-worker', '--credential-file', twinKey);
     const cli = credentialCommands(f.run, key, 'space');
     const spaces = () => f.board.spaces!;
     await expect(spaces().create(member, 'first')).rejects.toThrow('unavailable');
-    const first = await spaces().create(admin, 'FIRST'),
-      second = await spaces().create(admin, 'second');
+    const first = await spaces().create(admin, 'FIRST');
+      const second = await spaces().create(admin, 'second');
     expect(first.id).not.toBe(second.id);
     expect(await spaces().create(admin, 'first')).toEqual(first);
     expect((await spaces().list(member)).items).toEqual([]);
     expect((await cli('list')).items).toEqual([]);
     await expect(cli('info', 'first')).rejects.toThrow('unavailable');
     await expect(f.run('space', 'info', 'first', '--profile', agent)).rejects.toThrow('credential');
-    const ordinary = 'work/queue',
-      secret = 'work/review';
+    const ordinary = 'work/queue';
+      const secret = 'work/review';
     for (const board of ['first', 'second']) {
       await spaces().channel(admin, board, ordinary, false, 'open-lane');
       await spaces().post(admin, board, ordinary, 'only ' + board, 'shared-key');
@@ -102,7 +102,7 @@ test('named upstream Boards start closed, resolve hierarchy and membership indep
     f.access(async () => false);
     await expect(cli('history', 'first', ordinary)).rejects.toThrow('unavailable');
     for (const table of ['board_events', 'outbox', 'inputs', 'approvals', 'bindings'])
-      expect(f.store.db.query('SELECT count(*) AS n FROM ' + table).get()).toEqual({ n: 0 });
+      {expect(f.store.db.query('SELECT count(*) AS n FROM ' + table).get()).toEqual({ n: 0 });}
   } finally {
     await f.close();
   }
@@ -118,8 +118,8 @@ test('swapped or missing native storage fails closed and an interrupted bootstra
     await expect(spaces.create(admin, 'new')).rejects.toThrow('fixture stopped');
     expect((await spaces.list(admin)).items).toEqual([]);
     f.store.db.exec('DROP TRIGGER stop_ready');
-    const first = await spaces.create(admin, 'new'),
-      other = await spaces.create(admin, 'other');
+    const first = await spaces.create(admin, 'new');
+      const other = await spaces.create(admin, 'other');
     const base = join(f.dir, 'board', 'spaces', forum);
     renameSync(join(base, first.id), join(base, 'original'));
     renameSync(join(base, other.id), join(base, first.id));
@@ -195,11 +195,11 @@ test('an interrupted native grant cannot come back on a late retry after someone
 test('native history and channel cursors, long paths, and a rotating credential stay confined to the actor', async () => {
   const f = setup();
   try {
-    const b = f.board.spaces!,
-      key = join(f.dir, 'reader'),
-      nextKey = join(f.dir, 'replacement');
-    const { agent } = await f.run('pair', bob, 'reader', '--credential-file', key),
-      cli = credentialCommands(f.run, key, 'space');
+    const b = f.board.spaces!;
+      const key = join(f.dir, 'reader');
+      const nextKey = join(f.dir, 'replacement');
+    const { agent } = await f.run('pair', bob, 'reader', '--credential-file', key);
+      const cli = credentialCommands(f.run, key, 'space');
     await b.create(admin, 'page');
     await b.grant(admin, 'page', '*', 'agent:' + agent, 'reader', 'grant');
     for (let n = 0; n < 14; n++) await b.channel(admin, 'page', 'work/c' + String(n).padStart(2, '0'), false, 'c' + n);
@@ -216,8 +216,8 @@ test('native history and channel cursors, long paths, and a rotating credential 
     expect(first.items.map((m: any) => m.text)).toEqual(['note 0', 'note 1', 'note 2']);
     expect((await cli('history', 'page', 'work/c00', '--cursor', first.next)).items[0].text).toBe('note 3');
     const rotation = await f.run('prepare-rotation', agent, '--credential-file', nextKey);
-    const entered = Promise.withResolvers<void>(),
-      release = Promise.withResolvers<void>();
+    const entered = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
     let checks = 0;
     f.access(async () => {
       if (++checks === 2) {
@@ -243,12 +243,12 @@ test('discovery checks native visibility and revalidates captured grants across 
   const f = setup();
   try {
     const spaces = f.board.spaces!;
-    const b = await spaces.create(admin, 'Café Design'),
-      p = await spaces.create(admin, 'Public');
+    const b = await spaces.create(admin, 'Café Design');
+      const p = await spaces.create(admin, 'Public');
     await spaces.grant(admin, p.name, '*', 'discord:' + bob, 'reader', 'allow-p');
     const grant = await spaces.grant(admin, b.name, '*', 'discord:' + bob, 'reader', 'allow-b');
-    const entered = Promise.withResolvers<void>(),
-      release = Promise.withResolvers<void>();
+    const entered = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
     let reads = 0;
     f.access(async (owner) => {
       if (owner === bob && ++reads === 2) {
@@ -279,9 +279,9 @@ test('discovery checks native visibility and revalidates captured grants across 
 test('Discord routes the private Board picker and fences its controls by member, post and current native access', async () => {
   const f = setup();
   try {
-    const { DiscordAdapter } = await import('../src/discord.js'),
-      { chatDevice } = await import('../scripts/swarm-chat-fixture.js'),
-      { config } = await import('./board-navigation-fixture.js');
+    const { DiscordAdapter } = await import('../src/discord.js');
+      const { chatDevice } = await import('../scripts/swarm-chat-fixture.js');
+      const { config } = await import('./board-navigation-fixture.js');
     const gate = { ...config, boardSpaces: true, boardOperatorUserIds: [alice] };
     const phone = (viewer = alice, post = '81', guild = '6') =>
       chatDevice((i) => (new DiscordAdapter(gate, f.store, f.board) as any).interact(i), guild, forum, post, viewer);
@@ -318,10 +318,10 @@ test('recovery finishes a channel that already has its private grants before a l
     const { openBoardAuthority, boardPrincipal } = await import('../src/board-authority.js');
     const { createHash } = await import('node:crypto');
     const id = (s: string) => createHash('sha256').update(s).digest('hex');
-    const where = await f.board.spaces!.create(admin, 'incident'),
-      path = 'lane/security',
-      pattern = path + '/',
-      actor = 'discord:' + alice;
+    const where = await f.board.spaces!.create(admin, 'incident');
+      const path = 'lane/security';
+      const pattern = path + '/';
+      const actor = 'discord:' + alice;
     await f.board.spaces!.grant(admin, where.name, '*', 'discord:' + bob, 'writer', 'general');
     const args = ['channel', path, 'true'];
     f.store.db
@@ -365,16 +365,16 @@ test('recovery finishes a channel that already has its private grants before a l
 test('credential rotation during the last Discord write check prevents the native post', async () => {
   const f = setup();
   try {
-    const path = join(f.dir, 'one'),
-      newKey = join(f.dir, 'two');
-    const { agent } = await f.run('pair', bob, 'writer', '--credential-file', path),
-      b = f.board.spaces!;
+    const path = join(f.dir, 'one');
+      const newKey = join(f.dir, 'two');
+    const { agent } = await f.run('pair', bob, 'writer', '--credential-file', path);
+      const b = f.board.spaces!;
     await b.create(admin, 'controlled');
     await b.grant(admin, 'controlled', 'work', 'agent:' + agent, 'writer', 'writer');
     const rotation = await f.run('prepare-rotation', agent, '--credential-file', newKey);
     let writes = 0;
-    const at = Promise.withResolvers<void>(),
-      release = Promise.withResolvers<void>();
+    const at = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
     f.access(async (_user, _channel, mode) => {
       if (mode === 'write' && ++writes === 2) {
         at.resolve();

@@ -50,7 +50,7 @@ export interface SessionHarness {
 }
 
 export function sessionKey(provider: string, nativeId: string): string {
-  if (!nativeId || nativeId.includes('/')) throw Error('Invalid native session ID.');
+  if (!nativeId || nativeId.includes('/')) throw new Error('Invalid native session ID.');
   return provider === 'codex' ? nativeId : provider + '/' + nativeId;
 }
 
@@ -84,21 +84,21 @@ export const parityGaps: Record<'codex' | 'claude-sdk', Partial<Record<SessionCo
 };
 
 export function capability<K extends SessionControl>(provider: SessionHarness, key: K): SessionHarness & Required<Pick<SessionHarness, K>> {
-  if (!provider[key]) throw Error(sessionControls[key].feature + ' is unavailable through the ' + provider.name + ' harness.');
+  if (!provider[key]) throw new Error(sessionControls[key].feature + ' is unavailable through the ' + provider.name + ' harness.');
   return provider as SessionHarness & Required<Pick<SessionHarness, K>>;
 }
 
 export class SessionHarnesses {
-  private providers = new Map<string, SessionHarness>();
-  private active = new Set<SessionHarness>();
+  private readonly providers = new Map<string, SessionHarness>();
+  private readonly active = new Set<SessionHarness>();
   private started = false;
 
-  constructor(private allowed: readonly string[], private eligible: (session: Pick<Thread, 'cwd'>) => boolean,
-    private log: (message: string) => void) {}
+  constructor(private readonly allowed: readonly string[], private readonly eligible: (session: Pick<Thread, 'cwd'>) => boolean,
+    private readonly log: (message: string) => void) {}
 
   register(provider: SessionHarness): () => void {
-    if (!harnessId.safeParse(provider.id).success || this.providers.has(provider.id)) throw Error('Choose a unique harness ID.');
-    if (provider.owner !== undefined && !this.allowed.includes(provider.owner)) throw Error('The harness owner must be an allowed Discord user.');
+    if (!harnessId.safeParse(provider.id).success || this.providers.has(provider.id)) throw new Error('Choose a unique harness ID.');
+    if (provider.owner !== undefined && !this.allowed.includes(provider.owner)) throw new Error('The harness owner must be an allowed Discord user.');
     this.providers.set(provider.id, provider);
     try { if (this.started) this.activate(provider); }
     catch (error) { this.providers.delete(provider.id); throw error; }
@@ -145,7 +145,7 @@ export class SessionHarnesses {
 
   provider(id: string): SessionHarness {
     const provider = this.providers.get(id);
-    if (!provider) throw Error('The ' + id + ' harness is disabled.');
+    if (!provider) throw new Error('The ' + id + ' harness is disabled.');
     return provider;
   }
 
@@ -165,14 +165,14 @@ export class SessionHarnesses {
 
   require(binding: Binding, actor: string): SessionHarness {
     const provider = this.enabled(binding);
-    if (!this.allowed.includes(actor)) throw Error('You are not configured to control sessions.');
-    if (!this.eligible(binding)) throw Error('This project is outside the configured projectRoots');
-    if (!provider || (provider.owner && provider.owner !== actor)) throw Error('This session belongs to another harness owner or its harness is disabled.');
+    if (!this.allowed.includes(actor)) throw new Error('You are not configured to control sessions.');
+    if (!this.eligible(binding)) throw new Error('This project is outside the configured projectRoots');
+    if (!provider || (provider.owner && provider.owner !== actor)) throw new Error('This session belongs to another harness owner or its harness is disabled.');
     return provider;
   }
 
   private visible(actor: string): SessionHarness[] {
-    if (!this.allowed.includes(actor)) throw Error('You are not configured to control sessions.');
+    if (!this.allowed.includes(actor)) throw new Error('You are not configured to control sessions.');
     return [...this.providers.values()].filter(p => !p.owner || p.owner === actor);
   }
 
@@ -193,7 +193,7 @@ export class SessionHarnesses {
 
   async accountUsage(actor: string): Promise<Delivery> {
     const providers = this.visible(actor).filter(p => p.usage);
-    if (!providers.length) throw Error('Account usage is unavailable for the configured harnesses.');
+    if (!providers.length) throw new Error('Account usage is unavailable for the configured harnesses.');
     if (providers.length === 1) return providers[0]!.usage!();
     // Each provider reports its own account. Show them together rather than choosing one.
     const reports = await Promise.allSettled(providers.map(p => p.usage!()));
@@ -225,7 +225,7 @@ export class SessionHarnesses {
       this.log('Session discovery for ' + providers[i]!.name + ': ' + page.reason);
       return [];
     });
-    if (pages.length && pages.every(p => p.status === 'rejected')) throw Error('Session discovery is unavailable.');
+    if (pages.length && pages.every(p => p.status === 'rejected')) throw new Error('Session discovery is unavailable.');
     return sessions;
   }
 
@@ -234,11 +234,11 @@ export class SessionHarnesses {
     const providerId = slash < 0 ? 'codex' : id.slice(0, slash);
     const nativeId = slash < 0 ? id : id.slice(slash + 1);
     const provider = this.visible(actor).find(p => p.id === providerId);
-    if (!provider) throw Error('This session harness is unavailable.');
+    if (!provider) throw new Error('This session harness is unavailable.');
     const expected = sessionKey(provider.id, nativeId);
     const binding = await provider.link(nativeId, actor);
-    if (!this.eligible(binding)) throw Error('This project is outside the configured projectRoots');
-    if (binding.threadId !== expected || this.enabled(binding) !== provider) throw Error('The harness returned a different session.');
+    if (!this.eligible(binding)) throw new Error('This project is outside the configured projectRoots');
+    if (binding.threadId !== expected || this.enabled(binding) !== provider) throw new Error('The harness returned a different session.');
     return binding;
   }
 }

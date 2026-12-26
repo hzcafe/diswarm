@@ -20,8 +20,8 @@ export async function verifyDelegatedInbox(
 ) {
   const worker = (key: string, ...args: string[]) =>
     boardCli(dir, [...args, '--credential-file', key]).then(JSON.parse);
-  const key = join(dir, 'inbox-helper.key'),
-    output = join(dir, 'inbox-candidate.patch');
+  const key = join(dir, 'inbox-helper.key');
+    const output = join(dir, 'inbox-candidate.patch');
   const { agent } = await worker(key, 'pair', owner, 'inbox-helper');
   const phone = chatDevice(
     (i) => interactDecisions(i, board.decisions, board.tasks.forum),

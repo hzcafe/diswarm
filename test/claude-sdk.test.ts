@@ -32,7 +32,7 @@ async function host(settings: Partial<ClaudeSdkConfig> = {}, overrides: Partial<
   const chat: ChatPort = { createThread: async t => 'discord/' + t.id, checkThread: async () => {}, hasUserInputAfter: async () => false,
     send: async (_c, d) => { deliveries.push({ delivery: d }); return { id: String(deliveries.length), approvalReview: d.approvalReview }; },
     edit: async (_c, _id, d) => { deliveries.push({ delivery: d }); return { approvalReview: d.approvalReview }; } };
-  const never = () => { throw Error('Codex was contacted.'); };
+  const never = () => { throw new Error('Codex was contacted.'); };
   const codex = Object.assign(new EventEmitter(), { epoch: 'codex', connected: false, request: async () => never(), respond: async () => never() }) as CodexPort;
   const store = new Store(database ?? join(dir, 'state.sqlite'));
   const bridge = new Bridge(config, codex, store, chat, () => {});
@@ -243,7 +243,7 @@ test('an overdue wait recovers in the same native session and checks Discord for
     const next = await host(history === 'disabled' ? {} : autoContinue, { projectRoots: [h.dir] }, file);
     next.chat.hasUserInputAfter = async (channel, cursor, owner) => {
       expect([channel, cursor, owner]).toEqual([h.binding.channelId, '501', 'owner']);
-      if (history === 'unavailable') throw Error('offline');
+      if (history === 'unavailable') throw new Error('offline');
       return history === 'newer';
     };
     if (history === 'preparing') next.store.reserveInput('502', h.binding.threadId, '{}');
@@ -564,7 +564,7 @@ test('Claude questions use the answer form, plans get a plan review, and suggest
   const once = can('Bash', { command: 'rm -rf build' }, opts('b2', { suggestions: [{ type: 'addRules', rules: [{ toolName: 'Bash', ruleContent: 'rm:*' }], behavior: 'allow', destination: 'session' }] }));
   await h.bridge.decide((await pending()).token, 'accept', b.channelId, 'owner', undefined, 'i8');
   await once;
-  q.fail(Error('process exited'));
+  q.fail(new Error('process exited'));
   await until(() => !(h.harness as unknown as { lives: Map<string, unknown> }).lives.has(b.threadId));
   await h.submit(b.channelId, '652', 'Continue');
   expect(h.sdk.queries[1]!.options).toMatchObject({ allowedTools: ['Bash(npm test:*)', 'WebFetch'], additionalDirectories: ['/srv/shared'] });
@@ -630,7 +630,7 @@ test('an MCP server’s request for input in a Claude session gets the same priv
   await until(() => h.store.approval(fourth.token)?.state === 'expired');
   const open = elicit({ serverName: 'Rooms', message: 'One more', requestedSchema }, { signal: new AbortController().signal, requestId: 'e5' });
   const fifth = await pending();
-  q.fail(Error('process exited'));
+  q.fail(new Error('process exited'));
   expect(await open).toEqual({ action: 'cancel' });
   expect(h.store.approval(fifth.token)?.state).toBe('expired');
 });
@@ -648,7 +648,7 @@ test('/diswarm mode switches the permission mode for approvers, and the reported
   // An approved plan with auto-accept switches Claude to acceptEdits, which it reports in a status message.
   q.emit({ type: 'system', subtype: 'status', status: null, permissionMode: 'acceptEdits' } as never);
   await until(() => h.store.getMeta('claude-sdk:mode:' + b.threadId) === 'acceptEdits');
-  q.fail(Error('process exited'));
+  q.fail(new Error('process exited'));
   await until(() => !(h.harness as unknown as { lives: Map<string, unknown> }).lives.has(b.threadId));
   await h.submit(b.channelId, '681', 'Continue');
   expect(h.sdk.queries[1]!.options).toMatchObject({ permissionMode: 'acceptEdits' });
@@ -787,7 +787,7 @@ test('the usage card asks a running Claude process for the allowance and cost no
   q.liveUsage = async () => ({ session: { total_cost_usd: 0.75 }, rate_limits: { five_hour: { utilization: 55, resets_at: null } } });
   expect((await h.bridge.usage('parent', 'owner')).content).toContain('**5-hour allowance · 45% left**');
   // A failing or absent answer changes nothing.
-  q.liveUsage = async () => { throw Error('not supported'); };
+  q.liveUsage = async () => { throw new Error('not supported'); };
   expect((await h.bridge.usage(b.channelId, 'owner')).content).toContain('**5-hour allowance · 45% left**');
   q.liveUsage = async () => ({ session: {}, rate_limits: null });
   expect((await h.bridge.usage(b.channelId, 'owner')).content).toContain('**5-hour allowance · 45% left**');
@@ -922,7 +922,7 @@ test('a crashed session leaves its in-flight input uncertain and the next messag
     { signal: new AbortController().signal, toolUseID: 't', requestId: 'r' } as never);
   await until(() => h.store.pendingApprovals().length === 1);
   await h.submit(b.channelId, '802', 'Queued behind the first');
-  first.fail(Error('process exited'));
+  first.fail(new Error('process exited'));
   expect(await verdict).toMatchObject({ behavior: 'deny' });
   await until(() => h.store.input('802')?.state === 'unknown');
   expect(h.store.pendingApprovals()).toHaveLength(0);
@@ -948,7 +948,7 @@ test('an uncertain message that Claude’s saved history holds is confirmed afte
   let reads = 0;
   h.sdk.port.received = async () => { reads++; return h.sdk.history; };
   h.sdk.history.add(messageUuid('812'));
-  h.sdk.queries[0]!.fail(Error('process exited'));
+  h.sdk.queries[0]!.fail(new Error('process exited'));
   await until(() => h.store.input('812')?.state === 'delivered');
   expect(reads).toBe(1);
   expect(h.payload('uncertain:812')).toMatchObject({ replyTo: '812', content: 'Delivery of this message is confirmed. No need to resend it.' });
@@ -1192,7 +1192,7 @@ test('a Claude sub-agent gets its own card that follows its work and ends with i
   // A sub-agent that fails says so, and one still running when the session stops is closed with the reason.
   q.emit({ type: 'assistant', parent_tool_use_id: 'agent-2', message: { id: 'm3', content: [{ type: 'text', text: 'Looking' }] } } as never);
   await until(() => card('agent-2')?.card?.footer === 'Agent · Check the tests · claude-opus-5-5 · Working');
-  q.fail(Error('process exited'));
+  q.fail(new Error('process exited'));
   await until(() => card('agent-2')?.card?.footer?.endsWith('Failed') === true);
   expect(card('agent-2')?.content).toContain('process exited');
 });
@@ -1201,7 +1201,7 @@ test('with autoContinueAfterRestart a turn cut off by a bridge restart continues
   const settings = { autoContinueAfterRestart: true };
   const eventually = async (check: () => boolean) => { for (let i = 0; i < 600 && !check(); i++) await Bun.sleep(5); expect(check()).toBe(true); };
   const h = await limitedSession(settings);
-  const thread = h.binding.threadId, marker = 'claude-sdk:running-turn:' + thread;
+  const thread = h.binding.threadId; const marker = 'claude-sdk:running-turn:' + thread;
   h.query.emit({ type: 'system', subtype: 'init', model: 'claude-opus-5-5', user_message_uuids: [messageUuid('501')] } as never);
   await until(() => h.payload('harness-reply:501')?.content === 'Working…');
   expect(JSON.parse(h.store.getMeta(marker)!)).toEqual({ inputId: '501', cursor: '501', attempt: 0, since: expect.any(Number) });
@@ -1213,7 +1213,7 @@ test('with autoContinueAfterRestart a turn cut off by a bridge restart continues
   const stopped = await copy('stopped');
   // Each scenario below restarts on its own copy of the crashed state.
   const again = (name: string) => { const file = join(h.dir, name + '.sqlite'); copyFileSync(crashed, file); return file; };
-  const whenOff = again('off'), whenNewer = again('newer'), whenBusy = again('busy');
+  const whenOff = again('off'); const whenNewer = again('newer'); const whenBusy = again('busy');
   // A stop without the setting reports the turn as failed. Turning the setting on before the restart still continues it on that card.
   const reported = again('reported');
   const earlier = new Store(reported);
@@ -1346,7 +1346,7 @@ test('a Claude session counts as open elsewhere only for a live process other th
   const before = process.env.CLAUDE_CONFIG_DIR;
   try {
     mkdirSync(join(dir, 'sessions'));
-    const exited = Bun.spawnSync(['true']).pid, entry = (name: string, body: unknown) => writeFileSync(join(dir, 'sessions', name), typeof body === 'string' ? body : JSON.stringify(body));
+    const exited = Bun.spawnSync(['true']).pid; const entry = (name: string, body: unknown) => writeFileSync(join(dir, 'sessions', name), typeof body === 'string' ? body : JSON.stringify(body));
     entry(process.ppid + '.json', { sessionId: 'held-by-a-live-process', pid: process.ppid });
     entry(exited + '.json', { sessionId: 'held-by-an-exited-process', pid: exited });
     entry(process.pid + '.json', { sessionId: 'held-by-this-process', pid: process.pid });
@@ -1366,7 +1366,7 @@ test('a turn Claude starts by itself, when background work it left running finis
   const h = await host();
   const b = await h.bridge.linkSession('claude-sdk/' + sid, 'owner');
   await h.submit(b.channelId, '1401', 'Start the tests in the background');
-  const q = h.sdk.queries[0]!, u = [messageUuid('1401')];
+  const q = h.sdk.queries[0]!; const u = [messageUuid('1401')];
   const own = () => h.store.db.query<{ payload: string }, []>("SELECT payload FROM outbox WHERE key LIKE 'turn:%own-%'").all().map(r => JSON.parse(r.payload) as Delivery);
   q.emit({ type: 'system', subtype: 'init', model: 'claude-opus-5-5', user_message_uuids: u } as never);
   q.emit({ type: 'system', subtype: 'background_tasks_changed', tasks: [{ task_id: 'b1', task_type: 'local_bash', description: 'bun test' }] } as never);

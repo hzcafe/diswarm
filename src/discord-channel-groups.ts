@@ -47,7 +47,7 @@ function layoutEdit(context: Context) {
   const change = changes.get(context.action);
   if (!change) return;
   const version = context.panel.layoutVersion;
-  if (version === undefined) throw Error('Reopen My channels to change your layout.');
+  if (version === undefined) throw new Error('Reopen My channels to change your layout.');
   return { change: change(context), request: context.request, version };
 }
 
@@ -67,8 +67,8 @@ export async function personalChannelPanel(context: Context) {
   if (groupId && !group) throw new StaleChannelLayout();
   const archived = new Set(layout.archived);
   const channelLabel = (path: string) => (archived.has(path) ? 'Archived · ' : '') + path;
-  const state = { groupId, path, layoutVersion: layout.version },
-    token = save(state);
+  const state = { groupId, path, layoutVersion: layout.version };
+    const token = save(state);
   const home = button('My channels', 'nav-home', token);
   const rows: Rows = [];
   const paged = <T extends Choice>(items: T[], placeholder: string, pick: string, pageAction: string,
@@ -81,9 +81,9 @@ export async function personalChannelPanel(context: Context) {
   };
   if (path) {
     const current = layout.groups.find((g) => g.channels.includes(path));
-    const siblings = current?.channels ?? layout.ungrouped,
-      index = siblings.indexOf(path);
-    if (index < 0) throw Error('This Board or channel is unavailable.');
+    const siblings = current?.channels ?? layout.ungrouped;
+      const index = siblings.indexOf(path);
+    if (index < 0) throw new Error('This Board or channel is unavailable.');
     const { suffix } = paged(
       layout.groups.filter((g) => g !== current).map((g) => ({ id: g.id, label: g.name })),
       'Move to group',
@@ -135,7 +135,7 @@ export async function personalChannelPanel(context: Context) {
   let section: string | undefined;
   for (const choice of page.choices) {
     if (!choice.heading && choice.section !== section)
-      lines.push('**' + compact(escapeMarkdown(choice.section), 90) + '**');
+      {lines.push('**' + compact(escapeMarkdown(choice.section), 90) + '**');}
     lines.push(compact(escapeMarkdown(choice.label), 130));
     section = choice.section;
   }

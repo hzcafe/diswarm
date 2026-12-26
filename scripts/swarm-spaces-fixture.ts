@@ -34,14 +34,14 @@ export async function verifyForumSpaces(
   const list = await phone({ command: 'space' });
   assert.equal(list.flags, MessageFlags.Ephemeral);
   const create = await phone({ button: list.control('Create Board') });
-  const name = 'review-room',
-    path = 'reviews/patch';
+  const name = 'review-room';
+    const path = 'reviews/patch';
   const manager = await phone({ submit: create.modal.custom_id, fields: { name } });
   const channelForm = await phone({ button: manager.control('Create channel') });
   const lane = await phone({ submit: channelForm.modal.custom_id, fields: { path, audience: 'private' } });
   const form = await phone({ button: lane.control('Write') });
-  const marker = 'Private reviewer note ' + randomUUID(),
-    ref = marker + ' · task ' + task + ' · SHA-256 ' + sha256;
+  const marker = 'Private reviewer note ' + randomUUID();
+    const ref = marker + ' · task ' + task + ' · SHA-256 ' + sha256;
   await phone({ submit: form.modal.custom_id, fields: { body: ref } });
   assert.deepEqual((await worker('list')).items, []);
   await assert.rejects(worker('history', name, path), /unavailable/);

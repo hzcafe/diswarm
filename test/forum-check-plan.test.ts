@@ -71,13 +71,13 @@ test('an independent reviewer checks both patches together on a second clone and
   `);
   const otherPost=t.create('Other','Unrelated',other);
   t.reads.clear();
-  const api=t.api(bob), send=api.post;
+  const api=t.api(bob); const send=api.post;
   let writes=0;
   api.post=async(path,opts)=>{
     expect(path).toBe(Routes.channelMessages(t.post));
     writes++;
     await send(path,opts);
-    throw Error('Lost receipt');
+    throw new Error('Lost receipt');
   };
   const agent=await ForumAgent.connect(api,forum,t.now);
   const result=await forumCommand(agent,args);
@@ -185,7 +185,7 @@ test.each(['stop','withdraw'])('a check interrupted by %s leaves no result and c
   const end=Date.now()+5000;
   while (!existsSync(t.proof) && Date.now()<end) await Bun.sleep(10);
   expect(existsSync(t.proof)).toBeTrue();
-  if (fault==='stop') stop.abort(Error('Stopped by operator'));
+  if (fault==='stop') stop.abort(new Error('Stopped by operator'));
   else t.report.edited_timestamp='changed';
   await expect(result).rejects.toThrow();
   expect(existsSync(readFileSync(t.proof,'utf8').trim())).toBeFalse();

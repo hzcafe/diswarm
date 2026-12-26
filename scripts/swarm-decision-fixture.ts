@@ -15,7 +15,7 @@ export async function answerPilotDecision(board: BoardService, root: string, own
   let path = join(root, 'fixture-agent.key');
   const worker = (...args: string[]) => boardCli(root, [...args, '--credential-file', path]).then(JSON.parse);
   const interact = async (kind: 'command' | 'select' | 'modal' | 'button', params: Record<string, unknown>) => {
-    let response: any, modal: any;
+    let response: any; let modal: any;
     await interactDecisions({
       guildId: guild, channelId: post, id: randomUUID(), user: { id: owner }, isChatInputCommand: () => kind === 'command',
       isStringSelectMenu: () => kind === 'select', isModalSubmit: () => kind === 'modal', isButton: () => kind === 'button',

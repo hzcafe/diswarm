@@ -8,8 +8,8 @@ import { alice, bob, config, fixture, forum } from './board-navigation-fixture.j
 
 const options = { boardSpaces: true, boardOperatorUserIds: [alice] };
 test('two mobile devices group a later channel, preserve collapse, and lose access on the same task', async () => {
-  const f = fixture(undefined, options),
-    name = 'groups';
+  const f = fixture(undefined, options);
+    const name = 'groups';
   try {
     const task = f.root('Review private navigation', '81');
     await f.board.spaces!.create({ member: alice }, name);
@@ -46,9 +46,9 @@ test('two mobile devices group a later channel, preserve collapse, and lose acce
 });
 
 test('multi-page layouts preserve member order on restart and reject stale or cross-member controls', async () => {
-  const f = fixture(undefined, options),
-    viewer = { member: alice },
-    name = 'projects';
+  const f = fixture(undefined, options);
+    const viewer = { member: alice };
+    const name = 'projects';
   try {
     const space = () => f.board.spaces!;
     await space().create(viewer, name);
@@ -78,8 +78,8 @@ test('multi-page layouts preserve member order on restart and reject stale or cr
     expect(changed.filter((x) => x.status === 'fulfilled')).toHaveLength(1);
     await edit({ action: 'move-group', group: second.id, direction: -1 });
     expect((await read()).groups[0]?.id).toBe(second.id);
-    const tail = paths.at(-1)!,
-      neighbor = paths.at(-2)!;
+    const tail = paths.at(-1)!;
+      const neighbor = paths.at(-2)!;
     expect((await edit({ action: 'move-channel', path: tail, direction: -1 })).ungrouped.slice(-2)).toEqual([
       tail,
       neighbor
@@ -131,7 +131,7 @@ test('moving a visible channel preserves hidden slots in a saved group and in un
     const saved = { groups: [{ id: 'g', name: 'Group', channels: ['a', 'b', 'c'], collapsed: false }], ranks: [] };
     f.store.db.query('INSERT INTO board_channel_layouts(space,member,version,data,request,operation) VALUES(?,?,?,?,?,?)')
       .run('older', bob, 1, JSON.stringify(saved), 'old', '');
-    const visible = new Set(['a', 'c', 'x', 'z', 'y']), archived = new Set(['y']);
+    const visible = new Set(['a', 'c', 'x', 'z', 'y']); const archived = new Set(['y']);
     const edit = (version: number, change: import('../src/board-channel-groups.js').LayoutChange) =>
       personalChannels(f.store, 'older', bob, visible, { version, change, request: String(version) }, archived);
     edit(1, { action: 'archive-filter', hide: true });

@@ -39,7 +39,7 @@ export function observerReceipt(journal: Database) {
     !matchesFields(row, { idx: 1, cause: null, event_type: 'watchers.registered' }) ||
     !isDeepStrictEqual(JSON.parse(row.payload), registryPayload)
   )
-    throw new Error('Unexpected native Gateway observer registration.');
+    {throw new Error('Unexpected native Gateway observer registration.');}
   return sha256Json(row);
 }
 
@@ -59,7 +59,7 @@ export function verifyObserver(registry: Database, journal: Database, forum: str
     : [];
   if (actual && !receipts.length) throw new Error('Unrequested native Gateway observer registration.');
   if (receipts.some((receipt) => !receipt.pending && (!receipt.digest || actual !== receipt.digest)))
-    throw new Error('The confirmed native Gateway observer registration changed.');
+    {throw new Error('The confirmed native Gateway observer registration changed.');}
 }
 
 export function checkRemoval(
@@ -74,14 +74,14 @@ export function checkRemoval(
     !/^\d{1,20}$/.test(c.source.message) ||
     !observedReply(c, c.author, task, prior)
   )
-    throw new Error('The removal is outside its observed Discord reply.');
+    {throw new Error('The removal is outside its observed Discord reply.');}
 }
 
 function binding(forum: string, c: DiscordRemoval) {
   const target = ['discordex', forum, c.source.channel, c.boundary].join(':');
   const external = { thread: target + ':post', message: c.source.message };
-  const id = Number(c.target),
-    thread = c.thread;
+  const id = Number(c.target);
+    const thread = c.thread;
   return {
     target,
     external,
@@ -106,7 +106,7 @@ export function verifyRemovalEvent(forum: string, c: DiscordRemoval, row: Native
   const payloads: Readonly<Record<string, object>> = binding(forum, c).payloads;
   const expected = payloads[type];
   if (!expected || row.cause !== null || !isDeepStrictEqual(expected, JSON.parse(row.payload)))
-    throw new Error('The native removal receipt differs from its Discord destination or observer.');
+    {throw new Error('The native removal receipt differs from its Discord destination or observer.');}
   if (type === 'thread.synced' || !e) return;
   const m = e.message;
   const tombstone = type === 'message.deleted';
@@ -119,7 +119,7 @@ export function verifyRemovalEvent(forum: string, c: DiscordRemoval, row: Native
     m.deleted !== tombstone ||
     (tombstone ? m.revision !== row.idx || m.text !== '' || m.attachments?.length : m.revision !== c.revision)
   )
-    throw new Error('The native removal does not match the original message and revision.');
+    {throw new Error('The native removal does not match the original message and revision.');}
 }
 export const removalFact = (c: DiscordRemoval) => ({ type: 'message.deleted' as const, source: c.source });
 
@@ -169,11 +169,11 @@ export async function importRemoval(
     // Revision is checked before binding a destination, including on restart after a partial import.
     const m = (await readTaskEvent(native, gatewayObserver, forum, c.revision))?.message;
     if (!removalTarget(m, forum, c) || m.deleted || m.revision !== c.revision)
-      throw new Error('The Discord removal no longer addresses the observed native revision.');
+      {throw new Error('The Discord removal no longer addresses the observed native revision.');}
     await post('/watchers', registration);
     if (current.next === 'thread.synced') await post('/messages/' + c.root + '/sync', { target });
     if (!current.rows.some((row) => row.event_type === 'message.synced'))
-      await post('/sync/receipts', { kind: 'message', message: c.target, target, external });
+      {await post('/sync/receipts', { kind: 'message', message: c.target, target, external });}
     if (progress().next !== 'message.deleted') throw new Error('The native Board did not bind the Discord message.');
     const result = await post('/sync/imports', {
       op: 'delete',

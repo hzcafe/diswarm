@@ -15,7 +15,7 @@ async function exercise(harness:Harness) {
     const text='Provide sample input for a line counter. Give the numbers 1 to 250 inclusive, in order, one per line.';
     const f=await proposal(d,[{text,kind:'text',for:alice}]);
     const args=['serve','work',harness,'--text','--join',...invite(f),'--once','--limit','1'];
-    const denied=Object.assign(Error('Lost access to proposal'),{status:403});
+    const denied=Object.assign(new Error('Lost access to proposal'),{status:403});
     let outcome:'interrupted'|'held early answer'|undefined;
     const run:Respond=async (model,prompt,signal,options)=>{
       assert(signal && prompt.includes(text));

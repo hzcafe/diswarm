@@ -18,14 +18,14 @@ function duration(value?:string) {
 export function planMinutes(value?:string) {
   if (value === undefined) return undefined;
   const minutes = duration(value);
-  if (!minutes) throw Error('Choose 5–240 whole minutes for this plan.');
+  if (!minutes) throw new Error('Choose 5–240 whole minutes for this plan.');
   return minutes;
 }
 
 export type TaskLimits = { minutes?:string; usage?:boolean };
 
 export function limitText({ minutes, usage }:TaskLimits) {
-  if (minutes!==undefined && !duration(minutes)) throw Error('Choose 5–240 whole minutes for this task.');
+  if (minutes!==undefined && !duration(minutes)) throw new Error('Choose 5–240 whole minutes for this task.');
   return (minutes ? ' for '+minutes+'m' : '') + (usage ? ' with usage' : '');
 }
 
@@ -67,7 +67,7 @@ export function actionable(task:ForumTask, {receipt,now}:{receipt?:string; now?:
 export async function beforeDeadline<T>(task:ForumTask, now:()=>number, parent:AbortSignal, run:(signal:AbortSignal)=>Promise<T>) {
   if (task.deadline === undefined) return run(parent);
   const remaining = task.deadline - now();
-  const reason = Error(timeoutReason(task));
+  const reason = new Error(timeoutReason(task));
   if (remaining <= 0) throw reason;
   const timer = new AbortController();
   const signal = AbortSignal.any([parent,timer.signal]);

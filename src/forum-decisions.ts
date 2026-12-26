@@ -41,7 +41,7 @@ export function plainText(text: string) {
 
 export function decisionQuery(text: string) {
   const query = plainText(text);
-  if (!query || query.length > 120) throw Error('Enter 1–120 characters to find an answer.');
+  if (!query || query.length > 120) throw new Error('Enter 1–120 characters to find an answer.');
   return query;
 }
 
@@ -79,7 +79,7 @@ export async function findDecisions(agent: ForumAgent, text: string, values: Opt
     return { plan, release, ...links(agent.guild, rows, limit), unavailable: [] };
   }
   if (values.via !== undefined || values.publisher !== undefined)
-    throw Error('Supply --join with --from, --via and --publisher for plan decisions.');
+    {throw new Error('Supply --join with --from, --via and --publisher for plan decisions.');}
   const creators = values.from?.map(discordId);
   const post = values.post === undefined ? undefined : discordId(values.post);
   const candidates = await agent.threads(!!values.archived, post);

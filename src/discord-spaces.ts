@@ -28,7 +28,7 @@ import { compact, countLabel, textPages } from './render.js';
 const mentionChoice = z.tuple([z.string(), z.string(), z.number()]);
 
 function historyImportDraft(digest: string, document: string) {
-  if (!['', 'keep', 'import'].includes(document)) throw Error('Choose import or keep for the channel document.');
+  if (!['', 'keep', 'import'].includes(document)) throw new Error('Choose import or keep for the channel document.');
   return { digest, expected: undefined, keepDoc: document === 'keep' };
 }
 
@@ -155,7 +155,7 @@ const navigation = new Map(Object.entries<Navigation>({
   latest: () => ({ after: '' })
 }));
 
-type SpaceForm = [title: string, ...fields: Parameters<typeof field>[]];
+type SpaceForm = [title: string, ...fields: Array<Parameters<typeof field>>];
 const spaceForms = new Map(Object.entries<SpaceForm>({
   'find-recipient': ['Search channel recipients', ['query', 'Name, handle or ID', 100]],
   'write-recipient': [composers['write-recipient'].title, ['body', 'Message', 4000, true]],
@@ -232,9 +232,9 @@ const spaceForms = new Map(Object.entries<SpaceForm>({
 
 export async function interactSpaces(input: PanelInput, board: BoardService | undefined, config: Config) {
   try {
-    const spaces = board?.spaces, location = forumPanelLocation(input, config.boardForumId);
+    const spaces = board?.spaces; const location = forumPanelLocation(input, config.boardForumId);
     if (!board || !spaces || !location || input.guildId !== config.guildId)
-      throw new Error('Open named Boards in the configured Board forum.');
+      {throw new Error('Open named Boards in the configured Board forum.');}
     const { member: owner, actor, channel, forum } = location;
     const reader = { member: owner };
     const contextReader = { ...reader, context: channel };
@@ -250,7 +250,7 @@ export async function interactSpaces(input: PanelInput, board: BoardService | un
         }
       : browser.load(actor, channel, key, 'Reopen your named Board panel.', 'space');
     if (source.identity && (!source.board || !spaces.matches(source.board, source.identity)))
-      throw new Error('This named Board binding changed.');
+      {throw new Error('This named Board binding changed.');}
     const save = (p: Omit<SpacePanel, 'kind'>) => browser.save(actor, channel, { kind: 'space', ...p });
     if (input.isButton()) {
       const composer = postActions.get('submit-' + action);
@@ -267,7 +267,7 @@ export async function interactSpaces(input: PanelInput, board: BoardService | un
     }
     await deferPanel(input);
     if (channel !== forum && !(await board.postAccess(owner, channel, 'read')))
-      throw new Error('This Board panel is unavailable here.');
+      {throw new Error('This Board panel is unavailable here.');}
     const value = (key: string) => input.isModalSubmit() ? input.fields.getTextInputValue(key) : '';
     let item: string | undefined;
     if (input.isStringSelectMenu()) {
@@ -287,8 +287,8 @@ export async function interactSpaces(input: PanelInput, board: BoardService | un
     const reply = async (
       content: string,
       components: Rows,
-      embeds: import('discord.js').APIEmbed[] = [],
-      files: { name: string; attachment: Buffer }[] = []
+      embeds: Array<import('discord.js').APIEmbed> = [],
+      files: Array<{ name: string; attachment: Buffer }> = []
     ) => {
       await input.editReply({ content, components, embeds, files, attachments: [], allowedMentions: { parse: [] } });
     };
@@ -296,7 +296,7 @@ export async function interactSpaces(input: PanelInput, board: BoardService | un
     const fileLimit = Math.min(limits.maxFileBytes, limits.maxTotalBytes);
     const attachment = (name: string, bytes: Buffer) => {
       if (bytes.length > fileLimit)
-        throw new Error('This file exceeds the configured Discord attachment limit.');
+        {throw new Error('This file exceeds the configured Discord attachment limit.');}
       return { name: safeName(name), attachment: bytes };
     };
     const jsonFile = (name: string, value: unknown) => attachment(name, Buffer.from(JSON.stringify(value, null, 2)));
@@ -306,12 +306,12 @@ export async function interactSpaces(input: PanelInput, board: BoardService | un
     }
     const isOperator = () => !!config.boardOperatorUserIds?.includes(owner);
     const recipient=slash ? input.options.getString('recipient') : undefined;
-    if(recipient && (!name || !path))throw Error('Choose the Board and channel for this recipient.');
+    if(recipient && (!name || !path))throw new Error('Choose the Board and channel for this recipient.');
     if (!name) {
       if (path) throw new Error('Supply the Board name with a channel path.');
-      const list = await spaces.list(reader, after),
-        choices = list.items.map((b) => b.name),
-        token = save({ choices, after, next: list.next ?? undefined });
+      const list = await spaces.list(reader, after);
+        const choices = list.items.map((b) => b.name);
+        const token = save({ choices, after, next: list.next ?? undefined });
       const rows = selectRows('Choose a Board', 'pick-board', token, choices);
       rows.push(row(...buttonsFor(token, ['Refresh', 'open'], ['More Boards', 'next', !!list.next],
         ['First page', 'boards', !!after], ['Create Board', 'create', isOperator()])));
@@ -323,16 +323,16 @@ export async function interactSpaces(input: PanelInput, board: BoardService | un
         rows
       );
     }
-    const info = await spaces.info(reader, name),
-      base = { board: info.name, identity: info.id, prefix },
-      heading = '**' + escapeMarkdown(info.name) + '**';
+    const info = await spaces.info(reader, name);
+      const base = { board: info.name, identity: info.id, prefix };
+      const heading = '**' + escapeMarkdown(info.name) + '**';
     if (source.identity && source.board === info.name && source.identity !== info.id)
-      throw new Error('This Board binding changed.');
+      {throw new Error('This Board binding changed.');}
     const show: typeof reply = (title, rows, embeds, files) => reply(heading + ' · ' + title, rows, embeds, files);
-    const showMessages = (title: string, components: Rows, messages: {
+    const showMessages = (title: string, components: Rows, messages: Array<{
       author: string; id: string; text: string;
       participant?: { actor: string; picture: ParticipantProfile['picture']; via: string | null; avatar?: string };
-    }[], list = false) => {
+    }>, list = false) => {
       const files = new Map<string, { name: string; attachment: Buffer }>();
       const embeds = messages.map(({ id, author, text, participant }) => {
         const description = list ? compact(text || '(empty message)', messages.length > 3 ? 1050 : 1300) : text;
@@ -355,7 +355,7 @@ export async function interactSpaces(input: PanelInput, board: BoardService | un
         await spaces.markRead(reader, name, panelValue(panel.readReceipt, 'Reopen the unread view.'));
       }
       if (['follow-thread', 'mute-thread'].includes(action) && path && message)
-        await spaces.followThread(reader, name, path, message, action === 'follow-thread');
+        {await spaces.followThread(reader, name, path, message, action === 'follow-thread');}
       const view = await spaces.unread(reader, name, path, message, cursorFor('more-unread'));
       const token = save({ ...base, path, message, choices: view.items.map(v => v.key), next: view.next ?? undefined, readReceipt: view.receipt });
       const pages = buttonsFor(token, ['More', 'more-unread', !!view.next], ['First page', 'unread', action === 'more-unread']);
@@ -432,10 +432,10 @@ export async function interactSpaces(input: PanelInput, board: BoardService | un
     const manager = !!info.can['*']?.includes('manage');
     const nav = save({ ...base, path });
     const settings = spaceSettings.get(action);
-    if (settings) return await settings({
+    if (settings) {return await settings({
       spaces, board: [reader, name], manager, panel, item, value, key, nav,
       save: state => save({ ...base, ...state }), jsonFile, show
-    });
+    });}
     if(action==='member-profile' && path && item && profileActor(item)) {
       await showProfile(input,board,{kind:'participantProfile',target:item,board:name,identity:info.id,path,back:'dx:space:members:'+nav});
       return;
@@ -468,7 +468,7 @@ export async function interactSpaces(input: PanelInput, board: BoardService | un
     if (action === 'submit-channel') {
       const audience = value('audience').trim().toLowerCase();
       if (!['inherited', 'private'].includes(audience))
-        throw new Error('Enter inherited or private for the channel audience.');
+        {throw new Error('Enter inherited or private for the channel audience.');}
       path = (await spaces.channel(reader, name, value('path').trim(), audience === 'private', input.id)).channel;
       after = '';
     }
@@ -519,11 +519,11 @@ export async function interactSpaces(input: PanelInput, board: BoardService | un
     const back = channelBack(nav);
     const showFile = (title: string, file: ReturnType<typeof attachment>) => show(title, [back], [], [file]);
     const channelView = channelViews.get(action);
-    if (channelView) return await channelView({
+    if (channelView) {return await channelView({
       spaces, channel: [reader, name, path], contextReader, rights, manager, panel, item, value, cursorFor,
       request: input.id, key, nav, save: saveChannel, jsonFile,
       show
-    });
+    });}
     if (action === 'preview-export') {
       const report = await spaces.previewExport(reader, name, path);
       const token = saveChannel({ exportConfirmation: report.expected });
@@ -542,7 +542,7 @@ export async function interactSpaces(input: PanelInput, board: BoardService | un
       const response = await spaces.exportResponse(reader, name, path, panel.exportConfirmation, channel);
       if (Number(response.headers.get('content-length')) > fileLimit) {
         await response.body?.cancel();
-        throw Error(
+        throw new Error(
           'This ZIP exceeds the Discord upload limit. Use diswarm board space preview-export, then space export-history with your operator credential and --output PATH.'
         );
       }
@@ -569,7 +569,7 @@ export async function interactSpaces(input: PanelInput, board: BoardService | un
         { message: focus }, saveChannel, thread.next);
       const navButtons = [button('Channel', 'latest', nav)];
       if (thread.parent)
-        navButtons.push(button('Parent message', 'message-page', saveChannel({ message: thread.parent })));
+        {navButtons.push(button('Parent message', 'message-page', saveChannel({ message: thread.parent })));}
       navButtons.push(...buttonsFor(current, ['First replies', 'thread-page', action !== 'thread-page'],
         ['More replies', 'thread-next', !!thread.next], ['Latest replies', 'thread-latest', !!thread.next]));
       controls.push(row(...navButtons));
@@ -587,7 +587,7 @@ export async function interactSpaces(input: PanelInput, board: BoardService | un
         buttons.push(button('Thread unread','unread',current),button('Schedules','schedules',current));
       }
       else if (m.replyTo)
-        buttons.push(button('Parent message', 'message-page', saveChannel({ message: m.replyTo })));
+        {buttons.push(button('Parent message', 'message-page', saveChannel({ message: m.replyTo })));}
       const [firstLink, secondLink] = m.references.items;
       if (firstLink) {
         const token = saveChannel({ message: m.id, page: panel.page, filePage: panel.filePage,
@@ -602,7 +602,7 @@ export async function interactSpaces(input: PanelInput, board: BoardService | un
       const controls: Rows = [];
       const groups = buttonGroups(buttons);
       if (m.blocks.length)
-        groups.push([button('Structured data (' + m.blocks.length + ')', 'blocks', messageToken())]);
+        {groups.push([button('Structured data (' + m.blocks.length + ')', 'blocks', messageToken())]);}
       if (m.attachments.length) {
         const files = pageOf<{ id: string; name: string }>(m.attachments, 25, action === 'message-page' ? panel.filePage ?? 0 : 0);
         controls.push(...choiceMenu('Download a file', 'file', files.items.map(f => ({ id: f.id, label: f.name })),
@@ -638,7 +638,7 @@ export async function interactSpaces(input: PanelInput, board: BoardService | un
     const { token, rows } = choiceMenu('Open a message', 'pick-message',
       history.items.map(messageOption),
       { after }, saveChannel, history.next);
-    const manageChannel = rights.can.includes('manage'), manageBoth = manager && manageChannel;
+    const manageChannel = rights.can.includes('manage'); const manageBoth = manager && manageChannel;
     const navs = [
       sourceButton(token),
       ...buttonsFor(token, ['Access', 'access'], ['Schedules', 'schedules'], ['Integrations', 'integrations', manageBoth])
@@ -647,7 +647,7 @@ export async function interactSpaces(input: PanelInput, board: BoardService | un
     rows.push(row(...navs));
     rows.push(row(...buttonsFor(token, ['Channel info', 'channel-info'], ['Organize channel', 'nav-organize'],
       ['Mention someone', 'recipients', canPost], ['Posting rules', 'rules', manageChannel], ['Watchers', 'watchers', manageChannel])));
-    const operator = isOperator(), transferHistory = operator && manageBoth;
+    const operator = isOperator(); const transferHistory = operator && manageBoth;
     const archiveActions = buttonsFor(token, ['Channel analytics', 'analytics-7-summary', operator],
       ['Import history', 'prepare-import', transferHistory && !rights.archived], ['Export history', 'preview-export', transferHistory],
       ['Search archive', 'search-archive', !!history.archive], ['Channel document', 'archive-doc', !!history.document]);

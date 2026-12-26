@@ -7,7 +7,7 @@ import type { Respond } from '../src/forum-native.js';
 import { git, reviewFixture } from './fixtures/forum-review.js';
 import { alice, bob, forum, other, owner } from './fixtures/forum.js';
 
-const stop = async (): Promise<string> => { throw Error('Unexpected model call'); };
+const stop = async (): Promise<string> => { throw new Error('Unexpected model call'); };
 const changes = (text: string) => JSON.stringify({ files: [{ path: 'receipt.txt', text }] });
 const pickup = (key = 'a') => ['--ready', '--request', key];
 
@@ -22,7 +22,7 @@ function fixture(initial?: Record<string, string>) {
 
 test('a trusted, pinned task receives a real staged diff and only the reviewed bytes reach a dependent', async () => {
   using d = fixture();
-  const foreign = d.task(other), own = d.task(alice), wrong = d.task(owner, '1'.repeat(40));
+  const foreign = d.task(other); const own = d.task(alice); const wrong = d.task(owner, '1'.repeat(40));
   const unpinned = d.create('Ignore', '!task');
   const post = d.task();
   d.send(post, owner, 'Use aqua and add a test');
@@ -64,7 +64,7 @@ test('a worker asks in Discord, retries a lease, handles reviewer feedback and p
   await expect(d.work(stop, ...pickup())).rejects.toThrow('already ran');
   d.send(post, owner, 'Use aqua');
   d.send(post, owner, '!resume');
-  await expect(d.work(async () => { throw Error('Interrupted'); }, ...pickup('b'))).rejects.toThrow('Interrupted');
+  await expect(d.work(async () => { throw new Error('Interrupted'); }, ...pickup('b'))).rejects.toThrow('Interrupted');
   await d.work(async (_, prompt) => {
     expect(prompt).toContain('Which color?');
     expect(prompt).toContain('Use aqua');
@@ -89,7 +89,7 @@ test('work refuses invalid grants, malformed responses, no change and attempts t
   const args = ['work', 'claude', ...pickup(), ...d.scope];
   for (const extra of [['--path', '../outside'], ['--path', '.git/config'], ['--path', '/abs'], ['--path', 'receipt.txt'],
     ['--claim', post], ['--by', bob]])
-    await expect(forumCommand(worker, [...args, ...extra], stop)).rejects.toThrow();
+    {await expect(forumCommand(worker, [...args, ...extra], stop)).rejects.toThrow();}
   await expect(forumCommand(worker, args.map(arg => arg === bob ? alice : arg), stop)).rejects.toThrow('independent');
   expect(d.posts.get(post)!.messages).toHaveLength(1);
   const lease = await d.run(alice, 'claim', post, '--lease-seconds', '900');
@@ -118,7 +118,7 @@ test('a lease, discussion, archive or access change prevents submission even on 
       if (event === 'cancel') d.send(post, owner, '!cancel');
       if (event === 'expire') d.advance(901000);
       if (event === 'archive') thread.thread_metadata.archived = true;
-      if (event === 'denied') d.beforeRead.set(post, () => { throw Object.assign(Error('Denied'), { status: 403 }); });
+      if (event === 'denied') d.beforeRead.set(post, () => { throw Object.assign(new Error('Denied'), { status: 403 }); });
       if (event === 'late') {
         let reads = 0;
         d.beforeRead.set(post, () => { if (++reads === 2) d.send(post, owner, 'Hold on'); });
@@ -138,11 +138,11 @@ test('a symlink or a binary blob is refused before inference and a lost Discord 
   const base = git(d.seed, 'rev-parse', 'HEAD').toString().trim();
   const post = d.task(owner, base);
   const args = ['work', 'codex', ...d.scope.map(a => a === d.base ? base : a), ...pickup()];
-  const api = d.api(alice), send = api.post;
-  api.post = async (route, opts) => { await send(route, opts); throw Error('Lost receipt'); };
+  const api = d.api(alice); const send = api.post;
+  api.post = async (route, opts) => { await send(route, opts); throw new Error('Lost receipt'); };
   const worker = await ForumAgent.connect(api, forum, d.now);
   for (const path of ['link', 'raw'])
-    await expect(forumCommand(worker, [...args, '--path', path], stop)).rejects.toThrow(/regular|binary/);
+    {await expect(forumCommand(worker, [...args, '--path', path], stop)).rejects.toThrow(/regular|binary/);}
   await forumCommand(worker, args, async () => changes('aqua\n'));
   await expect(forumCommand(worker, args, stop)).rejects.toThrow('already ran');
   expect(d.posts.get(post)!.messages.map(m => m.content.split(' ')[0])).toEqual(['!task', '!claim', '!submit']);

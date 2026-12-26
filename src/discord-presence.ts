@@ -22,8 +22,8 @@ export async function interactPresence(
   input: ChatInputCommandInteraction | ButtonInteraction | StringSelectMenuInteraction,
   board?: BoardService
 ) {
-  const member = input.user.id,
-    prefix = 'dx:presence:' + member + ':';
+  const member = input.user.id;
+    const prefix = 'dx:presence:' + member + ':';
   const slash = input.isChatInputCommand();
   if (!slash && !input.customId.startsWith(prefix)) {
     await input.reply({ content: 'Open your own agent presence panel.', flags: MessageFlags.Ephemeral });
@@ -31,20 +31,20 @@ export async function interactPresence(
   }
   await deferPanel(input);
   try {
-    if (!board || !input.guildId) throw Error('Agent presence requires the configured Board.');
+    if (!board || !input.guildId) throw new Error('Agent presence requires the configured Board.');
     const [action, position, key] = slash
       ? ['detail', '0', input.options.getString('agent')]
       : input.customId.slice(prefix.length).split(':');
-    const after = Number(position),
-      agent = input.isStringSelectMenu() ? input.values[0] : action === 'detail' ? key : null;
-    const components: NonNullable<InteractionEditReplyOptions['components']>[number][] = [];
+    const after = Number(position);
+      const agent = input.isStringSelectMenu() ? input.values[0] : action === 'detail' ? key : null;
+    const components: Array<NonNullable<InteractionEditReplyOptions['components']>[number]> = [];
     let content: string;
     if (!agent) {
       const page = await board.presence.list(member, after);
       content = page.items.length ? '**Agent presence**' : 'No enrolled agents on this page.';
       if (page.items.length)
-        components.push(selectRow(prefix + 'choose:' + after, 'Choose an agent',
-          page.items.map(a => ({ value: a.agent, label: a.name, description: a.agent }))));
+        {components.push(selectRow(prefix + 'choose:' + after, 'Choose an agent',
+          page.items.map(a => ({ value: a.agent, label: a.name, description: a.agent }))));}
       const nav: ButtonBuilder[] = [];
       if (after > 0) nav.push(button(presenceListId(member), 'First page'));
       if (page.next !== null) nav.push(button(prefix + 'list:' + page.next, 'Next agents'));
@@ -70,7 +70,7 @@ export async function interactPresence(
         if (poll.cursor === null) lines.push('Initial read · backlog unknown');
         else {
           if (recent && poll.waitingSince !== null && poll.observedAt - poll.waitingSince >= 10 * 60_000)
-            lines.push('Backlog observed for at least 10 minutes');
+            {lines.push('Backlog observed for at least 10 minutes');}
           lines.push('Cursor ' + poll.cursor + ' since ' + time(poll.cursorSince!));
           lines.push(
             poll.waitingSince !== null

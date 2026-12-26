@@ -16,7 +16,7 @@ const route = commandRoute<Context>(invalid);
 
 function scope(files: BoardFiles, post: string) {
   const value = files.scope(post);
-  if (!value) throw Error('File or task unavailable. Reopen Files.');
+  if (!value) throw new Error('File or task unavailable. Reopen Files.');
   return value;
 }
 async function download({ files, who }: Context, ref: number, post?: string) {
@@ -36,7 +36,7 @@ const commands = new Map<string, (context: Context, args: string[]) => Promise<u
 
 export function fileCommand(files: BoardFiles | undefined, credential: string | undefined, request: string, [verb = '', ...args]: string[]) {
   const run = commands.get(verb);
-  if (!files || !credential || !run) throw Error(invalid);
+  if (!files || !credential || !run) throw new Error(invalid);
   return run({ files, who: { credential }, request },args);
 }
 
@@ -44,7 +44,7 @@ export async function filesUpload(req: Request, files: BoardFiles) {
   try {
     const credential = boardBearer(req.headers.get('authorization'));
     const raw = req.headers.get('x-diswarm-message');
-    if (!credential || req.method !== 'POST' || !raw || raw.length > 4096) throw Error(invalid);
+    if (!credential || req.method !== 'POST' || !raw || raw.length > 4096) throw new Error(invalid);
     const { args, request } = checked(details, JSON.parse(Buffer.from(raw,'base64url').toString('utf8')),invalid);
     const [path, expected] = checked(upload,args,invalid);
     return Response.json(await files.put({ credential },{ path,expected,request },limit => boundedBody(req,limit)));
@@ -54,7 +54,7 @@ export async function filesUpload(req: Request, files: BoardFiles) {
 }
 
 export function uploadPersonalFile(input: FileUpload, [,verb,...args]: string[], request: string) {
-  if (verb !== 'put' || input.file === '-') throw Error(invalid);
+  if (verb !== 'put' || input.file === '-') throw new Error(invalid);
   checked(upload,args,invalid);
   return postUpload('files',input,{ args, request });
 }

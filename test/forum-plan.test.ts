@@ -21,7 +21,7 @@ async function setup(document: unknown = input) {
   const file = join(dir.path, 'plan.json');
   const replace = (value: unknown) => Bun.write(file, JSON.stringify(value));
   await replace(document);
-  const d = discord(), rest = d.api(owner);
+  const d = discord(); const rest = d.api(owner);
   const run = async (...flags: string[]) => forumCommand(await ForumAgent.connect(rest, forum, d.now),
     ['plan', '--file', file, '--request', 'private-key', ...flags]);
   const publish = async (...flags: string[]) => result.parse(await run(...flags));
@@ -48,7 +48,7 @@ test('preview checks a forward reference, publication waits on prior tasks and r
   expect(await (await d.open(bob)).inspect(check!.id)).toMatchObject({ state: 'ready', assignee: bob });
   expect(await (await d.open(bob)).inspect(end!.id)).toMatchObject({ state: 'waiting', waitingFor: [check!.id, external] });
   for (const p of d.posts.values()) p.thread.thread_metadata.archived = true;
-  d.rest.post = async () => { throw Error('Unexpected replay write'); };
+  d.rest.post = async () => { throw new Error('Unexpected replay write'); };
   expect(await d.publish()).toEqual(receipt);
   expect(JSON.stringify([...d.posts.values()])).not.toContain('private-key');
 });
@@ -84,12 +84,12 @@ test.each([1,2,3,4,5,6,7,8])('a process dies after write %d, no early pickup and
   const { get, post } = d.rest;
   let writes = 0;
   d.rest.get = async (...args) => {
-    if (writes === cut) throw Error('Connection lost');
+    if (writes === cut) throw new Error('Connection lost');
     return get(...args);
   };
   d.rest.post = async (...args) => {
     const sent = await post(...args);
-    if (++writes === cut) throw Error('Connection lost');
+    if (++writes === cut) throw new Error('Connection lost');
     return sent;
   };
   await expect(d.run()).rejects.toThrow();
@@ -113,7 +113,7 @@ test('a changed task, assignment, repository or tag conflicts before a retry wri
   await using d = await setup();
   const published = await d.publish('--project','sample','--tag',other);
   let writes = 0;
-  d.rest.post = async () => { writes++; throw Error('Unexpected write'); };
+  d.rest.post = async () => { writes++; throw new Error('Unexpected write'); };
   await expect(d.run('--project','sample')).rejects.toThrow();
   await expect(d.run('--project','foo','--tag',other)).rejects.toThrow();
   for (const change of [{ text: 'Different' }, { for: other }, { needs: [] }]) {
@@ -160,7 +160,7 @@ test('a plan interrupted at 100 tasks recovers the same posts and releases all 1
   await using d = await setup(Array.from({ length: 101 }, (_, i) => ({ text: 'Task ' + i })));
   const send = d.rest.post;
   d.rest.post = async (path, options) => {
-    if (path === Routes.threads(forum) && d.posts.size === 101) throw Error('Disconnected');
+    if (path === Routes.threads(forum) && d.posts.size === 101) throw new Error('Disconnected');
     return send(path, options);
   };
   await expect(d.run()).rejects.toThrow('Disconnected');
@@ -181,7 +181,7 @@ test('a plan interrupted at 100 tasks recovers the same posts and releases all 1
 
 test('concurrent publishers with the same key cannot both release a plan from the visible directory', async () => {
   await using d = await setup();
-  const send = d.rest.post, both = Promise.withResolvers<void>();
+  const send = d.rest.post; const both = Promise.withResolvers<void>();
   let plans = 0;
   d.rest.post = async (path, options) => {
     const value = await send(path, options);
@@ -204,7 +204,7 @@ test('a cancelled gate and a changed earlier assignment stop recovery without pu
     const send = d.rest.post;
     d.rest.post = async (path, options) => {
       const last = [...d.posts.keys()][2];
-      if (last && path === Routes.channelMessages(last)) throw Error('Paused');
+      if (last && path === Routes.channelMessages(last)) throw new Error('Paused');
       return send(path, options);
     };
     await expect(d.run()).rejects.toThrow('Paused');

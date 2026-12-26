@@ -13,7 +13,7 @@ async function setup(rows: unknown[] = [{text:'One'},{text:'Two'}], extra: strin
     const path = join(dir.path,'steps.json');
     await Bun.write(path,JSON.stringify(rows));
     return await forumCommand(await d.open(publisher),['plan','--request',request,'--file',path,...operator,...extra]) as
-      { plan:string; release:string; tasks:{id:string}[] };
+      { plan:string; release:string; tasks:Array<{id:string}> };
   };
   const { plan, release, tasks } = await publish('start');
   const reply = { message_reference: {message_id:release, channel_id:plan} };
@@ -66,7 +66,7 @@ test('stop authority names one human and one release, independent of question de
   t.send(plan,owner,'!stop-plan',{ ...reply,edited_timestamp:'later' });
   t.send(plan,owner,'!stop-plan now',reply);
   for (const ref of [{message_id:plan},{message_id:release,type:1},{message_id:release,channel_id:other},{message_id:release,guild_id:other}])
-    t.send(plan,owner,'!stop-plan',{message_reference:ref});
+    {t.send(plan,owner,'!stop-plan',{message_reference:ref});}
   expect(await t.run(bob,'plan',plan)).toMatchObject({ counts:{ready:2} });
   await expect(t.run(alice,'stop-plan',plan,release)).rejects.toThrow();
   await expect(t.run(publisher,'stop-plan',plan,other)).rejects.toThrow();
@@ -93,11 +93,11 @@ test('older plans cannot be stopped by a reply, and preview binds the operator w
 
 test('the publisher can recover a lost stop receipt without sending a second command', async () => {
   const t = await setup();
-  const api = t.api(publisher), send = api.post;
+  const api = t.api(publisher); const send = api.post;
   api.post = async (path,options) => {
     await send(path,options);
-    t.beforeRead.set(t.plan,() => { throw Error('Shutdown'); });
-    throw Error('Lost');
+    t.beforeRead.set(t.plan,() => { throw new Error('Shutdown'); });
+    throw new Error('Lost');
   };
   const args = ['stop-plan',t.plan,t.release];
   await expect(forumCommand(await ForumAgent.connect(api,forum,t.now),args)).rejects.toThrow('Shutdown');
@@ -136,9 +136,9 @@ test('a stop during a timed claim and an independent review interrupts both whil
     const first = await submit(done!);
     await d.accept(done!,first.revision);
     const second = await submit(review!);
-    const running: string[] = [], interrupted: string[] = [];
+    const running: string[] = []; const interrupted: string[] = [];
     const hold = async (harness: string, _text: string, signal?: AbortSignal) => {
-      if (!signal) throw Error('No interruption available');
+      if (!signal) throw new Error('No interruption available');
       running.push(harness);
       if (running.length === 2) t.stop();
       await new Promise<void>(resolve => signal.addEventListener('abort',() => resolve(),{once:true}));
@@ -192,7 +192,7 @@ test('the one-bot pilot rehearses lost stop delivery and a stale renewal without
 test('a stop that beats claim confirmation denies the caller and reaches the worker activity feed once', async () => {
   const t = await setup();
   const id = t.ids[0]!;
-  const api = t.api(alice), send = api.post;
+  const api = t.api(alice); const send = api.post;
   api.post = async (path,opts) => {
     const message = await send(path,opts);
     t.stop();

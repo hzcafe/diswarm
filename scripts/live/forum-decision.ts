@@ -49,7 +49,7 @@ async function choose(d: Fixture, post: string, sent: string, question: string) 
   await using ui = phone(d, settings);
   const send = ui.rest.post;
   let writes = 0;
-  ui.rest.post = async (...args) => { await send(...args); writes++; throw Error('Simulated acknowledgement loss'); };
+  ui.rest.post = async (...args) => { await send(...args); writes++; throw new Error('Simulated acknowledgement loss'); };
   const sentOnce = await ui.interact(confirm);
   assert(sentOnce.content.includes('Answer posted'));
   assert.equal((await ui.interact(confirm)).content, sentOnce.content);
@@ -94,7 +94,7 @@ async function recoveredAnswer(d: Fixture, post: string, outcome: Awaited<Return
 
 async function idle(d: Fixture, actor: string, args: string[]) {
   const work = ['work', ...args, '--request', 'check', '--limit', '1', ...d.repo];
-  const result = await forumCommand(await d.open(actor), work, async () => { throw Error('Unexpected model call'); });
+  const result = await forumCommand(await d.open(actor), work, async () => { throw new Error('Unexpected model call'); });
   assert.deepEqual(result, { reason: 'idle', receipts: [], used: 0 });
 }
 

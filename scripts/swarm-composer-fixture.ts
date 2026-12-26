@@ -26,14 +26,14 @@ export async function verifyForumComposer(
   }
 ) {
   assert(proof.protocol);
-  const spaces = board.spaces!,
-    founder = { member: owner },
-    actor = 'agent:' + proof.agent,
-    human = 'discord:' + owner;
+  const spaces = board.spaces!;
+    const founder = { member: owner };
+    const actor = 'agent:' + proof.agent;
+    const human = 'discord:' + owner;
   const key = join(config.stateDir, 'replacement-agent.key');
   const cli = credentialCommands(boardCommands(config.stateDir), key, 'space');
-  const user = profilePhone(() => board, config, proof.channel, owner),
-    viewer = profilePhone(() => board, config, proof.channel, guest);
+  const user = profilePhone(() => board, config, proof.channel, owner);
+    const viewer = profilePhone(() => board, config, proof.channel, guest);
   const lane = () => user({ command: 'space', strings: { board: proof.board, path: proof.path } });
   const grant = await spaces.grant(founder, proof.board, proof.path, actor, 'writer', 'composer-worker');
   const guestGrant = await spaces.grant(
@@ -44,9 +44,9 @@ export async function verifyForumComposer(
     'writer',
     'composer-guest'
   );
-  const alias = 'pilot-editor',
-    url = 'https://cdn.discordapp.com/embed/avatars/0.png',
-    second = 'https://cdn.discordapp.com/embed/avatars/1.png';
+  const alias = 'pilot-editor';
+    const url = 'https://cdn.discordapp.com/embed/avatars/0.png';
+    const second = 'https://cdn.discordapp.com/embed/avatars/1.png';
   const body = 'Composer proof ' + proof.task;
   const form = await user({ button: (await lane()).control('Write') });
   const first = await user({
@@ -135,8 +135,8 @@ export async function verifyForumComposer(
   assert.equal(protectedMessage.participant.actor, actor);
   const file = join(config.stateDir, 'composer-reviewed.patch');
   await cli('file', proof.board, proof.path, proof.protocol.reply, proof.protocol.file, '--output', file);
-  const bytes = await readFile(file),
-    digest = createHash('sha256').update(bytes).digest('hex');
+  const bytes = await readFile(file);
+    const digest = createHash('sha256').update(bytes).digest('hex');
   assert.equal(digest, proof.reviewedPatchSha256);
   await spaces.revoke(founder, proof.board, grant.id, 'composer-withdraw-worker');
   await assert.rejects(cli('profiles', proof.board, proof.path), /unavailable/i);

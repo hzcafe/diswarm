@@ -175,7 +175,7 @@ const reportedWindow = {
     return { percent: utilization, resetsAt: Number.isFinite(ms) ? Math.floor(ms / 1000) : null };
   }),
 };
-function reportedLimits(source: keyof typeof reportedWindow, entries: [string, unknown][]): Limit[] {
+function reportedLimits(source: keyof typeof reportedWindow, entries: Array<[string, unknown]>): Limit[] {
   return entries.flatMap(([id, entry]) => {
     const value = reportedWindow[source].safeParse(entry).data;
     return value && Object.hasOwn(windows, id) ? [{ id, ...windows[id]!, resetsAt: value.resetsAt, usedPercent: Math.max(0, Math.min(100, value.percent)) }] : [];
@@ -196,7 +196,7 @@ type AskedQuestion = z.infer<typeof questionsSchema>[number];
 function chosen(q: AskedQuestion, typed: string | number[] | undefined): string {
   if (Array.isArray(typed)) return selectedLabels(q, typed).join(', ');
   const text = typed?.trim();
-  if (!text) throw Error('Every question needs an answer.');
+  if (!text) throw new Error('Every question needs an answer.');
   const pick = (part: string) => {
     const n = /^\d+$/.test(part) ? Number(part) : NaN;
     return q.options[n - 1]?.label ?? q.options.find(o => o.label.toLowerCase() === part.toLowerCase())?.label ?? part;
@@ -219,12 +219,12 @@ export class ClaudeSdkSessions implements SessionHarness {
   readonly owner: string;
   readonly models: Models;
   readonly goals: Goals;
-  private lives = new Map<string, Live>();
-  private starting = new Map<string, Promise<Live>>();
-  private statuses = new Map<string, HarnessStatus>();
+  private readonly lives = new Map<string, Live>();
+  private readonly starting = new Map<string, Promise<Live>>();
+  private readonly statuses = new Map<string, HarnessStatus>();
   private catalog: ModelInfo[] = [];
   private generation = crypto.randomUUID();
-  private steered = new Set<string>();
+  private readonly steered = new Set<string>();
   /** The mode a session last ran in, kept only while it differs from the configured default so a config change still applies. */
   private savedMode(threadId: string): SessionMode {
     const usual = this.settings.permissionMode ?? 'default';
@@ -258,15 +258,15 @@ export class ClaudeSdkSessions implements SessionHarness {
   private discovery?: ReturnType<typeof setInterval>;
   private discovering = false;
   /** Sessions discovery tried and could not link, so it does not retry them every poll. */
-  private undiscoverable = new Set<string>();
+  private readonly undiscoverable = new Set<string>();
   /** Goals set with Claude's `/goal`, tracked from the command until Claude lets the session stop. */
-  private goalRuns = new Map<string, GoalRun | null>();
-  private store: Store;
-  private waits: UsageContinuations;
+  private readonly goalRuns = new Map<string, GoalRun | null>();
+  private readonly store: Store;
+  private readonly waits: UsageContinuations;
   private stopped = false;
 
-  constructor(private host: Pick<Bridge, 'bindSession' | 'eligible' | 'flush' | 'serial' | 'store' | 'config' | 'hasUserInputAfter'>,
-    private sdk: ClaudeSdkPort, private settings: ClaudeSdkConfig, private log: (text: string) => void = console.error) {
+  constructor(private readonly host: Pick<Bridge, 'bindSession' | 'eligible' | 'flush' | 'serial' | 'store' | 'config' | 'hasUserInputAfter'>,
+    private readonly sdk: ClaudeSdkPort, private readonly settings: ClaudeSdkConfig, private readonly log: (text: string) => void = console.error) {
     this.owner = settings.ownerUserId;
     this.store = host.store;
     this.waits = new UsageContinuations(this.store, wait => void this.resumeAtReset(wait).catch(error => this.log('Usage continuation: ' + error)));
@@ -282,7 +282,7 @@ export class ClaudeSdkSessions implements SessionHarness {
   status(): string { return 'ready · ' + this.lives.size + (this.lives.size === 1 ? ' session' : ' sessions') + ' running'; }
   start(): void {
     this.stopped = false;
-    for (const b of this.store.bindings()) if (this.owns(b)) {
+    for (const b of this.store.bindings()) {if (this.owns(b)) {
       // What each session last reported about its allowance, context and cost outlives the bridge process.
       try { const saved = JSON.parse(this.store.getMeta(statusMeta + b.threadId) || 'null'); if (saved && Number.isFinite(saved.reportedAt)) this.statuses.set(b.threadId, saved); }
       catch { /* An unreadable report is replaced by the session's next one. */ }
@@ -296,7 +296,7 @@ export class ClaudeSdkSessions implements SessionHarness {
         else this.waits.restore(kept, 'Claude', Boolean(kept.reason === 'restart' ? this.settings.autoContinueAfterRestart : this.settings.autoContinueAtUsageLimit), text => this.endWait(b, kept, text));
       } else if (cut) this.continueAfterRestart(b, cut);
       this.retire(b);
-    }
+    }}
     if (this.host.config.autoDiscover) {
       this.discovery = setInterval(() => void this.discover(), discoveryMs);
       void this.discover();
@@ -388,19 +388,19 @@ export class ClaudeSdkSessions implements SessionHarness {
       status: { type: this.lives.has(this.id + '/' + s.sessionId) ? 'active' : 'notLoaded' } }));
   }
   async link(nativeId: string): Promise<Binding> {
-    if (!uuid.test(nativeId)) throw Error('Claude session IDs are UUIDs.');
-    if (this.excludedSessionIds(false).has(nativeId)) throw Error('This Claude session is already linked through another harness.');
+    if (!uuid.test(nativeId)) throw new Error('Claude session IDs are UUIDs.');
+    if (this.excludedSessionIds(false).has(nativeId)) throw new Error('This Claude session is already linked through another harness.');
     const existing = this.store.binding(this.id + '/' + nativeId);
     if (existing) return this.host.bindSession(this.id, { id: nativeId, cwd: existing.cwd, name: existing.label });
     const info = (await this.sdk.listSessions({ limit: 200 })).find(s => s.sessionId === nativeId);
-    if (!info?.cwd) throw Error('No saved Claude session has this ID.');
-    if (await this.sdk.openElsewhere(nativeId)) throw Error('This Claude session is open in another Claude process. Close it there first.');
+    if (!info?.cwd) throw new Error('No saved Claude session has this ID.');
+    if (await this.sdk.openElsewhere(nativeId)) throw new Error('This Claude session is open in another Claude process. Close it there first.');
     return this.host.bindSession(this.id, { id: nativeId, cwd: info.cwd, name: info.customTitle || compact(info.summary, 80) });
   }
 
   /** A new session forked from a linked one, bound to an existing Discord post. */
   async forkInto(base: Binding, channel: string, title: string): Promise<Binding> {
-    if (!this.owns(base)) throw Error('The pickup session is not a Claude Code SDK session.');
+    if (!this.owns(base)) throw new Error('The pickup session is not a Claude Code SDK session.');
     const nativeId = await this.sdk.fork(this.nativeIn(base), base.cwd, title);
     const forked = await this.host.bindSession(this.id, { id: nativeId, cwd: base.cwd, name: title }, { channel });
     // The fork answers on the model and effort chosen for the pickup session.
@@ -410,12 +410,12 @@ export class ClaudeSdkSessions implements SessionHarness {
   }
 
   private ensure(binding: Binding): Promise<Live> {
-    if (!this.owns(binding) || !this.host.eligible(binding)) throw Error('This project is outside the configured projectRoots');
+    if (!this.owns(binding) || !this.host.eligible(binding)) throw new Error('This project is outside the configured projectRoots');
     const live = this.lives.get(binding.threadId);
     if (live) return Promise.resolve(live);
     return shareInFlight(this.starting, binding.threadId, async () => {
       const nativeId = this.nativeIn(binding);
-      if (await this.sdk.openElsewhere(nativeId)) throw Error('This Claude session is open in another Claude process.');
+      if (await this.sdk.openElsewhere(nativeId)) throw new Error('This Claude session is open in another Claude process.');
       const inbox = new Inbox();
       const epoch = crypto.randomUUID();
       const state: SessionState = { key: binding.threadId, nativeId, epoch, inbox, pending: new Map(), turn: [], background: 0, interrupting: false,
@@ -462,7 +462,7 @@ export class ClaudeSdkSessions implements SessionHarness {
     return b && this.owns(b) && this.host.eligible(b) ? b : undefined;
   }
   /** Turns the bridge sent to keep Claude's goal in step with the goal card, which shows their outcome. Only a failure gets a card. */
-  private quiet = new Set<string>();
+  private readonly quiet = new Set<string>();
   private publish(binding: Binding, inputId: string, response: SessionResponse): void {
     if (this.quiet.has(inputId)) {
       if (response.status !== 'failed') return void (response.status === 'working' || this.quiet.delete(inputId));
@@ -564,7 +564,7 @@ export class ClaudeSdkSessions implements SessionHarness {
       catch (error) {
         // Just after a restart the Claude process of the stopped bridge can still be exiting and holds the session.
         if (wait.reason === 'restart' && Date.now() - wait.resetsAt < restartGraceMs && await this.sdk.openElsewhere(this.nativeIn(binding)))
-          return this.waits.arm({ ...wait, resetsAt: Date.now() + 1000 });
+          {return this.waits.arm({ ...wait, resetsAt: Date.now() + 1000 });}
         return this.endWait(binding, wait, 'Could not reopen the Claude session: ' + String(error).replace(/\.$/, '') + '. Send a message to continue.');
       }
       if (this.stopped) { this.close(live, 'Diswarm stopped.'); return; }
@@ -680,7 +680,7 @@ export class ClaudeSdkSessions implements SessionHarness {
       // under the undocumented `unifiedWindows`, read here defensively.
       const info = message.rate_limit_info;
       if (this.settings.autoContinueAtUsageLimit && binding && message.session_id === live.nativeId)
-        this.updateReset(live, binding, info);
+        {this.updateReset(live, binding, info);}
       const { unifiedWindows } = eventWindows.parse(info);
       const updates = reportedLimits('event', [[info.rateLimitType ?? '', info], ...Object.entries(unifiedWindows)]);
       if (updates.length) this.saveStatus(live, s => { s.limits = mergedLimits(s.limits, updates); });
@@ -822,7 +822,7 @@ export class ClaudeSdkSessions implements SessionHarness {
     const toolUseID = options.toolUseID;
     return this.ask<PermissionResult>(live, options.signal, denyPermission, () => {
       const questions = tool === 'AskUserQuestion' && questionsSchema.safeParse(input.questions).data;
-      if (questions) return {
+      if (questions) {return {
         id: toolUseID, method: 'item/tool/requestUserInput', params: { questions: questions.map((q, i) => ({ id: String(i),
           header: compact(q.header || 'Question ' + (i + 1), 45), question: compact(q.question, 1000), multiSelect: q.multiSelect,
           options: q.options.map(o => ({ label: o.label, description: compact(o.description, 300) })) })) },
@@ -831,8 +831,8 @@ export class ClaudeSdkSessions implements SessionHarness {
           answer: (submit, answers) => submit({ behavior: 'allow', toolUseID, updatedInput: {
             ...input, answers: Object.fromEntries(questions.map((q, i) => [q.question, chosen(q, answers?.[String(i)])])) } }),
         },
-      };
-      if (tool === 'ExitPlanMode' && typeof input.plan === 'string') return {
+      };}
+      if (tool === 'ExitPlanMode' && typeof input.plan === 'string') {return {
         id: toolUseID, method: 'harness/plan', params: { plan: compact(input.plan, 60000) },
         actions: {
           decline: submit => submit({ behavior: 'deny', message: 'The user wants to keep planning. Revise the plan or ask what to change.', toolUseID }),
@@ -840,7 +840,7 @@ export class ClaudeSdkSessions implements SessionHarness {
           acceptEdits: submit => submit({ behavior: 'allow', updatedInput: input, toolUseID,
             updatedPermissions: [{ type: 'setMode', mode: 'acceptEdits', destination: 'session' }] }),
         },
-      };
+      };}
       const suggestions = structuredClone((options.suggestions ?? []).filter(s => s.type === 'addRules' || s.type === 'addDirectories' || s.type === 'setMode')
         .filter(s => s.type !== 'addRules' || s.behavior === 'allow'))
         .map(s => ({ ...s, destination: 'session' as const }));
@@ -897,7 +897,7 @@ export class ClaudeSdkSessions implements SessionHarness {
     decide: async (binding: Binding, approval: Approval, response: ApprovalResponse) => {
       const live = this.lives.get(binding.threadId);
       if (!live || approval.threadId !== binding.threadId || this.owner !== response.actor)
-        throw Error('This permission cannot be answered from this thread.');
+        {throw new Error('This permission cannot be answered from this thread.');}
       await live.approvals.answer(approval, response);
       this.resumeWorking(live, binding);
       void this.host.flush();
@@ -910,10 +910,10 @@ export class ClaudeSdkSessions implements SessionHarness {
     if (!ready.length) return;
     const wait = this.waits.get(binding.threadId);
     if (this.lives.get(binding.threadId)?.limitedTurn || (wait?.phase === 'waiting' && this.waits.hasNewerInput(wait)))
-      this.cancelWaiting(binding, 'A newer message superseded the automatic continuation.');
+      {this.cancelWaiting(binding, 'A newer message superseded the automatic continuation.');}
     const live = await this.ensure(binding);
     for (const input of ready) {
-      const images = (JSON.parse(input.images) as { url: string }[]).flatMap(image => {
+      const images = (JSON.parse(input.images) as Array<{ url: string }>).flatMap(image => {
         const match = /^data:(image\/(?:png|jpeg|gif|webp));base64,([A-Za-z0-9+/=]+)$/.exec(image.url);
         return match ? [{ type: 'image' as const, source: { type: 'base64' as const, media_type: match[1] as 'image/png', data: match[2]! } }] : [];
       });
@@ -1007,18 +1007,18 @@ export class ClaudeSdkSessions implements SessionHarness {
   async stopTurn(binding: Binding): Promise<SteerStatus> {
     if (this.cancelWaiting(binding, 'Automatic continuation cancelled.')) return 'Accepted';
     const live = this.lives.get(binding.threadId);
-    if (!live?.pending.size) throw Error(noActiveTurn);
+    if (!live?.pending.size) throw new Error(noActiveTurn);
     live.interrupting = true;
     try { await live.query.interrupt(); return 'Accepted'; }
     catch { return 'Unconfirmed'; }
   }
   async steer(binding: Binding, request: TurnControl): Promise<SteerStatus> {
     const live = this.lives.get(binding.threadId);
-    if (!request.text?.trim()) throw Error('Steering needs a message.');
+    if (!request.text?.trim()) throw new Error('Steering needs a message.');
     if (this.steered.has(request.interactionId)) return 'Accepted';
     // The steer answers on the card of the message being worked on, else the latest one waiting.
     const current = live ? this.currentInput(live) : undefined;
-    if (!live || !current) throw Error(noActiveTurn + ' Send a message instead.');
+    if (!live || !current) throw new Error(noActiveTurn + ' Send a message instead.');
     this.steered.add(request.interactionId);
     if (this.steered.size > 500) this.steered.delete(this.steered.values().next().value!);
     const id = messageUuid('steer:' + request.interactionId);
@@ -1151,12 +1151,12 @@ export class ClaudeSdkSessions implements SessionHarness {
           return this.currentGoal(binding)!;
         }
         const run = this.trackedGoal(binding);
-        if (!run || run.goal.status === 'complete') throw Error('There is no goal to change. Create one first.');
+        if (!run || run.goal.status === 'complete') throw new Error('There is no goal to change. Create one first.');
         if (change.tokenBudget !== undefined) {
           const goal = { ...this.currentGoal(binding)!, tokenBudget: change.tokenBudget };
           this.goalRuns.set(binding.threadId, { ...run, goal, tokensAtStart: this.tokensNow(binding) - goal.tokensUsed });
         } else if (change.status === 'paused') {
-          if (run.held) throw Error('This goal is already stopped. Choose Resume to continue it.');
+          if (run.held) throw new Error('This goal is already stopped. Choose Resume to continue it.');
           this.holdGoal(binding, 'paused');
           await this.command(binding, '/goal clear', interactionId, true, true);
         } else {
@@ -1222,9 +1222,9 @@ export class ClaudeSdkSessions implements SessionHarness {
     if (live) {
       try {
         const context = await withDeadline(live.query.getContextUsage(), 3000);
-        if (Number.isFinite(context.percentage)) this.saveStatus(live, s => {
+        if (Number.isFinite(context.percentage)) {this.saveStatus(live, s => {
           s.context = { usedPercent: Math.max(0, Math.min(100, context.percentage)), windowTokens: Number.isSafeInteger(context.maxTokens) && context.maxTokens > 0 ? context.maxTokens : s.context?.windowTokens ?? null };
-        });
+        });}
       } catch (error) { this.log('Claude context usage: ' + error); }
       await this.refreshAllowance(live);
     }

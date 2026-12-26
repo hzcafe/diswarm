@@ -37,10 +37,10 @@ test('the plan preview discloses public counts. Recovery reads the landed reply 
   expect(t.preview.content).toContain('public token counts');
   expect(t.posts.get(t.post)!.messages[1]!.content).toContain('Public worker');
   expect((await t.panel()).content).toContain('No claims yet');
-  const transport = t.api(alice), send = transport.post;
+  const transport = t.api(alice); const send = transport.post;
   transport.post = async (...args) => {
     await send(...args);
-    throw Error('Lost response');
+    throw new Error('Lost response');
   };
   const worker = await ForumAgent.connect(transport,forum,t.now);
   const text = 'A'.repeat(1994 - writingFooter('0'.repeat(64)).length);
@@ -70,7 +70,7 @@ test('the plan preview discloses public counts. Recovery reads the landed reply 
   expect((await fresh.interact(card.press('All tasks'))).content).toContain('1/1 done');
   expect(await t.status()).toMatchObject({reporting:true,totals:{tokens:1234,measured:1,missing:0},
     participants:[{id:alice,held:0,claims:1,work:1,reviews:0,codex:1234,lastSample:reply.id}]});
-  await t.work(async ()=>{ throw Error('Unexpected inference'); });
+  await t.work(async ()=>{ throw new Error('Unexpected inference'); });
   expect(t.reads.has(t.neighbor)).toBeFalse();
   expect(JSON.stringify([...t.posts])).toBe(saved);
 });
@@ -218,7 +218,7 @@ test('draft and confirmation bind the sharing choice, with planning separate fro
   const control = confirmation.press('Confirm publication');
   d.posts.get(post)!.messages[0]!.content = header+'\nWrite a greeting';
   expect((await ui.interact(control)).content).not.toContain('confirmed');
-  expect(await forumCommand(await d.open(publisher),role,async ()=>{ throw Error('Unexpected draft'); }))
+  expect(await forumCommand(await d.open(publisher),role,async ()=>{ throw new Error('Unexpected draft'); }))
     .toMatchObject({events:[]});
   expect(d.posts.size).toBe(1);
 });

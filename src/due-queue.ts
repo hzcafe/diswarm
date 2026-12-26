@@ -3,7 +3,7 @@ export class DueQueue<Row extends { due: number }> {
   private timer?: ReturnType<typeof setTimeout>;
   private closed = false;
 
-  constructor(private next: () => Row | null, private deliver: (row: Row) => Promise<void>) {
+  constructor(private readonly next: () => Row | null, private readonly deliver: (row: Row) => Promise<void>) {
     this.schedule();
   }
 

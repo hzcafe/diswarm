@@ -63,7 +63,7 @@ async function add(d:Fixture, context:Launch) {
   const token = preview.press('Confirm task');
   assert((await ui.interact(token)).content.includes('Task requested'));
   const publish = ['serve','publish',...scope,'--base',d.base,...d.repo,'--once'];
-  const scan = async () => await forumCommand(await d.open(publisher),publish) as {events:{action:string;task:string}[];unavailable:string[]};
+  const scan = async () => await forumCommand(await d.open(publisher),publish) as {events:Array<{action:string;task:string}>;unavailable:string[]};
   const status = await scan();
   const added = status.events[0];
   assert(added?.task && added.action==='added' && !status.unavailable.length);
@@ -121,7 +121,7 @@ async function handoff(d:Fixture, context:Launch, harness:Harness) {
   assert.equal(posts.filter(m=>m.author.id===carol).length,1);
   assert.equal(posts.filter(m=>m.content.startsWith('!plan-control ')).length,1);
   const before = JSON.stringify(posts);
-  const replay = await forumCommand(await d.open(carol),args,async()=>{ throw Error('Unexpected pickup'); }) as {used:number};
+  const replay = await forumCommand(await d.open(carol),args,async()=>{ throw new Error('Unexpected pickup'); }) as {used:number};
   assert.equal(replay.used,1);
   assert.equal(JSON.stringify(posts),before);
   return {replaced:harness,ended,priorRequests:replay.used,lateWrites:0,receipts:1};
@@ -158,7 +158,7 @@ async function transfer(d:Fixture, proposal:string, task:string, number:number) 
   assert(preview.content.includes(review.hash));
   const token = preview.press('Confirm change');
   const send = ui.rest.post;
-  ui.rest.post = async (...args)=>{ await send(...args); throw Error('Lost confirmation'); };
+  ui.rest.post = async (...args)=>{ await send(...args); throw new Error('Lost confirmation'); };
   const receipt = await ui.interact(token);
   assert(receipt.content.includes('View receipt'));
   assert.equal((await ui.interact(token)).content,receipt.content);
@@ -324,7 +324,7 @@ async function trial(d:Fixture, author:Harness, reviewer:Harness) {
   if (added) {
     const more = (actor:string,args:string[],writes=0)=>joinProcess(d,added.id,[post,plan,task],{actor,args,writes});
     for (const [id,args] of [[alice,edit],[selected,review]] as const)
-      assert.equal((await more(id,args)).events[0].action,'limit');
+      {assert.equal((await more(id,args)).events[0].action,'limit');}
     if (pause) {
       const snapshot = JSON.stringify([...d.posts]);
       const held = await more(alice,inspect);

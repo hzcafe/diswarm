@@ -32,7 +32,7 @@ export const writingFooter = (digest: string) => '\n-# Inputs SHA-256 `' + diges
 export function completion(text: string, bot?: boolean) {
   const digest = bot && text.match(/`([0-9a-f]{64})`$/)?.[1];
   if (digest && text.endsWith(writingFooter(digest)))
-    return { result:text.slice(0, -writingFooter(digest).length), writtenInputs:digest };
+    {return { result:text.slice(0, -writingFooter(digest).length), writtenInputs:digest };}
   return { result:text };
 }
 

@@ -10,8 +10,8 @@ import type { Config } from '../src/config.js';
 test('a forum drain survives restart, fences new work and preserves admitted retries', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'dx-drain-'));
   const db = join(dir, 'discordex.sqlite');
-  let store = new Store(db),
-    board = new BoardService(store, '7', () => {});
+  let store = new Store(db);
+    let board = new BoardService(store, '7', () => {});
   const run = (...args: string[]) => boardCli(dir, [...args, '--profile', 'operator']).then(JSON.parse);
   try {
     board.listen(dir);

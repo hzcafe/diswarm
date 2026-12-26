@@ -50,12 +50,12 @@ export function confirmedFiles(
   message: string,
   delivery: Delivery
 ): UploadedFile[] | undefined {
-  const expected: { name: string; hash: string }[] = [...(delivery.artifacts ?? [])];
+  const expected: Array<{ name: string; hash: string }> = [...(delivery.artifacts ?? [])];
   if (delivery.file)
-    expected.unshift({
+    {expected.unshift({
       name: delivery.file.name,
       hash: sha256Hex(delivery.file.content)
-    });
+    });}
   const raw = store.getMeta(attachmentReceiptKey(post, message, delivery));
   if (raw == null && delivery.boardTask?.contributor?.correction?.ticket) return;
   const files: UploadedFile[] = JSON.parse(raw ?? '[]');
@@ -63,7 +63,7 @@ export function confirmedFiles(
     files.length === expected.length &&
     expected.every((e) => files.some((f) => sameNamedFile(f, e) && /^[1-9]\d{0,19}$/.test(f.id)))
   )
-    return files;
+    {return files;}
 }
 const receiptColumns = 'origin,native,task,actor,digest,entry,post,boundary,adoption';
 
@@ -163,7 +163,7 @@ export async function readPublicationExport(path: string | undefined, store: Sto
       Buffer.from(receiptSignature(secret, forum, origin, signed.copies), 'hex')
     )
   )
-    throw new Error('Invalid native publication receipt signature or origin.');
+    {throw new Error('Invalid native publication receipt signature or origin.');}
   for (const copy of signed.copies) {
     if (copies.has(copy.native) || copy.origin !== origin) throw new Error('Invalid native publication identity.');
     copies.set(copy.native, copy);
@@ -191,7 +191,7 @@ async function readReply(
 ) {
   const boundary = report.nativeHistory;
   if (Number(native) <= boundary.cursor || !isDeepStrictEqual(nativeCheckpoint(dir, boundary.cursor), boundary))
-    throw unavailable();
+    {throw unavailable();}
   function readJournal() {
     using db = openBoardLog(dir, false);
     const event = journalPost(db, Number(native));
@@ -206,7 +206,7 @@ async function readReply(
   if (!receipt.ok) throw unavailable();
   const { message: m }: { message?: MessageView } = await receipt.json();
   if (!m || !matchesFields(m, { id: native, channel: 'tasks/' + report.forum, re: root, revision: revision ?? Number(native) }))
-    throw unavailable();
+    {throw unavailable();}
   const thread = await authority.request(actor, '/messages/' + root + '?limit=1');
   if (!thread.ok) throw unavailable();
   const { message: parent }: { message: MessageView } = await thread.json();
@@ -227,12 +227,12 @@ async function readReply(
     !isDeepStrictEqual(body.attachments ?? [], m.attachments) ||
     !isDeepStrictEqual(body.replyTo, m.replyTo === null ? null : Number(m.replyTo))
   )
-    throw unavailable();
+    {throw unavailable();}
 
   const files: UploadFile[] = [];
   let total = 0;
   if (m.attachments.length && (!limits.enabled || m.attachments.length > limits.maxFiles))
-    throw new Error('Native evidence exceeds the configured attachment limits.');
+    {throw new Error('Native evidence exceeds the configured attachment limits.');}
   for (const a of m.attachments) {
     const file = await verifiedNativeUpload(dir, authority, a.id, () => actor);
     const artifact = publishedArtifact(file);
@@ -244,7 +244,7 @@ async function readReply(
       !artifactExtensions.has(extname(artifact.name).toLowerCase()) ||
       files.some((f) => f.name === artifact.name)
     )
-      throw new Error('Native evidence has an unsupported name, size or type.');
+      {throw new Error('Native evidence has an unsupported name, size or type.');}
     files.push({ ...artifact, data: file.bytes });
   }
   const fullText = card(m.text, { title: 'Task reply' }, 'reply.txt').file;
@@ -254,7 +254,7 @@ async function readReply(
       Buffer.byteLength(m.text) > limits.maxFileBytes ||
       total + Buffer.byteLength(m.text) > limits.maxTotalBytes)
   )
-    throw new Error('The complete native reply exceeds the configured attachment limits.');
+    {throw new Error('The complete native reply exceeds the configured attachment limits.');}
   return {
     text: body.text as string,
     changes,
@@ -281,18 +281,18 @@ export async function publishNativeReply(
   if (!/^[1-9]\d{0,14}$/.test(native) || !/^local:\d+\+[\w.-]{1,80}$/.test(actor)) throw unavailable();
   const forum = board.tasks.forum;
   const { report, bindings } = await readSignedTaskStage(stage, forum, secret);
-  const binding = bindings.find((b) => b.task === task),
-    root = report.mappings.find((m) => m.source === task)?.upstream;
+  const binding = bindings.find((b) => b.task === task);
+    const root = report.mappings.find((m) => m.source === task)?.upstream;
   if (!root || !binding || !currentPublication(board, binding)) throw unavailable();
-  const original = await realpath(join(stage, 'upstream')),
-    changed = await realpath(writer);
+  const original = await realpath(join(stage, 'upstream'));
+    const changed = await realpath(writer);
   if (
     changed === original ||
     changed.startsWith(original + sep) ||
     original.startsWith(changed + sep) ||
     !(await lstat(join(changed, 'local.db'))).isFile()
   )
-    throw unavailable();
+    {throw unavailable();}
   await using scratch = await temporaryDirectory(join(tmpdir(), 'discordex-publish-'));
   if (scratch.path.startsWith(changed + sep)) throw unavailable();
   await copyRegular(changed, scratch.path);
@@ -315,7 +315,7 @@ export async function publishNativeReply(
             !tip.removed ||
             !matchesFields(tip, { revision: copy.revision, actor: copy.actor })
           )
-            throw unavailable();
+            {throw unavailable();}
         } else board.tasks.checkDiscussionEntry(currentTask, copy.entry);
         if (copy.direction === 'incoming') {
           const current = board.tasks.source(copy.post, copy.message);
@@ -324,12 +324,12 @@ export async function publishNativeReply(
             (!correction && current.seq !== copy.revision) ||
             current.type === 'message.deleted'
           )
-            throw unavailable();
+            {throw unavailable();}
         } else {
           const sent = outboxDelivery(store.db, 'board-entry:' + forum + ':' + copy.entry, copy.post);
           if (!sent?.delivered || !copy.delivery || sent.message !== copy.message ||
             sent.generation !== copy.delivery.generation || (!correction && sent.revision !== copy.delivery.revision))
-            throw unavailable();
+            {throw unavailable();}
         }
         replyTo = copy.message;
       } else {
@@ -338,7 +338,7 @@ export async function publishNativeReply(
           parent?.state !== 'delivered' ||
           !matchesFields(parent, { task, post: binding.post, adoption: binding.adoption })
         )
-          throw unavailable();
+          {throw unavailable();}
         replyTo = parent.message;
       }
     }

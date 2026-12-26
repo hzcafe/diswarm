@@ -45,7 +45,7 @@ export function noteRevision(message: NoteMessage) {
   const author = decodeBoardActor(message.by.actor);
   if (message.deleted || message.re !== null || author === undefined ||
       message.labels.version !== String(version) || !/^[0-9a-f]{64}$/.test(message.labels.request ?? ''))
-    throw Error(invalid);
+    {throw new Error(invalid);}
   return {
     metadata: { version, author, date: message.createdAt, bytes, digest },
     async body(download: Download) {
@@ -70,13 +70,13 @@ export const readNoteBody = async (message: NoteMessage, download: Download) => 
 
 export class BoardNotes {
   private authority?: ReturnType<typeof openBoardAuthority>;
-  private lanes = new KeyedQueue();
-  private requests = new Set<Promise<Response>>();
-  private checkedScopes = new Set<string>();
+  private readonly lanes = new KeyedQueue();
+  private readonly requests = new Set<Promise<Response>>();
+  private readonly checkedScopes = new Set<string>();
   constructor(
-    private store: Store,
-    private service: BoardService,
-    private dir: string
+    private readonly store: Store,
+    private readonly service: BoardService,
+    private readonly dir: string
   ) {
     store.db.exec(
       'CREATE TABLE IF NOT EXISTS board_note_receipts (scope TEXT, actor TEXT, request TEXT, input TEXT, version INTEGER, PRIMARY KEY(scope,actor,request)); CREATE INDEX IF NOT EXISTS board_note_receipts_latest ON board_note_receipts(scope,version DESC)'
@@ -110,7 +110,7 @@ export class BoardNotes {
           !(await this.service.postAccess(member, channel, write ? 'write' : 'read')) ||
           this.service.tasks.inThread(channel)?.recordAfter !== original
         )
-          throw new Error('These notes are unavailable in this post.');
+          {throw new Error('These notes are unavailable in this post.');}
         this.service.checkOpen();
       }
     };
@@ -126,7 +126,7 @@ export class BoardNotes {
       ? { channel: task.channel, boundary: task.recordAfter }
       : this.service.assigned.notePost(actor, id);
     if (!channel || !boundary || (action === 'save-notes' && position !== boundary))
-      throw new Error('Open the notes from the current task post.');
+      {throw new Error('Open the notes from the current task post.');}
     const access: NotesAccess = {
       actor,
       channel,
@@ -136,14 +136,14 @@ export class BoardNotes {
         this.service.checkOpen();
         const current = this.service.tasks.inThread(channel);
         if (current?.id !== id || current.recordAfter !== boundary)
-          throw new Error('Open the notes from the current task post.');
+          {throw new Error('Open the notes from the current task post.');}
       }
     };
     if (action === 'notes' && args.length <= 3)
-      return { boundary, ...(await this.read(access, position === undefined ? undefined : Number(position))) };
+      {return { boundary, ...(await this.read(access, position === undefined ? undefined : Number(position))) };}
     if (action === 'note-history' && args.length <= 3) return { boundary, ...(await this.history(access, position)) };
     if (action === 'save-notes' && args.length === 4 && typeof body === 'string')
-      return { boundary, ...(await this.save(access, request, Number(base), body)) };
+      {return { boundary, ...(await this.save(access, request, Number(base), body)) };}
     throw new Error(
       'Use notes TASK [VERSION], note-history TASK [BEFORE], or save-notes TASK BOUNDARY VERSION --file NOTES.md.'
     );
@@ -157,7 +157,7 @@ export class BoardNotes {
     if (before) query.set('before', before);
     const response = await this.request(access.actor, '/threads?' + query);
     if (!response.ok) throw new Error('The Board could not read the note history.');
-    const result: { threads: { message: MessageView }[]; older: string | null } = await response.json();
+    const result: { threads: Array<{ message: MessageView }>; older: string | null } = await response.json();
     return { messages: result.threads.map((t) => t.message).reverse(), older: result.older };
   }
   private async checkBackup(access: NotesAccess) {
@@ -178,7 +178,7 @@ export class BoardNotes {
         version !== receipt.version ||
         ![version, version - 1].some((base) => sha256Json([base, digest]) === receipt.input)
       )
-        throw mismatchedBackup();
+        {throw mismatchedBackup();}
     }
     this.checkedScopes.add(scope);
   }
@@ -192,7 +192,7 @@ export class BoardNotes {
   private async find(access: NotesAccess, version?: number) {
     if (version === 0) return;
     if (version !== undefined && (!Number.isSafeInteger(version) || version < 0))
-      throw new Error('Use a nonnegative note version.');
+      {throw new Error('Use a nonnegative note version.');}
     const [message] = (await this.versions(access, 1, version === undefined ? undefined : 'version=' + version))
       .messages;
     if (!message && version !== undefined) throw new Error('That note version is unavailable.');
@@ -212,7 +212,7 @@ export class BoardNotes {
   }
   async save(access: NotesAccess, request: string, base: number, body: string): Promise<NoteVersion> {
     if (!Number.isSafeInteger(base) || base < 0 || typeof body !== 'string' || !request || request.length > 200)
-      throw new Error('Supply the version you edited and a request ID.');
+      {throw new Error('Supply the version you edited and a request ID.');}
     const data = Buffer.from(body);
     if (decodeNote(data) !== body) throw new Error('Use valid Unicode in notes.');
     await access.check(true);
@@ -221,11 +221,11 @@ export class BoardNotes {
   private async commit(access: NotesAccess, request: string, base: number, data: Buffer): Promise<NoteVersion> {
     await access.check(true);
     await this.checkBackup(access);
-    const scope = this.scope(access),
-      actor = access.actor,
-      digest = sha256Hex(data);
-    const key = sha256Json([actor, request]),
-      input = sha256Json([base, digest]);
+    const scope = this.scope(access);
+      const actor = access.actor;
+      const digest = sha256Hex(data);
+    const key = sha256Json([actor, request]);
+      const input = sha256Json([base, digest]);
     const prior = this.store.db
       .query<
         { input: string; version: number },
@@ -235,7 +235,7 @@ export class BoardNotes {
     const recovered = (message: MessageView) => {
       const saved = noteMetadata(message);
       if (saved.version !== base + 1 || saved.digest !== digest || saved.author !== actor)
-        throw new Error('This notes request ID was already used for different content.');
+        {throw new Error('This notes request ID was already used for different content.');}
       return saved;
     };
     let result: NoteVersion;
@@ -257,8 +257,8 @@ export class BoardNotes {
           throw new NotesConflict(result.version);
         }
         if (result.digest !== digest) {
-          let inline: string | undefined,
-            attachments: string[] = [];
+          let inline: string | undefined;
+            let attachments: string[] = [];
           if (data.length <= 6000) inline = data.toString('base64');
           else {
             await access.check(true);

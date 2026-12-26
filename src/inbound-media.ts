@@ -10,7 +10,7 @@ import type { InputImage } from './types.js';
 export type InputAttachment = Pick<Attachment, 'name' | 'url' | 'contentType' | 'size'>;
 export type MessageAttachments = ReadonlyMap<string, InputAttachment>;
 export interface IncomingMedia {
-  previews: { image: InputImage; caption: string }[];
+  previews: Array<{ image: InputImage; caption: string }>;
   notes: string[];
   warnings: string[];
   originals?: SavedMedia[];
@@ -82,7 +82,7 @@ export async function prepareIncomingMedia(attachments: MessageAttachments, fetc
   const limits = context?.cache.limits ?? { ...defaultInbound, maxFileBytes: inboundLimits.fileBytes, maxTotalBytes: inboundLimits.totalBytes };
   const previews: IncomingMedia['previews'] = [];
   const notes: string[] = []; const warnings: string[] = []; const originals: SavedMedia[] = [];
-  let downloaded = 0, encoded = 0, attempted = 0;
+  let downloaded = 0; let encoded = 0; let attempted = 0;
   let retry = false;
   for (const [attachmentId, file] of attachments) {
     const key = `attachment:${attachmentId}`;

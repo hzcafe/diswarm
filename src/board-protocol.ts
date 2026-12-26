@@ -82,7 +82,7 @@ function observer(board: BoardService, keys: string[], deadline?: () => number |
 }
 
 function waitSeconds(query: URLSearchParams, maximum: number) {
-  const values = query.getAll('wait'), seconds = Number(values[0] ?? 0);
+  const values = query.getAll('wait'); const seconds = Number(values[0] ?? 0);
   return values.length <= 1 && seconds >= 0 && seconds <= maximum ? seconds : undefined;
 }
 
@@ -95,7 +95,7 @@ async function events(req: Request, url: URL, run: Run, observe: Observe) {
   }
   const wait = waitSeconds(query, 300);
   if (wait === undefined || (query.has('wait') && query.has('last')))
-    return error(400, 'invalid_request', 'Use a wait of 0–300 seconds. Read the newest events with last alone.');
+    {return error(400, 'invalid_request', 'Use a wait of 0–300 seconds. Read the newest events with last alone.');}
   query.delete('wait');
   const next = async (seconds: number, signal: AbortSignal) => {
     const startingAfter = query.get('after');
@@ -150,8 +150,8 @@ export async function boardProtocol(board: BoardService, spaces: BoardSpaces, re
   const url = new URL(req.url);
   const match = /^\/sdk\/([a-f0-9-]{36})(\/.*)$/.exec(url.pathname);
   if (!match) return unavailable();
-  const id = match[1]!,
-    path = match[2]!;
+  const id = match[1]!;
+    const path = match[2]!;
   const token = boardBearer(req.headers.get('authorization'));
   if (!token) return error(401, 'unauthorized', 'Supply an enrolled agent credential.');
   let agent: string;
@@ -166,7 +166,7 @@ export async function boardProtocol(board: BoardService, spaces: BoardSpaces, re
   }
   // Board policy mutation belongs to the Board-wide manager session. A worker has only lane rights.
   if (req.method === 'POST' && /^\/grants(?:\/batch|\/[^/]+\/(?:revoke|update))?$/.test(path))
-    return error(403, 'forbidden', 'Changing grants requires Board management rights.');
+    {return error(403, 'forbidden', 'Changing grants requires Board management rights.');}
   const key = req.headers.get('x-discordex-integration');
   const grant = req.headers.get('x-discordex-grant');
   if ((key === null) !== (grant === null) || (grant !== null && !/^g[1-9][0-9]*$/.test(grant))) return unavailable();
@@ -174,14 +174,14 @@ export async function boardProtocol(board: BoardService, spaces: BoardSpaces, re
   const binding = key && grant ? { key, grant, channel } : undefined;
   const operation = operationFor(req.method, path, !!binding);
   if (!operation)
-    return error(501, 'not_supported', 'This operation is unavailable on a worker connection.');
+    {return error(501, 'not_supported', 'This operation is unavailable on a worker connection.');}
   const headers = new Headers();
   for (const name of ['content-type', 'x-board-profile', 'x-board-filename'])
-    if (req.headers.has(name)) headers.set(name, req.headers.get(name)!);
+    {if (req.headers.has(name)) headers.set(name, req.headers.get(name)!);}
   const rights = ['read', 'post', 'react', 'label'] as const;
   try {
     if (req.headers.has('x-board-scope'))
-      return error(400, 'invalid_scope', 'Use x-board-can to narrow this connection.');
+      {return error(400, 'invalid_scope', 'Use x-board-can to narrow this connection.');}
     const cap = compileAccess(parseCan(req.headers.get('x-board-can') ?? '*=all'));
     if (binding) {
       if (req.headers.has('x-board-can')) headers.set('x-board-can', req.headers.get('x-board-can')!);
@@ -229,9 +229,9 @@ export async function boardProtocol(board: BoardService, spaces: BoardSpaces, re
       }
       if (path !== '/openapi.json' || !res.ok) return res;
       const api = await res.json();
-      for (const [p, methods] of Object.entries(api.paths) as [string, Record<string, unknown>][]) {
+      for (const [p, methods] of Object.entries(api.paths) as Array<[string, Record<string, unknown>]>) {
         for (const m of Object.keys(methods))
-          if (!operationFor(m.toUpperCase(), p, !!binding) || (p === '/schemas' && m === 'post')) delete methods[m];
+          {if (!operationFor(m.toUpperCase(), p, !!binding) || (p === '/schemas' && m === 'post')) delete methods[m];}
         if (!Object.keys(methods).length) delete api.paths[p];
       }
       return Response.json(api, { headers: { 'cache-control': 'no-store' } });

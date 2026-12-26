@@ -8,7 +8,7 @@ import { discordId } from './forum-task.js';
 export function notesPage(input: PanelInput, prefix: string) {
   if (input.isChatInputCommand()) {
     if (input.options.getSubcommand() === 'inbox' && input.options.getString('view') === 'notes')
-      return { kind: 'notes' as const, version: undefined };
+      {return { kind: 'notes' as const, version: undefined };}
     return undefined;
   }
   const match = /^note:(\d+):(\d+)$/.exec(input.customId.slice(prefix.length));
@@ -18,9 +18,9 @@ export function notesPage(input: PanelInput, prefix: string) {
 }
 
 async function readable({ owner, channel, board, exclude }: Reader, version: number) {
-  if (exclude(channel) || board.transferred() || !await board.postAccess(owner, channel, 'read')) throw Error();
+  if (exclude(channel) || board.transferred() || !await board.postAccess(owner, channel, 'read')) throw new Error();
   const access = board.memberAccess.status(owner);
-  if (access.suspended || access.version !== version || exclude(channel) || board.transferred()) throw Error();
+  if (access.suspended || access.version !== version || exclude(channel) || board.transferred()) throw new Error();
 }
 
 type Document = Awaited<ReturnType<typeof readNotes>>;
@@ -33,7 +33,7 @@ function panel(reader: Reader, { log, note }: Document): InteractionEditReplyOpt
   const jump = new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel(note.author ? 'Open version' : 'Open task')
     .setURL(link(reader, { post: channel }, anchor));
   const id = prefix + 'note:' + channel + ':';
-  const previous = log.revisions[index - 1], next = log.revisions[index + 1];
+  const previous = log.revisions[index - 1]; const next = log.revisions[index + 1];
   const controls = [jump];
   if (previous) controls.push(discordButton(id + previous.version, 'Older'));
   if (next && next !== log.latest) controls.push(discordButton(id + next.version, 'Newer'));
@@ -67,10 +67,10 @@ function guidance({ thread, latest }: Document['log'], current: boolean) {
 }
 
 export async function notesPanel(input: PanelInput, reader: Reader, version?: string, enabled = true) {
-  if (!enabled) throw Error();
+  if (!enabled) throw new Error();
   const member = reader.board.memberAccess.status(reader.owner);
   const post = discordId(reader.channel);
-  if (member.suspended || post === reader.board.tasks.forum) throw Error();
+  if (member.suspended || post === reader.board.tasks.forum) throw new Error();
   await readable(reader, member.version);
   const agent = await connect(input, reader);
   const document = await readNotes(() => agent.snapshot(reader.exclude)(post), version);

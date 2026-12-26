@@ -14,7 +14,7 @@ export function observeProduction(stateDir: string) {
   const baseline = read(db => db.query<{ thread: string; inputs: number }, []>(`
     SELECT i.threadId AS thread, COUNT(*) AS inputs FROM inputs i JOIN bindings b ON b.threadId=i.threadId
     GROUP BY i.threadId ORDER BY COUNT(*) DESC,i.threadId LIMIT 1`).get());
-  return (jobs: { id: string; thread: string | null }[], forumMessages: string[], guest?:{worker:string;agent:string}) => read(db => {
+  return (jobs: Array<{ id: string; thread: string | null }>, forumMessages: string[], guest?:{worker:string;agent:string}) => read(db => {
     if(guest){
       const external=jobs.filter(job=>job.id===guest.worker);
       assert.equal(external.length,1);

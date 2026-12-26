@@ -14,7 +14,7 @@ export class BoardBusy extends Error {
 
 // One expensive report at a time. Expired and cancelled jobs leave the queue immediately.
 export class BoardReportQueue {
-  private waiting = new Map<() => void, () => void>();
+  private readonly waiting = new Map<() => void, () => void>();
   private running?: Promise<void>;
   private closed = false;
   private completed = 0;
@@ -22,10 +22,10 @@ export class BoardReportQueue {
   private shed = 0;
   private timedOut = 0;
   constructor(
-    private maximum = 1000,
-    private waitMs = 15_000,
-    private slowMs = 10_000,
-    private executionMs = 120_000
+    private readonly maximum = 1000,
+    private readonly waitMs = 15_000,
+    private readonly slowMs = 10_000,
+    private readonly executionMs = 120_000
   ) {}
   status() {
     return {
@@ -42,7 +42,7 @@ export class BoardReportQueue {
     };
   }
   run<T>(work: (scoped: AbortSignal) => Promise<T>, signal?: AbortSignal): Promise<T> {
-    if (this.closed) return Promise.reject(Error('The Board is closing.'));
+    if (this.closed) return Promise.reject(new Error('The Board is closing.'));
     if (signal?.aborted) return Promise.reject(signal.reason);
     if (this.running && this.waiting.size >= this.maximum) {
       this.shed++;
@@ -91,7 +91,7 @@ export class BoardReportQueue {
       }
       this.waiting.set(start, () => {
         release();
-        reject(Error('The Board is closing.'));
+        reject(new Error('The Board is closing.'));
       });
       signal?.addEventListener('abort', abort, { once: true });
       timer = setTimeout(() => {
@@ -109,9 +109,9 @@ export class BoardReportQueue {
 }
 
 export class BoardHealth {
-  private started = performance.now();
-  private requests = { active: 0, completed: 0, clientErrors: 0, serverErrors: 0 };
-  private active = { waits: 0, uploads: 0 };
+  private readonly started = performance.now();
+  private readonly requests = { active: 0, completed: 0, clientErrors: 0, serverErrors: 0 };
+  private readonly active = { waits: 0, uploads: 0 };
   async handle(run: () => Promise<Response>) {
     this.requests.active++;
     try {

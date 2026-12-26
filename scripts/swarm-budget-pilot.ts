@@ -48,10 +48,10 @@ export async function verifyBudgetRun(
   ctx: { store: Store; board: BoardService; adapter: DiscordAdapter; forum: PilotForum; task: Task; codex: CodexPort },
   signal: AbortSignal
 ) {
-  const { store, board, adapter, forum, task, codex } = ctx,
-    threshold = 1;
-  const run = await startPilotBudget(ctx, threshold),
-    origin = task.channel!;
+  const { store, board, adapter, forum, task, codex } = ctx;
+    const threshold = 1;
+  const run = await startPilotBudget(ctx, threshold);
+    const origin = task.channel!;
   console.log('Budgeted run', run, 'in post', origin);
   const key = 'board-run:' + forum.forum + ':' + run;
   let summary: string;
@@ -103,12 +103,12 @@ export async function verifyBudgetRun(
 if (import.meta.main) {
   const [directory, binary] = process.argv.slice(2);
   assert(directory && binary, 'Supply the budget pilot evidence directory and the release executable.');
-  const input = resolve(directory),
-    saved: Awaited<ReturnType<typeof verifyBudgetRun>> = await Bun.file(join(input, 'result.json')).json();
-  const live = await readConfig(),
-    forum = await PilotForum.connect(live.guildId, live.boardForumId);
-  const isolation = observeProduction(live.stateDir),
-    source = new Database(registryPath(input), { readonly: true });
+  const input = resolve(directory);
+    const saved: Awaited<ReturnType<typeof verifyBudgetRun>> = await Bun.file(join(input, 'result.json')).json();
+  const live = await readConfig();
+    const forum = await PilotForum.connect(live.guildId, live.boardForumId);
+  const isolation = observeProduction(live.stateDir);
+    const source = new Database(registryPath(input), { readonly: true });
   const scratch = await mkdtemp(join(tmpdir(), 'dx-budget-cold-'));
   try {
     const park = writerHandoff(source, forum.forum);

@@ -6,13 +6,13 @@ import type { ForumMessage, ForumThread } from '../../src/forum-api.js';
 
 type State = {
   thread: ForumThread; messages: ForumMessage[]; bot: string;
-  related?: { thread: ForumThread; messages: ForumMessage[] }[];
+  related?: Array<{ thread: ForumThread; messages: ForumMessage[] }>;
   creating?: boolean;
   loseHistoryOnDownload?: boolean;
   fileMessage?: string;
   loseHandoffResponses?: boolean;
   scope?: 'identity' | 'post' | 'upload' | 'proposal';
-  tags?: { id: string; name: string }[];
+  tags?: Array<{ id: string; name: string }>;
   replyOffset?: number;
   neighbors?: ForumThread[]; files?: Record<string, string>; confirm?: boolean;
 };
@@ -31,7 +31,7 @@ async function dropAfterReply(id: string, kind: string) {
     if (next) {
       writeFileSync('lost-' + kind, JSON.stringify([id, next.id]), { flag: 'wx' });
       if (kind === 'rejection') return process.exit(77);
-      throw Error('Lost Discord response after a successor replied');
+      throw new Error('Lost Discord response after a successor replied');
     }
     await sleep(50);
   }
@@ -68,8 +68,8 @@ const makeRequest: typeof DefaultRestOptions.makeRequest = async (url, init) => 
   const path = target.pathname.replace('/api/v10', '');
   if (path === Routes.user('@me')) return json({ id: bot, bot: true });
   if (path === Routes.currentApplication()) return json({ id: bot, flags: ApplicationFlags.GatewayMessageContentLimited });
-  if (path === Routes.channel(thread.parent_id!)) return json({ id: thread.parent_id, guild_id: thread.guild_id,
-    type: ChannelType.GuildForum, available_tags: state.tags });
+  if (path === Routes.channel(thread.parent_id!)) {return json({ id: thread.parent_id, guild_id: thread.guild_id,
+    type: ChannelType.GuildForum, available_tags: state.tags });}
   if (state.creating && path === Routes.threads(thread.parent_id!)) {
     assert(init.method === 'POST' && typeof init.body === 'string' && !messages.length);
     const { name, message, applied_tags } = JSON.parse(init.body);
@@ -90,11 +90,11 @@ const makeRequest: typeof DefaultRestOptions.makeRequest = async (url, init) => 
     const message = messages.find(m => m.id === id);
     return message ? json(message) : json({ message: 'Unknown message', code: 10008 }, 404);
   }
-  if (init.method === 'GET') for (const related of state.related ?? []) {
+  if (init.method === 'GET') {for (const related of state.related ?? []) {
     if (path === Routes.channelMessage(related.thread.id,related.thread.id)) return json(related.messages[0]);
     if (path === Routes.channel(related.thread.id)) return json(related.thread);
     if (path === Routes.channelMessages(related.thread.id)) return json(related.messages.toReversed());
-  }
+  }}
   if (state.scope) {
     if ((state.scope === 'upload' || state.scope === 'proposal') && path === Routes.channelMessage(thread.id, thread.id)) return json(messages[0]);
     assert(state.scope === 'post' || state.scope === 'upload' || state.scope === 'proposal');

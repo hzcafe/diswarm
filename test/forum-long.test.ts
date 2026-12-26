@@ -9,7 +9,7 @@ import { reviewFixture } from './fixtures/forum-review.js';
 
 const long = '## Notes\n\n' + '🌊'.repeat(6200) + '\n\nThe last color is aqua.';
 const listen = ['listen', 'codex', '--from', owner];
-const unexpected: Respond = async () => { throw Error('Unexpected inference'); };
+const unexpected: Respond = async () => { throw new Error('Unexpected inference'); };
 
 function chat() {
   const d = reviewFixture();
@@ -45,10 +45,10 @@ test('a long phone reply lands once and a fresh listener restores the complete a
 
 test('a lost upload acknowledgement recovers one answer and a different suffix conflicts on replay', async () => {
   using d = chat();
-  const rest = d.api(alice), post = rest.post;
+  const rest = d.api(alice); const post = rest.post;
   rest.post = async (route, options) => {
     await post(route, options);
-    throw Error('Lost response');
+    throw new Error('Lost response');
   };
   const agent = await ForumAgent.connect(rest, forum);
   const args = ['answer', d.post, d.post, long];
@@ -115,7 +115,7 @@ test('a changed question or replaced attachment during download prevents a deliv
 test('a damaged full answer blocks replay and inference, including forged previews and missing attachments', async () => {
   using d = chat();
   await d.ask(async () => long);
-  const reply = d.messages[1]!, file = reply.attachments[0]!;
+  const reply = d.messages[1]!; const file = reply.attachments[0]!;
   d.files.set(file.id, Buffer.alloc(file.size));
   await expect(d.run(alice, 'answer', d.post, d.post, long)).rejects.toThrow('digest');
   d.send(d.post, owner, 'Follow up');
@@ -146,10 +146,10 @@ test('a model or send failure still stops a scan before the next post', async ()
     d.create('One', 'Run');
     const other = d.create('Two', 'Later');
     const api = d.api(alice);
-    api.post = async () => { throw Error('send'); };
+    api.post = async () => { throw new Error('send'); };
     const worker = await ForumAgent.connect(api, forum);
     const result = forumCommand(worker, [...listen, '--after', after], async () => {
-      if (failure === 'model') throw Error('model');
+      if (failure === 'model') throw new Error('model');
       return 'Hello';
     });
     await expect(result).rejects.toThrow(failure);

@@ -109,13 +109,13 @@ export class ClaudeWorkers extends EventEmitter<WorkerEvents> implements WorkerL
   private catalog?: { at: number; models: ModelInfo[] };
   readonly connected = true;
   readonly epoch = randomUUID();
-  private running = new Map<string, Running>();
+  private readonly running = new Map<string, Running>();
   private closed = false;
   readonly harness: SessionHarness;
 
   /** `stopped` reports that the swarm no longer runs this worker turn, so its approvals end. */
-  constructor(private host: Pick<Bridge, 'store' | 'bindSession' | 'eligible' | 'flush'>, private sdk: ClaudeWorkerSdk,
-    private stopped: (threadId: string, turnId: string) => boolean = () => false, private log: (text: string) => void = console.error) {
+  constructor(private readonly host: Pick<Bridge, 'store' | 'bindSession' | 'eligible' | 'flush'>, private readonly sdk: ClaudeWorkerSdk,
+    private readonly stopped: (threadId: string, turnId: string) => boolean = () => false, private readonly log: (text: string) => void = console.error) {
     super();
     this.db.exec(`CREATE TABLE IF NOT EXISTS claude_workers(thread TEXT PRIMARY KEY, worker TEXT NOT NULL UNIQUE, cwd TEXT NOT NULL, session TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS claude_worker_turns(turn TEXT PRIMARY KEY, thread TEXT NOT NULL, client TEXT NOT NULL UNIQUE,
@@ -145,13 +145,13 @@ export class ClaudeWorkers extends EventEmitter<WorkerEvents> implements WorkerL
     this.db.query("UPDATE claude_worker_turns SET status='interrupted', error='The bridge restarted during the turn.' WHERE status='inProgress' AND (request IS NULL OR NOT " + resumable + ')')
       .run(maxResumes, Date.now() - restartSettledMs);
     for (const a of this.host.store.pendingApprovals())
-      if (a.threadId.startsWith(claudeWorkerHarness.id + '/')) expireLinkedApproval(this.host.store, a.token);
+      {if (a.threadId.startsWith(claudeWorkerHarness.id + '/')) expireLinkedApproval(this.host.store, a.token);}
     const workers = this;
     this.harness = {
       ...claudeWorkerHarness,
       status: () => this.running.size + ' running Claude swarm workers',
       list: () => [],
-      async link() { throw Error('The swarm creates Claude worker sessions.'); },
+      async link() { throw new Error('The swarm creates Claude worker sessions.'); },
       // A message in the worker's session post reaches the turn it is running.
       async drain(binding: Binding) { workers.deliver(binding); },
       approvals: {
@@ -169,7 +169,7 @@ export class ClaudeWorkers extends EventEmitter<WorkerEvents> implements WorkerL
       const row = this.db.query<WorkerRow, [string]>('SELECT * FROM claude_workers WHERE thread=?').get(turn.thread);
       const user = (JSON.parse(turn.items) as Item[])[0]!;
       try {
-        if (!row) throw Error('The worker session is no longer registered.');
+        if (!row) throw new Error('The worker session is no longer registered.');
         const now = Date.now();
         this.db.query('UPDATE claude_worker_turns SET resumes = CASE WHEN resumedAt <= ? THEN 1 ELSE resumes+1 END, resumedAt=? WHERE turn=?').run(now - restartSettledMs, now, turn.turn);
         const request = JSON.parse(turn.request!) as WorkerTurnRequest;
@@ -270,7 +270,7 @@ export class ClaudeWorkers extends EventEmitter<WorkerEvents> implements WorkerL
       steers: new Set(), settledTokens: used.tokens, responses: new Map(), baseUsdMicros: used.usdMicros };
     if (r.selection) {
       const listed = (await this.listed()).find(m => m.value === r.selection!.model);
-      if (!listed) throw Error('Claude does not offer the run model.');
+      if (!listed) throw new Error('Claude does not offer the run model.');
       state.expectedModels = listed.resolvedModel ? [listed.value, listed.resolvedModel] : [listed.value];
     }
     const resume = await this.sdk.saved(row.session, row.cwd);
@@ -386,7 +386,7 @@ export class ClaudeWorkers extends EventEmitter<WorkerEvents> implements WorkerL
       }
       if (message.subtype === 'error_max_budget_usd') return { status: 'failed', error: 'The run’s USD budget ran out during this turn.' };
       if (message.subtype !== 'success' || message.is_error)
-        return { status: 'failed', error: resultFailure(message) };
+        {return { status: 'failed', error: resultFailure(message) };}
       const output = message.structured_output;
       if (!output || typeof output !== 'object') return { status: 'failed', error: 'Claude returned no structured result.' };
       return { status: 'completed', text: JSON.stringify(output) };
@@ -416,7 +416,7 @@ export class ClaudeWorkers extends EventEmitter<WorkerEvents> implements WorkerL
     this.emitPacket('thread/tokenUsage/updated', { threadId: run.thread, turnId: run.turn, tokenUsage: { total: { totalTokens: tokens } } });
   }
   private finishTurn(thread: string, turn: string, user: Item, outcome: WorkerOutcome): void {
-    const { status, error } = outcome, items = [user];
+    const { status, error } = outcome; const items = [user];
     if (status === 'completed') items.push({ id: turn + '-result', type: 'agentMessage', phase: 'final_answer', text: outcome.text });
     this.db.query("UPDATE claude_worker_turns SET status=?, items=?, error=? WHERE turn=? AND status='inProgress'").run(status, JSON.stringify(items), error ?? null, turn);
     this.emitPacket('turn/completed', { threadId: thread, turn: { id: turn, status } });
@@ -439,7 +439,7 @@ export class ClaudeWorkers extends EventEmitter<WorkerEvents> implements WorkerL
   private permission(run: WorkerState, tool: string, input: Record<string, unknown>, options: Parameters<CanUseTool>[2]): Promise<PermissionResult> {
     const binding = this.binding(run.thread);
     if (this.closed || run.interrupting || !binding || options.signal.aborted || this.stopped(run.thread, run.turn))
-      return Promise.resolve(denyPermission('This worker cannot request permissions now.'));
+      {return Promise.resolve(denyPermission('This worker cannot request permissions now.'));}
     try {
       // Cancel turn declines and ends the worker's turn, as it does on a Codex worker's request.
       const review = toolPermissionReview(tool, input, options, { turnId: run.turn, cancelled: () => { run.interrupting = true; } });
@@ -464,9 +464,9 @@ export class ClaudeWorkers extends EventEmitter<WorkerEvents> implements WorkerL
     const run = [...this.running.values()].find(r => r.thread === binding.threadId && r.approvals.has(approval.token));
     if (run && this.stopped(run.thread, run.turn)) {
       this.endApprovals(run, 'The swarm stopped this task.');
-      throw Error('This worker no longer holds an active task.');
+      throw new Error('This worker no longer holds an active task.');
     }
-    if (!run || this.closed || approval.threadId !== binding.threadId) throw Error('This permission cannot be answered from this thread.');
+    if (!run || this.closed || approval.threadId !== binding.threadId) throw new Error('This permission cannot be answered from this thread.');
     await run.approvals.answer(approval, response);
     this.resume(run);
     void this.host.flush();
@@ -474,7 +474,7 @@ export class ClaudeWorkers extends EventEmitter<WorkerEvents> implements WorkerL
   /** Deny and expire open approvals of a worker turn the swarm stopped. */
   expireStopped(threadId: string): void {
     for (const run of this.running.values())
-      if (run.thread === threadId && this.stopped(run.thread, run.turn)) this.endApprovals(run, 'The swarm stopped this task.');
+      {if (run.thread === threadId && this.stopped(run.thread, run.turn)) this.endApprovals(run, 'The swarm stopped this task.');}
   }
   private endApprovals(run: Running, reason: string): void {
     run.approvals.end(reason);

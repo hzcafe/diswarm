@@ -9,11 +9,11 @@ import { chatDevice } from '../scripts/swarm-chat-fixture.js';
 import { interactSpaces } from '../src/discord-spaces.js';
 import { prepareHistory, readBundle, bundleDirectory, channelManifest } from '../src/msgboard-bundle.js';
 
-const owner = { member: alice },
-  peer = { member: bob },
-  name = 'design',
-  source = 'shared/meeting',
-  dest = 'art/review';
+const owner = { member: alice };
+  const peer = { member: bob };
+  const name = 'design';
+  const source = 'shared/meeting';
+  const dest = 'art/review';
 const options = { boardSpaces: true, boardOperatorUserIds: [alice], allowedUserIds: [alice, bob] };
 
 test('references use Markdown prose and same-board fragments; external anchors and examples stay literal', () => {
@@ -39,9 +39,9 @@ test('references use Markdown prose and same-board fragments; external anchors a
 });
 
 test('private phone and worker recheck source, exact destination and edits on tap; reply IDs never degrade to the root', async () => {
-  const f = fixture(undefined, options),
-    b = () => f.board.spaces!,
-    key = join(f.dir, 'worker.key');
+  const f = fixture(undefined, options);
+    const b = () => f.board.spaces!;
+    const key = join(f.dir, 'worker.key');
   try {
     await b().create(owner, name);
     for (const path of [source, dest]) await b().channel(owner, name, path, true, path);
@@ -73,8 +73,8 @@ test('private phone and worker recheck source, exact destination and edits on ta
       const view = await device({ command: 'space', strings: { board: name, path: source } });
       return device({ select: view.control('Open a message'), values: ['0'] });
     }
-    const panel = await open(alice),
-      hidden = await open(bob);
+    const panel = await open(alice);
+      const hidden = await open(bob);
     expect(panel.controls.some((c: any) => c.label === 'Links in message')).toBe(true);
     expect(hidden.controls.some((c: any) => c.label === 'Links in message')).toBe(false);
     expect((await b().message(peer, name, source, post.id)).text).toBe(text);
@@ -125,8 +125,8 @@ test('private phone and worker recheck source, exact destination and edits on ta
 }, 20000);
 
 test('references page past hidden paths and duplicate punctuation, binding the cursor to source text and viewer', async () => {
-  const f = fixture(undefined, options),
-    b = f.board.spaces!;
+  const f = fixture(undefined, options);
+    const b = f.board.spaces!;
   try {
     await b.create(owner, name);
     await b.channel(owner, name, source, true, 'source');
@@ -184,14 +184,14 @@ test('mobile and paired CLI follow a source reference to the reviewed attachment
 }, 20000);
 
 test('archived links resolve under the original board and distinguish copies, renamed channels and an overlapping native message number', async () => {
-  const f = fixture(undefined, options),
-    b = () => f.board.spaces!;
+  const f = fixture(undefined, options);
+    const b = () => f.board.spaces!;
   try {
     await b().create(owner, name);
-    const source = 'imported/source',
-      target = 'imported/renamed',
-      copy = 'imported/duplicate',
-      other = 'imported/different-origin';
+    const source = 'imported/source';
+      const target = 'imported/renamed';
+      const copy = 'imported/duplicate';
+      const other = 'imported/different-origin';
     for (const path of [source, target, copy, other]) await b().channel(owner, name, path, false, path);
     await b().channel(owner, name, 'native', true, 'native-channel');
     const existing = await b().post(owner, name, 'native', 'native coincidence', 'coincidence');
@@ -216,8 +216,8 @@ test('archived links resolve under the original board and distinguish copies, re
       m.storage_files = [];
       m.attachments = [];
       m.messages = [{ ...m.messages[0]!, id, seq: 1, body, attachments: [], reply_to: null, thread_id: null }];
-      const bytes = Buffer.from(JSON.stringify(channelManifest(m))),
-        digest = createHash('sha256').update(bytes).digest('hex');
+      const bytes = Buffer.from(JSON.stringify(channelManifest(m)));
+        const digest = createHash('sha256').update(bytes).digest('hex');
       const folder = bundleDirectory(f.dir, forum, digest);
       await cp(bundleDirectory(f.dir, forum, original.digest), folder, { recursive: true });
       await writeFile(join(folder, 'manifest.json'), bytes);

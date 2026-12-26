@@ -19,7 +19,7 @@ function limit(initial: number, max: number) {
   return z.int({ error }).min(1, error).max(max, error).default(initial);
 }
 const MiB = 1024 * 1024;
-const maxFiles = limit(4, 8), retentionDays = limit(7, 365);
+const maxFiles = limit(4, 8); const retentionDays = limit(7, 365);
 const artifactSettings = z.object({
   enabled: z.boolean({ error: 'must be a boolean' }).default(true), roots: paths.default([]), maxFiles,
   maxFileBytes: limit(8 * MiB, 20 * MiB), maxTotalBytes: limit(16 * MiB, 20 * MiB), cacheBytes: limit(128 * MiB, 1024 * MiB), retentionDays
@@ -38,14 +38,14 @@ function mediaSettings<T extends { maxFileBytes: number; maxTotalBytes: number; 
 ): T {
   const result = schema.safeParse(raw ?? {});
   if (!result.success) {
-    const issue = result.error.issues[0]!, key = issue.path[0];
-    if (key === undefined) throw Error(name + ' must be an object');
-    if (key === 'roots') throw Error('artifacts.roots must contain absolute paths');
-    throw Error(name + '.' + String(key) + ' ' + issue.message);
+    const issue = result.error.issues[0]!; const key = issue.path[0];
+    if (key === undefined) throw new Error(name + ' must be an object');
+    if (key === 'roots') throw new Error('artifacts.roots must contain absolute paths');
+    throw new Error(name + '.' + String(key) + ' ' + issue.message);
   }
   const settings = result.data;
   if (settings.maxFileBytes > settings.maxTotalBytes || settings.maxTotalBytes > settings.cacheBytes)
-    throw Error((name === 'inbound' ? 'Inbound' : 'Artifact') + ' limits must satisfy maxFileBytes <= maxTotalBytes <= cacheBytes');
+    {throw new Error((name === 'inbound' ? 'Inbound' : 'Artifact') + ' limits must satisfy maxFileBytes <= maxTotalBytes <= cacheBytes');}
   return settings;
 }
 
@@ -115,18 +115,18 @@ export async function readConfig(path = configPath()): Promise<Config> {
   const channelId = checked(snowflake, value.channelId, `channelId must be a Discord ID string in ${path}`);
   const flag = (name: keyof Config, needsForum?: string) => {
     const enabled = checked(z.boolean().optional(), value[name], name + ' must be a boolean');
-    if (enabled && needsForum && !value.boardForumId) throw Error(needsForum + ' require boardForumId');
+    if (enabled && needsForum && !value.boardForumId) throw new Error(needsForum + ' require boardForumId');
     return enabled;
   };
   const boardDirectMessages = flag('boardDirectMessages', 'Board direct messages');
   const boardRequireEnrollmentInvite = flag('boardRequireEnrollmentInvite', 'Enrollment invitations');
-  const boardSpaces = flag('boardSpaces', 'Named Boards'), boardNotes = flag('boardNotes');
+  const boardSpaces = flag('boardSpaces', 'Named Boards'); const boardNotes = flag('boardNotes');
   const boardForumId = checked(snowflake.refine(id => id !== channelId).optional(), value.boardForumId,
     'boardForumId must be a separate Discord forum channel ID');
   const sessionForumId = checked(snowflake, value.sessionForumId,
     'sessionForumId must name the Discord forum whose posts carry linked sessions. It may be the board forum.');
   const users = (name: 'allowedUserIds' | 'approverUserIds') => checked(contributors, value[name], name + ' must contain at least one Discord user ID');
-  const allowedUserIds = users('allowedUserIds'), approverUserIds = users('approverUserIds');
+  const allowedUserIds = users('allowedUserIds'); const approverUserIds = users('approverUserIds');
   const permitted = (ids: string[]) => ids.every(id => allowedUserIds.includes(id));
   const forumQuestionOwners = checked(z.record(snowflake, snowflake).refine(owners => !!boardForumId &&
     Object.entries(owners).every(([bot, member]) => !allowedUserIds.includes(bot) && allowedUserIds.includes(member))).optional(),
@@ -135,7 +135,7 @@ export async function readConfig(path = configPath()): Promise<Config> {
     value.forumPlanPublishers, 'forumPlanPublishers requires publisher bot IDs listed in forumQuestionOwners');
   const boardOperatorUserIds = checked(z.array(snowflake).refine(ids => !!boardForumId && permitted(ids)).optional(),
     value.boardOperatorUserIds, 'boardOperatorUserIds requires a boardForumId and permitted contributor IDs');
-  if (!permitted(approverUserIds)) throw Error('Every approver must also appear in allowedUserIds');
+  if (!permitted(approverUserIds)) throw new Error('Every approver must also appear in allowedUserIds');
   const rawSwarm = fields.safeParse(value.swarm).data;
   const swarmNeedsCodex = !!value.swarm && !(rawSwarm?.implementerProvider === 'claude' && rawSwarm.reviewProvider === 'claude');
   const harnesses = readHarnessConfig(value.harnesses, allowedUserIds, swarmNeedsCodex);
@@ -144,25 +144,25 @@ export async function readConfig(path = configPath()): Promise<Config> {
   let swarm: SwarmConfig | undefined;
   if (value.swarm !== undefined) {
     const launchError = 'swarm requires a board forum and configured launcher user IDs';
-    if (!boardForumId || !rawSwarm) throw Error(launchError);
+    if (!boardForumId || !rawSwarm) throw new Error(launchError);
     const launcherUserIds = checked(contributors.refine(permitted), rawSwarm.launcherUserIds, launchError);
     const roots = checked(z.object({ repository: absolute, workspaceRoot: absolute }), rawSwarm,
       'swarm.repository and swarm.workspaceRoot must be absolute paths');
     if (projectRoots.length && !projectRoots.some(root => containsPath(root, roots.workspaceRoot)))
-      throw Error('swarm.workspaceRoot must be in projectRoots');
+      {throw new Error('swarm.workspaceRoot must be in projectRoots');}
     const revision = checked(z.object({
       revision: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/), permissionProfile: z.string().regex(/^[a-zA-Z0-9_-]+$/).optional()
     }), rawSwarm, 'swarm requires a full Git commit ID and a valid permissionProfile when supplied');
     const provider = (key: 'reviewProvider' | 'implementerProvider') =>
       checked(z.literal('claude').refine(() => !!harnesses?.claudeSdk).optional(), rawSwarm[key],
         `swarm.${key} "claude" requires harnesses.claudeSdk, which supplies the Claude Code executable and sign-in.`);
-    const reviewProvider = provider('reviewProvider'), implementerProvider = provider('implementerProvider');
+    const reviewProvider = provider('reviewProvider'); const implementerProvider = provider('implementerProvider');
     let codexExecutable: string | undefined;
     if (rawSwarm.codexExecutable !== undefined) {
-      if (revision.permissionProfile) throw Error('Configure the Codex executable in the selected permissionProfile');
+      if (revision.permissionProfile) throw new Error('Configure the Codex executable in the selected permissionProfile');
       codexExecutable = await realpath(checked(absolute, rawSwarm.codexExecutable, 'swarm.codexExecutable must be an absolute executable file path'));
       if (/[*?\[\]{}\\]/.test(codexExecutable) || !(await stat(codexExecutable)).isFile())
-        throw Error('swarm.codexExecutable must name a single regular executable file');
+        {throw new Error('swarm.codexExecutable must name a single regular executable file');}
       await access(codexExecutable, constants.X_OK);
     }
     const limits = checked(z.object({ maxWorkers: positive, timeoutMinutes: positive.max(Math.floor(0x7fffffff / 60000)) }),
@@ -176,12 +176,12 @@ export async function readConfig(path = configPath()): Promise<Config> {
   const boardFileQuotaBytes = checked(z.int().positive().max(1024 * MiB).optional(), value.boardFileQuotaBytes,
     'boardFileQuotaBytes must be a positive integer up to 1 GiB');
   if (boardFileQuotaBytes && (!boardForumId || !artifacts.enabled))
-    throw Error('Board files require boardForumId and enabled artifacts');
+    {throw new Error('Board files require boardForumId and enabled artifacts');}
   const inbound = mediaSettings('inbound', inboundSettings.loose(), value.inbound);
   const pickupSession = checked(z.string().regex(/^claude-sdk\/[0-9a-f-]{36}$/).optional(), value.pickupSession,
     'pickupSession must be a linked Claude Code session key, claude-sdk/<session-id>.');
   if (pickupSession && (!boardForumId || boardForumId !== sessionForumId))
-    throw Error('pickupSession needs boardForumId, and sessionForumId set to the same forum.');
+    {throw new Error('pickupSession needs boardForumId, and sessionForumId set to the same forum.');}
   return { harnesses, guildId, channelId, sessionForumId, pickupSession, boardForumId, boardNotes, boardSpaces, boardRequireEnrollmentInvite, boardDirectMessages,
     boardFileQuotaBytes, forumPlanPublishers, forumQuestionOwners, boardOperatorUserIds, swarm, allowedUserIds, approverUserIds, autoDiscover,
     projectRoots: projectRoots.map(path => resolve(path)), socketPath, stateDir, artifacts, inbound };

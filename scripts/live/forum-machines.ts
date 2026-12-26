@@ -92,7 +92,7 @@ async function drive(d:Fixture, lab:Lab, roles:Team, word:string) {
       for (const process of running) {
         if (process.child.exitCode === null && process.child.signalCode === null) continue;
         const {code,err} = await process.result;
-        if (code !== 77) throw Error(phase+' exit '+code+' '+err.slice(-600));
+        if (code !== 77) throw new Error(phase+' exit '+code+' '+err.slice(-600));
       }
       await sleep(100);
     }
@@ -110,7 +110,7 @@ async function drive(d:Fixture, lab:Lab, roles:Team, word:string) {
   try {
     start(roles.publish);
     start(roles.second);
-    const first = start(roles.first), review = start(roles.review);
+    const first = start(roles.first); const review = start(roles.review);
     await until('discovery',()=>lab.directories.size===4);
     post = proposal(d,word);
     await using ui = phone(d,{bot:inboxBot,channelId:post,allowAnswers:true,forumQuestionOwners:{[publisher]:owner},forumPlanPublishers:[publisher]});
@@ -149,7 +149,7 @@ async function drive(d:Fixture, lab:Lab, roles:Team, word:string) {
     assert(card.content.includes('Checks passed') && card.content.includes('/'+post+'/'+proof.message));
     return {post,proof};
   } catch (cause) {
-    throw Error(receiptProgress(d,post),{cause});
+    throw new Error(receiptProgress(d,post),{cause});
   } finally {
     for (const process of running) process.stop();
     for (const process of running) {
@@ -190,10 +190,10 @@ async function verify(d:Fixture, lab:Lab, roles:Team, {post,word}:{post:string;w
   ]);
   for (const actor of [bob,publisher,carol]) assert(lab.downloads.some(x=>x.actor===actor && x.post===first));
   for (const actor of [bob,publisher]) assert(lab.downloads.some(x=>x.actor===actor && x.post===second));
-  const before = JSON.stringify([...d.posts]), writes = lab.writes.length;
+  const before = JSON.stringify([...d.posts]); const writes = lab.writes.length;
   const previousDownloads = lab.downloads.length;
   for (const role of [roles.publish,roles.resume,roles.second,roles.finish])
-    assert.deepEqual(await role.replay(),{events:[],unavailable:[],suspended:[]});
+    {assert.deepEqual(await role.replay(),{events:[],unavailable:[],suspended:[]});}
   const {consumer} = roles;
   assert.equal(lab.downloads.length,previousDownloads);
   assert.equal(consumer.reads.size,0);

@@ -7,7 +7,7 @@ export type ChannelMember = { actor: string; joined: number; addedBy: string; ad
 type NativeEvent = { idx: number; path: string | null; principal: string | null; created: number };
 
 export class ChannelMembers {
-  constructor(private store: Store) {
+  constructor(private readonly store: Store) {
     store.db.exec(`CREATE TABLE IF NOT EXISTS board_channel_origins(space TEXT NOT NULL,path TEXT NOT NULL,
         principal TEXT NOT NULL,created INTEGER NOT NULL,PRIMARY KEY(space,path));
       CREATE TABLE IF NOT EXISTS board_channel_members(space TEXT NOT NULL,path TEXT NOT NULL,actor TEXT NOT NULL,
@@ -70,7 +70,7 @@ export class ChannelMembers {
     request: string,
     checkNew: () => void
   ) {
-    if (!Number.isSafeInteger(expected) || expected < 0) throw Error('Use the current membership revision.');
+    if (!Number.isSafeInteger(expected) || expected < 0) throw new Error('Use the current membership revision.');
     const operation = JSON.stringify([path, target, join, expected]);
     return this.store.db
       .transaction(() => {
@@ -82,17 +82,17 @@ export class ChannelMembers {
           .get(space, by, request);
         const current = this.get(space, path, target);
         if (receipt) {
-          if (receipt.operation !== operation) throw Error('This request was used for a different membership change.');
+          if (receipt.operation !== operation) throw new Error('This request was used for a different membership change.');
           return current!;
         }
         checkNew();
         if ((current?.version ?? 0) !== expected || !!current?.joined === join)
-          throw Error('Membership changed. Open Members again.');
+          {throw new Error('Membership changed. Open Members again.');}
         if (join) this.join(space, path, target, by, Date.now());
         else
-          this.store.db
+          {this.store.db
             .query('UPDATE board_channel_members SET joined=0,version=version+1 WHERE space=? AND path=? AND actor=?')
-            .run(space, path, target);
+            .run(space, path, target);}
         this.store.db
           .query('INSERT INTO board_channel_member_requests(space,actor,request,operation) VALUES(?,?,?,?)')
           .run(space, by, request, operation);

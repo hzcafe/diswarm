@@ -36,8 +36,8 @@ type Control = import('./discord-files.js').FilePanel | import('./discord-profil
 const unavailable = () => new Error('The displayed task is no longer available. Refresh the queue.');
 
 export class BoardBrowser {
-  private search:BoardSearch;
-  constructor(private store: Store, private board: BoardService) {
+  private readonly search:BoardSearch;
+  constructor(private readonly store: Store, private readonly board: BoardService) {
     this.search=new BoardSearch(store,board.tasks.forum);
     store.db.exec(`CREATE TABLE IF NOT EXISTS board_browser_controls(forum TEXT, token TEXT, member TEXT NOT NULL,
       channel TEXT NOT NULL, expires INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY(forum,token));
@@ -72,7 +72,7 @@ export class BoardBrowser {
     const stale = 'Open the original search again.';
     const saved = token ? this.load(actor, context, token, stale, 'search') : undefined;
     if (saved && (!Number.isSafeInteger(saved.position.at) || saved.query.text !== query.text || saved.query.sort !== query.sort))
-      throw Error(stale);
+      {throw new Error(stale);}
     const search = compileSearch(query, saved?.position);
     return {
       candidates: () => this.search.candidates(search),
@@ -93,7 +93,7 @@ export class BoardBrowser {
     if(!needle || needle.length>100) throw new Error('Enter 1–100 characters of a post name, participant name or ID.');
     const stale = 'Open the original directory search again.';
     const saved = cursor ? this.load(actor, context, cursor, stale, 'directory') : undefined;
-    if (saved && saved.text !== text) throw Error(stale);
+    if (saved && saved.text !== text) throw new Error(stale);
     const after = saved?.after ?? '';
     const forum=this.board.tasks.forum;
     const ids=member || context==='all'?this.store.db.query<{id:string},[string]>('SELECT id FROM board_tasks WHERE forum=?').all(forum).map(r=>r.id):[context];
@@ -126,16 +126,16 @@ export class BoardBrowser {
     signal?.throwIfAborted();
     this.board.checkOpen();
     const entries:DirectoryEntry[]=[];
-    for(const {task} of current()) if(task.channel) {
+    for(const {task} of current()) {if(task.channel) {
       const info=channels.get(task.channel);
       const name = (typeof info === 'object' && info.name) || task.text;
       if([name,task.channel].some(v=>v.toLowerCase().includes(needle))) entries.push({kind:'post',id:task.channel,name});
-    }
+    }}
     for(const {actor:id,name} of participants()) {
       const aliasesForActor = aliases.get(id) ?? [];
       const names = [name, ...aliasesForActor, id];
       if (names.some(value => value?.toLowerCase().includes(needle)))
-        entries.push({ kind: 'actor', id, name: name || (aliasesForActor[0] ?? id) });
+        {entries.push({ kind: 'actor', id, name: name || (aliasesForActor[0] ?? id) });}
     }
     const key=(item:DirectoryEntry)=>item.kind+'/'+item.id;
     const page=entries.filter(item=>key(item)>after).sort((a,b)=>key(a)<key(b)?-1:1);
@@ -143,7 +143,7 @@ export class BoardBrowser {
     return { entries: items, next };
   }
   private async readableSelection(ids: Iterable<string>, access: (channel: string) => Promise<boolean>) {
-    const checked: { id: string; binding: Binding[] }[] = [];
+    const checked: Array<{ id: string; binding: Binding[] }> = [];
     for (const id of ids) {
       const binding = this.scope(this.board.tasks.get(id));
       if (binding && await this.allowed(binding, access)) checked.push({ id, binding });
@@ -158,23 +158,23 @@ export class BoardBrowser {
   }
   async withActivityScopes<T>(member:string,channel:string,target:string,apply:(scopes:ActivityScope[])=>T) {
     if(!await this.board.postAccess(member,channel,'read')) throw new Error('Open Activity in a readable task forum.');
-    const actor='discord:'+member,local=this.board.tasks.inThread(channel);
+    const actor='discord:'+member; const local=this.board.tasks.inThread(channel);
     const ids=target==='all'?new Set([...this.board.tasks.activity.roots(actor),...(local?[local.id]:[])]):[target];
     const selection = await this.readableSelection(ids, this.channelPermission(member, 'read'));
     const scopes = selection().map(({ task }) => this.board.tasks.activity.scope(task));
-    if (target !== 'all' && !scopes.length) throw Error('This task post is unavailable.');
+    if (target !== 'all' && !scopes.length) throw new Error('This task post is unavailable.');
     return apply(scopes);
   }
   async withRecordedTasks<T>(member:string, read:(tasks:Task[])=>Promise<()=>T>, signal?:AbortSignal) {
-    const forum=this.board.tasks.forum, writer=this.board.discussionPartition();
+    const forum=this.board.tasks.forum; const writer=this.board.discussionPartition();
     const forumAccess=async()=>{
       signal?.throwIfAborted();
-      if(!await this.board.postAccess(member,forum,'read')) throw Error('Board analytics are unavailable here.');
+      if(!await this.board.postAccess(member,forum,'read')) throw new Error('Board analytics are unavailable here.');
       this.board.checkOpen();
-      if(this.board.discussionPartition()!==writer || this.board.writerHandoff()?.state==='sealed') throw Error('The task writer changed. Reopen analytics.');
+      if(this.board.discussionPartition()!==writer || this.board.writerHandoff()?.state==='sealed') throw new Error('The task writer changed. Reopen analytics.');
     };
     await forumAccess();
-    const checked: { channel: string; id: string; binding: Binding[] }[] = [];
+    const checked: Array<{ channel: string; id: string; binding: Binding[] }> = [];
     const initial = this.channelPermission(member, 'read');
     for(const task of this.board.recordingTasks()) {
       signal?.throwIfAborted();
@@ -187,13 +187,13 @@ export class BoardBrowser {
       const current=this.board.inThread(channel);
       return current?.id===id && JSON.stringify(this.scope(current))===JSON.stringify(binding)?[current]:[];
     });
-    const tasks=visible(), included=new Set(tasks.map(t=>t.id));
+    const tasks=visible(); const included=new Set(tasks.map(t=>t.id));
     const result=await read(tasks);
     const recheck = this.channelPermission(member, 'read');
-    for(const entry of checked) if(included.has(entry.id) && !await this.allowed(entry.binding, recheck))
-      throw Error('Board access changed. Reopen analytics.');
+    for(const entry of checked) {if(included.has(entry.id) && !await this.allowed(entry.binding, recheck))
+      {throw Error('Board access changed. Reopen analytics.');}}
     await forumAccess();
-    if(visible().filter(t=>included.has(t.id)).length!==tasks.length) throw Error('The task binding changed. Reopen analytics.');
+    if(visible().filter(t=>included.has(t.id)).length!==tasks.length) throw new Error('The task binding changed. Reopen analytics.');
     signal?.throwIfAborted();
     return result();
   }
@@ -206,14 +206,14 @@ export class BoardBrowser {
   }
   load<K extends Control['kind']>(member: string, channel: string, token: string, stale: string, ...kinds: [K, ...K[]]): Extract<Control, { kind: K }>;
   load(member: string, channel: string, token: string): Control;
-  load(member: string, channel: string, token: string, stale?: string, ...kinds: Control['kind'][]): Control {
+  load(member: string, channel: string, token: string, stale?: string, ...kinds: Array<Control['kind']>): Control {
     this.board.memberAccess.assertActor(/^\d{15,20}$/.test(member)?'discord:'+member:member);
     const row = this.store.db.query<{data:string},[string,string,string,string,number]>(
       'SELECT data FROM board_browser_controls WHERE forum=? AND token=? AND member=? AND channel=? AND expires>?')
       .get(this.board.tasks.forum,token,member,channel,Date.now());
     if (!row) throw new Error('This view is unavailable. Open the task command again.');
     const control: Control = JSON.parse(row.data);
-    if (stale !== undefined && !kinds.includes(control.kind)) throw Error(stale);
+    if (stale !== undefined && !kinds.includes(control.kind)) throw new Error(stale);
     return control;
   }
   // A plan child can have a second, independent post, so a task has up to two audiences.

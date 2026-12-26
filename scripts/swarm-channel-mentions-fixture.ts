@@ -23,13 +23,13 @@ export async function verifyForumChannelMentions(
   agent: string,
   patch: Uint8Array
 ) {
-  const spaces = board.spaces!,
-    reader = { member: owner },
-    lane = 'mentions/review-' + task.slice(0, 8),
-    target = 'agent:' + agent,
-    person = 'discord:' + owner;
-  const marker = 'Private mention review ' + task,
-    sha256 = createHash('sha256').update(patch).digest('hex');
+  const spaces = board.spaces!;
+    const reader = { member: owner };
+    const lane = 'mentions/review-' + task.slice(0, 8);
+    const target = 'agent:' + agent;
+    const person = 'discord:' + owner;
+  const marker = 'Private mention review ' + task;
+    const sha256 = createHash('sha256').update(patch).digest('hex');
   const phone = chatDevice((i) => interactSpaces(i, board, config), config.guildId, config.boardForumId!, post, owner);
   const inbox = async () =>
     phone({ button: (await phone({ command: 'space', strings: { board: name } })).control('My mentions') });
@@ -49,8 +49,8 @@ export async function verifyForumChannelMentions(
     [[addressed, 'myagents', false]]
   );
   assert((await cli('read-mention', name, lane, addressed, String(pending.items[0].version))).seen);
-  const conn = await openBoardConnection(config.stateDir, name, lane, key),
-    headers = { authorization: 'Bearer ' + conn.token };
+  const conn = await openBoardConnection(config.stateDir, name, lane, key);
+    const headers = { authorization: 'Bearer ' + conn.token };
   const send = async (path: string, body: unknown) => {
     const r = await fetch(conn.url + path, {
       method: 'POST',

@@ -27,21 +27,21 @@ export async function interactCorrection(
   board: BoardService | undefined,
   forum?: string
 ) {
-  const member = input.user.id,
-    channel = input.channelId!;
+  const member = input.user.id;
+    const channel = input.channelId!;
   try {
     if (!board || !threadIn(input.channel, forum))
-      throw new Error('Open this control in the recorded task post.');
+      {throw new Error('Open this control in the recorded task post.');}
     const [, , action, token] = input.customId.split(':');
     if (
       !token ||
       !['open', 'edit', 'save', 'remove', 'confirm'].includes(action!) ||
       input.isModalSubmit() !== (action === 'save')
     )
-      throw new Error('Open your reply from task history again.');
+      {throw new Error('Open your reply from task history again.');}
     const draft = board.browser.load(member, channel, token, 'Open your reply from task history again.', 'correction');
     if (draft.channel !== channel)
-      throw new Error('Open your reply from task history again.');
+      {throw new Error('Open your reply from task history again.');}
     const selection: ReplySelection = { task: draft.task, channel, boundary: draft.boundary, entry: draft.entry };
     if (action !== 'edit') await input.deferUpdate();
     let text = draft.text;
@@ -94,20 +94,20 @@ export async function interactCorrection(
     const controls = new ActionRowBuilder<ButtonBuilder>();
     if (!current.removed) {
       if (confirm)
-        controls.addComponents(
+        {controls.addComponents(
           button('confirm', next, 'Confirm withdrawal', ButtonStyle.Danger),
           button('open', next, 'Keep reply', ButtonStyle.Secondary)
-        );
+        );}
       else
-        controls.addComponents(
+        {controls.addComponents(
           button('edit', next, text === undefined ? 'Edit reply' : 'Edit saved draft', ButtonStyle.Primary),
           button('remove', next, 'Withdraw', ButtonStyle.Secondary)
-        );
+        );}
     }
     if (current.removed) notice = 'This reply was withdrawn.';
     else if (confirm) notice = 'Withdraw the text and files from this reply? Child replies will stay in the thread.';
     else if (action !== 'open' && current.revision !== draft.revision)
-      notice = 'The reply changed. Review its current version before continuing.';
+      {notice = 'The reply changed. Review its current version before continuing.';}
     const heading = ['**Reply #' + current.entry + '** · revision ' + current.revision, notice]
       .filter(Boolean)
       .join('\n');

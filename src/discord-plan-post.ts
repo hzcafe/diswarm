@@ -26,7 +26,7 @@ export function discordPlanPublisher(client: Client, config: Config): PipelineFo
       origin.guildId !== config.guildId ||
       origin.parentId !== config.boardForumId
     )
-      throw new InvalidPipelinePlan('The original planning post is unavailable.');
+      {throw new InvalidPipelinePlan('The original planning post is unavailable.');}
     const forum = await client.channels.fetch(origin.parentId!, { force: true });
     if (forum?.type !== ChannelType.GuildForum) throw new InvalidPipelinePlan('The task forum is unavailable.');
     const bot = client.user!.id;
@@ -48,7 +48,7 @@ export function discordPlanPublisher(client: Client, config: Config): PipelineFo
             ])
       )
     )
-      throw new InvalidPipelinePlan('The launcher and the bot need permission to create posts in this forum.');
+      {throw new InvalidPipelinePlan('The launcher and the bot need permission to create posts in this forum.');}
     const tags = forum.availableTags
       .filter(
         (tag) =>
@@ -57,7 +57,7 @@ export function discordPlanPublisher(client: Client, config: Config): PipelineFo
       )
       .map((tag) => tag.id);
     if (forum.flags.has(ChannelFlags.RequireTag) && !tags.length)
-      throw new InvalidPipelinePlan('The original post needs a forum tag the launcher and bot can apply.');
+      {throw new InvalidPipelinePlan('The original post needs a forum tag the launcher and bot can apply.');}
     return { origin, forum, bot, tags };
   };
   return {
@@ -121,7 +121,7 @@ export function discordPlanPublisher(client: Client, config: Config): PipelineFo
         } catch (e) {
           const status = (e as { status?: number }).status;
           if (status && status >= 400 && status < 500 && ![408,425,429].includes(status))
-            throw new RejectedForumPost('Discord rejected the forum post (HTTP ' + status + ').');
+            {throw new RejectedForumPost('Discord rejected the forum post (HTTP ' + status + ').');}
           throw e;
         }
         if (!(await matches(t))) throw new Error('Discord has not confirmed the planned post’s starter.');
@@ -147,9 +147,9 @@ export function discordPlanPublisher(client: Client, config: Config): PipelineFo
       if (found.size > 1) throw new InvalidPipelinePlan('More than one forum post matches this planned task.');
       const id = found.values().next().value;
       if (!id)
-        throw new UnconfirmedPlanPost(
+        {throw new UnconfirmedPlanPost(
           'Planned forum post creation is unconfirmed. Checking its original starter again.'
-        );
+        );}
       return id;
     }
   };

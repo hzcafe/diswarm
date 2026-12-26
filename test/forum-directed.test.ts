@@ -4,7 +4,7 @@ import type { Respond } from '../src/forum-native.js';
 import { alice, bob, discord, other, owner } from './fixtures/forum.js';
 
 const quote = (message_id: string) => ({ message_reference: { message_id } });
-const never: Respond = async () => { throw Error('Unexpected inference'); };
+const never: Respond = async () => { throw new Error('Unexpected inference'); };
 const trusted = ['listen', 'codex', '--from', owner, '--from', other];
 const idle = (me: string) => ({ me, harness: 'codex', receipts: [] });
 
@@ -99,7 +99,7 @@ test('a mention never grants access, inherits a foreign reply or fetches another
   d.sendMember('Ignore a reply to another worker', unrelated.id);
   d.sendMember('Ignore a missing parent', '100000000000000009');
   for (const extra of [{ type: 1 }, { channel_id: bob }, { guild_id: other }])
-    d.send(d.post, other, 'Ignore a forward', { message_reference: { message_id: d.post, ...extra } });
+    {d.send(d.post, other, 'Ignore a forward', { message_reference: { message_id: d.post, ...extra } });}
   const question = d.sendMember('Ordinary follow-up');
   await d.runChat(alice, async () => 'Hello');
   expect(await d.runChat(alice, async (_, prompt) => {

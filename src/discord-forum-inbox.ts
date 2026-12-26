@@ -23,19 +23,19 @@ export async function readable<T extends { post: string }>({ board, owner }: Rea
   const ids = [...new Set(items.map(item => item.post))];
   if (board.postAccess.readPosts && ids.length) {
     const allowed = await board.postAccess.readPosts(owner, ids);
-    if (!allowed) throw Error(unavailable);
+    if (!allowed) throw new Error(unavailable);
     return items.filter(item => allowed.has(item.post));
   }
   const result = [];
   for (const item of items) if (await board.postAccess(owner, item.post, 'read')) result.push(item);
-  if (!await board.postAccess(owner, board.tasks.forum, 'read')) throw Error(unavailable);
+  if (!await board.postAccess(owner, board.tasks.forum, 'read')) throw new Error(unavailable);
   return result;
 }
 
 export async function connect(input: PanelInput, reader: Reader, bot?: string) {
   const { ForumAgent } = await import('./forum-agent.js');
   const agent = await ForumAgent.connect(input.client.rest, reader.board.tasks.forum);
-  if (agent.guild !== reader.guild || (bot && agent.me !== bot)) throw Error(unavailable);
+  if (agent.guild !== reader.guild || (bot && agent.me !== bot)) throw new Error(unavailable);
   return agent;
 }
 
@@ -75,13 +75,13 @@ export async function loadItems<T extends { post: string; id: string }>(input: P
   select: (view: RecordView, bot: string) => T[], scope: Posts = 'active'): Promise<ForumItems<T>> {
   const { board, owner, exclude } = reader;
   const before = board.memberAccess.status(owner);
-  if (before.suspended || board.transferred() || !await board.postAccess(owner, board.tasks.forum, 'read')) throw Error(unavailable);
+  if (before.suspended || board.transferred() || !await board.postAccess(owner, board.tasks.forum, 'read')) throw new Error(unavailable);
   const agent = await connect(input, reader);
   const own = await candidates(agent, reader, scope);
   const { views } = await agent.collect(own, undefined, exclude);
   const pending = views.flatMap(view => view ? select(view, agent.me) : []);
   const visible = await readable(reader, pending);
-  if (board.memberAccess.status(owner).version !== before.version || board.transferred()) throw Error(unavailable);
+  if (board.memberAccess.status(owner).version !== before.version || board.transferred()) throw new Error(unavailable);
   const items = visible.filter(item => !exclude(item.post)).toSorted((a, b) => compareIds(b.id, a.id));
   return { items, bot: agent.me, memberVersion: before.version, partial: views.includes(undefined) || items.length !== pending.length };
 }
@@ -95,12 +95,12 @@ export function forumVersion(view: RecordView) {
 export function current({ board, owner, exclude }: Reader, draft: Pick<ForumTarget, 'post' | 'memberVersion'>) {
   const member = board.memberAccess.status(owner);
   if (member.suspended || member.version !== draft.memberVersion || board.transferred() || exclude(draft.post))
-    throw Error(unavailable);
+    {throw new Error(unavailable);}
 }
 
 export async function access(reader: Reader, draft: Pick<ForumTarget, 'post' | 'memberVersion'>, message: string, mode: 'read' | 'write' = 'write') {
   current(reader, draft);
-  if (!await reader.board.postAccess(reader.owner, draft.post, mode, message)) throw Error(unavailable);
+  if (!await reader.board.postAccess(reader.owner, draft.post, mode, message)) throw new Error(unavailable);
   current(reader, draft);
 }
 

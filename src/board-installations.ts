@@ -10,7 +10,7 @@ export const integrationRights = ['read', 'post', 'react', 'label', 'sync'] as c
 const keyPattern = /^[a-z][a-z0-9-]{0,31}$/;
 export function checkInstallation(input: Installation) {
   if (!keyPattern.test(input.key) || !keyPattern.test(input.platform))
-    throw new Error('Use a lowercase provider key and platform of up to 32 letters, digits or hyphens.');
+    {throw new Error('Use a lowercase provider key and platform of up to 32 letters, digits or hyphens.');}
   if (
     input.destination !== '-' &&
     !(
@@ -20,7 +20,7 @@ export function checkInstallation(input: Installation) {
       !/[\s\x00-\x1f]/.test(input.destination)
     )
   )
-    throw new Error('Use - for inbound only, an exact key:destination, or key:* for all targets of this installation.');
+    {throw new Error('Use - for inbound only, an exact key:destination, or key:* for all targets of this installation.');}
 }
 export function grantUser(grant: GrantView) {
   const [principal] = grant.principals;
@@ -40,7 +40,7 @@ export function installationGrants(grants: GrantView[]) {
   return Map.groupBy(installed, service => service.key);
 }
 export class BoardInstallations {
-  constructor(private store: Store) {
+  constructor(private readonly store: Store) {
     store.db.exec(
       'CREATE TABLE IF NOT EXISTS board_space_installations(space TEXT NOT NULL,key TEXT NOT NULL,platform TEXT NOT NULL,channel TEXT NOT NULL,agent TEXT NOT NULL,destination TEXT NOT NULL,PRIMARY KEY(space,key))'
     );
@@ -116,7 +116,7 @@ export class BoardInstallations {
         .query(`INSERT INTO board_space_handoffs(space,grant_id,id,queue,attempt,state,next) VALUES(?,?,?,?,?,'leased',?)
         ON CONFLICT(space,grant_id,id) DO UPDATE SET attempt=excluded.attempt,state='leased',next=excluded.next`);
       for (const item of watch ? result.matches : result.items)
-        insert.run(space, grant, item.id, watch ? item.watcher : 'inbox', item.attempt, Date.now() + 300_000);
+        {insert.run(space, grant, item.id, watch ? item.watcher : 'inbox', item.attempt, Date.now() + 300_000);}
     }
     if (operation !== 'ack') return;
     const id = decodeURIComponent(path.split('/').at(-2)!);
@@ -151,7 +151,7 @@ export class BoardInstallations {
       .run(space, spec.key, spec.platform, spec.channel, spec.agent, spec.destination);
     const saved = this.get(space, spec.key);
     if (!saved || !matchesFields(spec, saved))
-      throw new Error('This installation key already belongs to another configuration. Choose a new key.');
+      {throw new Error('This installation key already belongs to another configuration. Choose a new key.');}
   }
 }
 
@@ -162,7 +162,7 @@ export function integrationPolicy(spec: Installation, path: string, data: Record
     Array.isArray(data.sync) &&
     data.sync.some((s) => s?.key !== spec.key || s?.platform !== spec.platform)
   )
-    return 'This connection may register only its approved provider key and platform.';
+    {return 'This connection may register only its approved provider key and platform.';}
   if (path === '/sync/imports') {
     if (data.from != null && data.from !== spec.key) return 'The import belongs to a different installation.';
     if (data.source != null) {
@@ -173,7 +173,7 @@ export function integrationPolicy(spec: Installation, path: string, data: Record
           (location) => typeof location !== 'string' || !location.startsWith(spec.key + ':')
         )
       )
-        return 'The import source belongs to a different installation.';
+        {return 'The import source belongs to a different installation.';}
     }
     if (
       data.origin &&
@@ -181,7 +181,7 @@ export function integrationPolicy(spec: Installation, path: string, data: Record
       'thread' in data.origin &&
       (typeof data.origin.thread !== 'string' || !data.origin.thread.startsWith(spec.key + ':'))
     )
-      return 'The platform thread belongs to a different installation.';
+      {return 'The platform thread belongs to a different installation.';}
   }
   const targets: unknown[] =
     path === '/sync/receipts' || /^\/messages\/[^/]+\/sync$/.test(path)
@@ -197,5 +197,5 @@ export function integrationPolicy(spec: Installation, path: string, data: Record
         (spec.destination !== spec.key + ':*' && t !== spec.destination)
     )
   )
-    return 'This destination was not approved for the installation.';
+    {return 'This destination was not approved for the installation.';}
 }

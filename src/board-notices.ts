@@ -23,8 +23,8 @@ export class BoardNotices {
   private deadline?: number;
   private running?: Promise<void>;
   private started = false;
-  constructor(private store: Store, private forum: string, private eligible: (owner: string, item: number) => Promise<boolean>,
-    private send?: InboxNoticeSender, private now = Date.now) {
+  constructor(private readonly store: Store, private readonly forum: string, private readonly eligible: (owner: string, item: number) => Promise<boolean>,
+    private readonly send?: InboxNoticeSender, private readonly now = Date.now) {
     store.db.exec(`CREATE TABLE IF NOT EXISTS board_notice_preferences(
       forum TEXT NOT NULL,owner TEXT NOT NULL,minutes INTEGER NOT NULL,quietStart INTEGER,quietEnd INTEGER,blocked INTEGER NOT NULL DEFAULT 0,
       PRIMARY KEY(forum,owner));
@@ -41,7 +41,7 @@ export class BoardNotices {
   configure(owner: string, minutes: number, quietStart: number | null, quietEnd: number | null) {
     if (!Number.isInteger(minutes) || minutes < 0 || minutes > 1440 || (quietStart === null) !== (quietEnd === null) ||
       [quietStart, quietEnd].some(h => h !== null && (!Number.isInteger(h) || h < 0 || h > 23)) || (quietStart !== null && quietStart === quietEnd))
-      throw new Error('Choose a digest interval of 1–1440 minutes or 0 to turn it off. Supply two distinct UTC hours for quiet hours.');
+      {throw new Error('Choose a digest interval of 1–1440 minutes or 0 to turn it off. Supply two distinct UTC hours for quiet hours.');}
     const p = { minutes, quietStart, quietEnd, blocked: 0 };
     this.store.db.transaction(() => {
       this.store.db.query(`INSERT INTO board_notice_preferences VALUES (?,?,?,?,?,0) ON CONFLICT(forum,owner)
@@ -74,10 +74,10 @@ export class BoardNotices {
     if (next === this.deadline) return;
     clearTimeout(this.timer);
     this.deadline = next;
-    if (next !== undefined) this.timer = setTimeout(() => {
+    if (next !== undefined) {this.timer = setTimeout(() => {
       this.deadline = undefined;
       void this.drain().catch(error => console.error('Board Inbox notices:', error));
-    }, Math.max(0, Math.min(next - this.now(), 2_147_483_647)));
+    }, Math.max(0, Math.min(next - this.now(), 2_147_483_647)));}
   }
   drain() {
     if (this.running) return this.running;
@@ -118,8 +118,8 @@ export class BoardNotices {
             this.store.db.query('UPDATE board_notice_preferences SET blocked=1 WHERE forum=? AND owner=?').run(this.forum, batch.owner);
             this.store.db.query("UPDATE board_notice_batches SET state='blocked' WHERE forum=? AND owner=? AND state IN ('sending','pending')").run(this.forum, batch.owner);
           }).immediate();
-        } else this.store.db.query("UPDATE board_notice_batches SET attempts=attempts+1,due=MAX(due,?) WHERE id=? AND state='sending'")
-          .run(this.now() + Math.min(300_000, 1000 * 2 ** Math.min(batch.attempts, 9)), batch.id);
+        } else {this.store.db.query("UPDATE board_notice_batches SET attempts=attempts+1,due=MAX(due,?) WHERE id=? AND state='sending'")
+          .run(this.now() + Math.min(300_000, 1000 * 2 ** Math.min(batch.attempts, 9)), batch.id);}
       }
     }
   }

@@ -64,7 +64,7 @@ test('plan receipts keep declared positions and distinguish a local key from an 
   const f = fixture();
   try {
     const existing = f.service.act('local:1+owner', 'seed', { action: 'create', text: 'Existing', needs: [] });
-    const actor = 'local:1+owner', name = 'ties';
+    const actor = 'local:1+owner'; const name = 'ties';
     const receipt = await f.service.plans.apply(actor, name, [
       { text: ' Both ', needs: [existing.id, { key: existing.id }, { id: existing.id }] },
       { text: 'Sibling', needs: [existing.id] }, { key: existing.id, text: 'First ready' }, { text: 'Second ready' }
@@ -108,7 +108,7 @@ test('changing prerequisites validates owner, revision, graph and lease, preserv
   const f = fixture();
   try {
     const create = (title: string,...needs: string[]) => f.run('create',title,...needs);
-    const a = await create('A'), b = await create('B',a.id), c = await create('C',b.id);
+    const a = await create('A'); const b = await create('B',a.id); const c = await create('C',b.id);
     const sequence = f.service.tasks.lastSequence();
     await expect(f.run('needs',a.id,c.id)).rejects.toThrow('cycle');
     await expect(f.run('needs',b.id,b.id)).rejects.toThrow('cycle');
@@ -158,7 +158,7 @@ test('two Discord devices preview, correct, apply and inspect a plan through the
     return response;
   };
   const url = 'https://cdn.discordapp.com/attachments/12/34/plan.json';
-  let document = [{key:'review',text:'First preview',needs:['build']},{key:'build',text:'Build',needs:[]}];
+  const document = [{key:'review',text:'First preview',needs:['build']},{key:'build',text:'Build',needs:[]}];
   const realFetch = globalThis.fetch;
   const fetcher = spyOn(globalThis,'fetch').mockImplementation(((input:any,init:any) => input === url ?
     Promise.resolve(new Response(JSON.stringify(document))) : realFetch(input,init)) as typeof fetch);
@@ -203,7 +203,7 @@ test('two Discord devices preview, correct, apply and inspect a plan through the
     expect((await act('plan-status',{key})).content).toContain('no longer recording');
     expect((await act('',{custom:button(second)})).content).toContain('no longer recording');
     for (const table of ['inputs','bindings','approvals'])
-      expect(f.store.db.query('SELECT COUNT(*) AS n FROM '+table).get()).toEqual({n:0});
+      {expect(f.store.db.query('SELECT COUNT(*) AS n FROM '+table).get()).toEqual({n:0});}
   } finally { fetcher.mockRestore(); await f.close(); }
 });
 test('two importing clients converge across a forward reference spanning several transactions', async () => {

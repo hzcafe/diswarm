@@ -18,9 +18,9 @@ const unavailable = () => new Error('This reply is unavailable for correction.')
 
 export class BoardReplyCorrections {
   constructor(
-    private store: Store,
-    private board: BoardService,
-    private managed: ManagedTaskWriter
+    private readonly store: Store,
+    private readonly board: BoardService,
+    private readonly managed: ManagedTaskWriter
   ) {}
 
   private original(member: string, selection: ReplySelection) {
@@ -47,7 +47,7 @@ export class BoardReplyCorrections {
           )
           .get(forum, managed.origin, managed.native, task, entry, channel, row.message, boundary)
       )
-        return;
+        {return;}
     }
     return { key, row, delivery };
   }
@@ -82,7 +82,7 @@ export class BoardReplyCorrections {
     await this.access(member, selection);
     const park = this.board.writerHandoff();
     if (park?.state === 'native')
-      return this.managed.readCorrection(park, member, selection, () => this.access(member, selection));
+      {return this.managed.readCorrection(park, member, selection, () => this.access(member, selection));}
     this.requireSourceWriter();
     return this.sourceReply(member, selection).tip;
   }
@@ -93,9 +93,9 @@ export class BoardReplyCorrections {
     const input = correctionInput(selection, revision, text);
     const park = this.board.writerHandoff();
     if (park?.state === 'native')
-      return this.managed.correct(park, member, request, selection, revision, text, () =>
+      {return this.managed.correct(park, member, request, selection, revision, text, () =>
         this.access(member, selection)
-      );
+      );}
     return this.board.transaction(() => {
       const { copy, task, tip } = this.sourceReply(member, selection);
       return this.board.tasks.write(actor, request, input, () => {
@@ -103,20 +103,20 @@ export class BoardReplyCorrections {
         // Only a new mutation needs the source writer.
         this.requireSourceWriter();
         if (tip.revision !== revision)
-          throw new RetryCorrection('The reply changed. Review its current version before continuing.');
+          {throw new RetryCorrection('The reply changed. Review its current version before continuing.');}
         if (tip.removed) throw new Error('This reply was withdrawn.');
         const { row, key, delivery } = copy;
         if (row.blocked || row.failure)
-          throw new Error('Discord could not verify the previous delivery of this reply.');
+          {throw new Error('Discord could not verify the previous delivery of this reply.');}
         if (!row.message || row.pending || row.partial)
-          throw new RetryCorrection('Wait for Discord to confirm the previous version of this reply.');
+          {throw new RetryCorrection('Wait for Discord to confirm the previous version of this reply.');}
         checkCorrectionText(text, delivery.artifacts);
         const edit = text === null ? null : {
           text, files: delivery.artifacts, replyTo: delivery.boardTask.replyTo, at: Date.now(), selected: true
         };
         const entry = this.board.tasks.revisePublishedEntry(task, actor, tip.entry, edit);
         if (text === null)
-          refreshRecoveredCopy(this.store.db, this.board.tasks.forum, selection.channel, row.message, []);
+          {refreshRecoveredCopy(this.store.db, this.board.tasks.forum, selection.channel, row.message, []);}
         const previousFiles: UploadedFile[] = JSON.parse(
           this.store.getMeta('attachments:' + selection.channel + ':' + row.message) ?? '[]'
         );

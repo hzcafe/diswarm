@@ -19,7 +19,7 @@ async function setup(options='') {
     const neighbor = d.create('Another plan','Unrelated',other);
     const inspect = ['join',...invite(plan)];
     const status = async (actor=bob) => await forumCommand(await d.open(actor),inspect) as Awaited<ReturnType<typeof inspectJoin>>;
-    const script = join(d.dir,'verify.ts'), proof = join(d.dir,'starts');
+    const script = join(d.dir,'verify.ts'); const proof = join(d.dir,'starts');
     const program = `import { appendFileSync } from 'node:fs';
       const [,,cwd,commit]=Bun.argv;
       appendFileSync(${JSON.stringify(proof)},commit+'\\n');
@@ -114,7 +114,7 @@ test('while waiting, shutdown leaves the forum and repository alone',async()=>{
   using t=await setup();
   const snapshot=structuredClone(t.posts);
   const stop=new AbortController();
-  t.beforeRead.set(t.task,()=>{setTimeout(()=>stop.abort(Error('Shutdown')),50);});
+  t.beforeRead.set(t.task,()=>{setTimeout(()=>stop.abort(new Error('Shutdown')),50);});
   await expect(t.runCheck(bob,stop.signal)).rejects.toThrow('Shutdown');
   expect(t.posts).toEqual(snapshot);
   expect(existsSync(t.proof)).toBeFalse();
@@ -149,7 +149,7 @@ test('the checker reads current local bytes after a Discord outage and refuses a
   t.beforeRead.set(t.task,()=>{
     t.beforeRead.delete(t.task);
     outage.resolve();
-    throw Object.assign(Error('Unavailable'),{status:503});
+    throw Object.assign(new Error('Unavailable'),{status:503});
   });
   const pending=t.runCheck();
   await outage.promise;

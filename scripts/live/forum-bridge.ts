@@ -24,7 +24,7 @@ export async function until<T>(read: () => T, what: string) {
     if (value) return value;
     await Bun.sleep(100);
   }
-  throw Error('Timed out waiting for ' + what);
+  throw new Error('Timed out waiting for ' + what);
 }
 
 export async function openClaude(cwd: string) {
@@ -33,8 +33,8 @@ export async function openClaude(cwd: string) {
   const timer = setTimeout(() => abortController.abort(), 90_000);
   try {
     for await (const m of query({ prompt: 'Reply only with ready.', options: { cwd, model, tools: [], settingSources: [], maxTurns: 1, abortController } }))
-      if (m.type === 'result' && m.subtype === 'success') return 'claude-sdk/' + m.session_id;
-    throw Error('Claude session unavailable');
+      {if (m.type === 'result' && m.subtype === 'success') return 'claude-sdk/' + m.session_id;}
+    throw new Error('Claude session unavailable');
   } finally { clearTimeout(timer); }
 }
 
@@ -64,7 +64,7 @@ async function openCodex(client: CodexClient, cwd: string, created: (id: string)
 export type Session = { harness: Harness; chat: ReturnType<typeof gateway>; adapter: DiscordAdapter; store: Store; work: string; thread: string };
 
 export async function withSession(harness: Harness, approvals: boolean, check: (session: Session) => Promise<void>) {
-  const dir = await mkdtemp(join(tmpdir(), 'forum-gateway-')), work = join(dir, 'work');
+  const dir = await mkdtemp(join(tmpdir(), 'forum-gateway-')); const work = join(dir, 'work');
   await mkdir(work);
   const config: Config = {
     stateDir: dir, guildId: guild, channelId: 'parent', projectRoots: [work], allowedUserIds: [owner, member], approverUserIds: [owner],
@@ -72,7 +72,7 @@ export async function withSession(harness: Harness, approvals: boolean, check: (
     harnesses: harness === 'claude' ? { codex: { enabled: false }, claudeSdk: { ownerUserId: owner, permissionMode: 'default', allowedTools: [] } } : undefined
   };
   const codex = new CodexClient(config.socketPath);
-  const store = new Store(join(dir, 'store.sqlite')), adapter = new DiscordAdapter(config, store);
+  const store = new Store(join(dir, 'store.sqlite')); const adapter = new DiscordAdapter(config, store);
   const bridge = new Bridge(config, codex, store, adapter, message => {
     if (message === 'Error: You are not configured as an approver') return;
     if (approvals && ['Error: This prompt is no longer active', 'Error: This prompt is no longer active.',

@@ -41,7 +41,7 @@ export function discordEditFact(
         (prior.attachmentIds !== undefined && !isDeepStrictEqual(prior.attachmentIds, c.source.attachmentIds))) ||
     !matchesNativeRevision(c, actor, row, m, forum)
   )
-    throw new Error('The native edit differs from the recorded Discord author, revision or evidence.');
+    {throw new Error('The native edit differs from the recorded Discord author, revision or evidence.');}
   return {
     type: 'message.edited' as const,
     text: c.text,
@@ -58,7 +58,7 @@ export function recoveredDiscordEdit(replay: ReplyReplay, c: DiscordEdit, receip
     !copies.matchesIncoming(task.id, m.id, c) ||
     !discordObservationMatches(receipt.request, receipt.digest, task.id, c.source)
   )
-    throw new Error('The native edit is outside its original Discord post.');
+    {throw new Error('The native edit is outside its original Discord post.');}
   const latest = latestDiscordEdit(store.db, forum, receipt.ticket, { target: m.id, before: row.idx });
   if (c.revision !== latest.revision) throw new Error('The previous native message revision changed.');
   const fact = discordEditFact(c, actor, task, board.source(c.source.channel, c.source.message), row, m, forum);
@@ -69,7 +69,7 @@ export function recoveredDiscordEdit(replay: ReplyReplay, c: DiscordEdit, receip
     for (const file of c.files) {
       const saved = copies.restoreUpload(actor, row.created_at, nativeAttachment(file));
       if (saved?.digest !== file.artifact.hash)
-        throw new Error('The revised Discord evidence differs from the verified native upload.');
+        {throw new Error('The revised Discord evidence differs from the verified native upload.');}
     }
     copies.linkFiles(
       task.id,

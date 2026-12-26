@@ -8,7 +8,7 @@ import { phone } from './fixtures/forum-phone.js';
 import { reviewFixture } from './fixtures/forum-review.js';
 
 const settings = { bot: inboxBot, allowAnswers: true };
-const stop: Respond = async () => { throw Error('Unexpected model call'); };
+const stop: Respond = async () => { throw new Error('Unexpected model call'); };
 const choice = { question: 'Which color?', options: ['Aqua', 'Teal'] };
 const ask = (input: object) => async () => 'QUESTION\n' + JSON.stringify(input);
 const approval = async () => 'APPROVE\nCorrect color and trailing newline.';
@@ -63,7 +63,7 @@ test('a private review menu cites the checked patch, survives restart and resume
   {
     await using ui = phone(d, config);
     const send = ui.rest.post;
-    ui.rest.post = async (...args) => { await send(...args); throw Error('Lost response'); };
+    ui.rest.post = async (...args) => { await send(...args); throw new Error('Lost response'); };
     expect((await ui.interact(confirm)).content).toContain('Answer posted');
     expect((await ui.interact(confirm)).content).toContain('Answer posted');
     expect((await ui.interact()).content).toContain('0 waiting');

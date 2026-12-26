@@ -31,10 +31,10 @@ export class TopicPickup {
   private stopped = false;
   private readonly db;
   constructor(
-    private bridge: Pick<Bridge, 'store' | 'serial' | 'submit' | 'runtimes'>,
-    private board: Pick<BoardService, 'createTask' | 'workerControl' | 'inThread' | 'postAccess' | 'tasks'>,
-    private sessions: Sessions,
-    private clock: () => number = Date.now,
+    private readonly bridge: Pick<Bridge, 'store' | 'serial' | 'submit' | 'runtimes'>,
+    private readonly board: Pick<BoardService, 'createTask' | 'workerControl' | 'inThread' | 'postAccess' | 'tasks'>,
+    private readonly sessions: Sessions,
+    private readonly clock: () => number = Date.now,
   ) {
     this.db = bridge.store.db;
     this.db.exec(`CREATE TABLE IF NOT EXISTS topic_pickups(post TEXT PRIMARY KEY, task TEXT NOT NULL, epoch INTEGER NOT NULL,
@@ -80,7 +80,7 @@ export class TopicPickup {
       WHERE p.post=? AND (i.id IS NULL OR i.state='new')`).get(post);
     if (!this.posts.busy(post) && !waiting()) return receive();
     return this.posts.run(post, async () => {
-      if (waiting()) throw Error('The topic starter is pending. Discord history will retry this reply.');
+      if (waiting()) throw new Error('The topic starter is pending. Discord history will retry this reply.');
       await receive();
     });
   }
@@ -149,7 +149,7 @@ export class TopicPickup {
       if (!this.held(p)) return this.forget(p);
       if (!fork || fork.threadId !== p.child || fork.threadId === base.threadId ||
           !this.bridge.runtimes.canUse(fork, topic.author) || this.bridge.store.inputs(fork.threadId).length)
-        return this.finish(p, 'fail', changed);
+        {return this.finish(p, 'fail', changed);}
       await this.bridge.submit(p.post, p.input, topic.author, topic.name, topic.text);
       p.stage = 'running';
       this.save(p);
@@ -194,7 +194,7 @@ export class TopicPickup {
     const input = this.bridge.store.inputPreparation(p.input);
     const fork = this.bridge.store.byChannel(p.post);
     if (!fork || !input || input.threadId !== fork.threadId || (p.child && p.child !== fork.threadId))
-      return this.finish(p, 'fail', 'No matching session input was found for the topic.');
+      {return this.finish(p, 'fail', 'No matching session input was found for the topic.');}
     if (input.state === 'new') return this.drain(p, fork);
     return this.observe(p, fork);
   }
@@ -202,10 +202,10 @@ export class TopicPickup {
   private async drain(p: Pickup, fork: Binding) {
     const owner = fork.harness?.owner;
     if (!owner || !this.bridge.runtimes.canUse(fork, owner) || !(await this.source(p)))
-      return this.finish(p, 'fail', changed);
+      {return this.finish(p, 'fail', changed);}
     await this.bridge.serial(async () => {
       if (this.held(p) && this.bridge.store.byChannel(p.post)?.threadId === fork.threadId)
-        await this.bridge.runtimes.require(fork, owner).drain(fork);
+        {await this.bridge.runtimes.require(fork, owner).drain(fork);}
     });
   }
 
@@ -218,7 +218,7 @@ export class TopicPickup {
       return this.finish(p, outcomes[receipt.status], compact(answer || `The agent's turn ${receipt.status}.`, 1800));
     }
     if (!this.sessions.tracksInput(fork.threadId, p.input))
-      return this.finish(p, 'fail', 'Claude has no active turn or scheduled continuation. Check the session before retrying.');
+      {return this.finish(p, 'fail', 'Claude has no active turn or scheduled continuation. Check the session before retrying.');}
     if (this.clock() - p.renewed >= leaseMs / 3) {
       await this.board.workerControl(topicPrincipal(p.post), `topic-renew:${p.post}:${this.clock()}`, 'renew', p.task, p.epoch);
       p.renewed = this.clock();
@@ -227,8 +227,8 @@ export class TopicPickup {
   }
 
   private async finish(p: Pickup, outcome: typeof outcomes[keyof typeof outcomes], result: string) {
-    if (this.held(p)) await this.board.workerControl(topicPrincipal(p.post), `topic-${outcome}:${p.post}`, outcome, p.task, p.epoch,
-      outcome === 'release' ? undefined : result);
+    if (this.held(p)) {await this.board.workerControl(topicPrincipal(p.post), `topic-${outcome}:${p.post}`, outcome, p.task, p.epoch,
+      outcome === 'release' ? undefined : result);}
     this.forget(p);
   }
   private answer(key: string): string {

@@ -37,7 +37,7 @@ test('a later post replaces a failed gate and the assigned worker sees exactly t
 
 test('crossed and indirect edits cannot deadlock a scan and a removed edge stays removed after restart', async () => {
   const d = discord();
-  const a = d.create('First', '!task'), b = d.create('Second', '!task'), c = d.create('Third', '!task');
+  const a = d.create('First', '!task'); const b = d.create('Second', '!task'); const c = d.create('Third', '!task');
   d.send(a, owner, needs(b));
   d.send(b, owner, needs(c));
   d.send(c, owner, needs(a));
@@ -56,8 +56,8 @@ test('crossed and indirect edits cannot deadlock a scan and a removed edge stays
 
 test('only eligible owner controls apply and an unreadable replacement keeps the task waiting', async () => {
   const d = discord();
-  const post = d.create('Root', '!task'), gate = d.create('Gate', '!task');
-  const gone = d.create('Cancelled', '!task'), plain = d.create('Discussion', 'Space');
+  const post = d.create('Root', '!task'); const gate = d.create('Gate', '!task');
+  const gone = d.create('Cancelled', '!task'); const plain = d.create('Discussion', 'Space');
   d.send(gone, owner, '!cancel');
   const unrelated = d.create('Someone else', '!task');
   d.send(post, other, needs(unrelated));
@@ -69,7 +69,7 @@ test('only eligible owner controls apply and an unreadable replacement keeps the
   expect(await d.run(bob, 'show', post)).toMatchObject({ revision: post, needs: [] });
   expect(d.reads.has(unrelated)).toBe(false);
   const edit = d.send(post, owner, needs(gate));
-  d.beforeRead.set(gate, () => { throw Object.assign(Error('Denied'), { status: 403 }); });
+  d.beforeRead.set(gate, () => { throw Object.assign(new Error('Denied'), { status: 403 }); });
   await expect(d.run(alice, 'claim', post)).rejects.toThrow('unavailable');
   expect(await d.run(alice, 'show', post)).toMatchObject({ revision: edit.id, state: 'waiting', waitingFor: [gate] });
   for (const invalid of ['!needs', '!needs none extra', '!needs none\nignore', '!needs #123']) d.send(post, owner, invalid);
@@ -81,7 +81,7 @@ test('only eligible owner controls apply and an unreadable replacement keeps the
 test('the owner CLI validates the whole replacement, fences stale versions and confirms a lost receipt', async () => {
   const d = discord();
   const post = d.create('Root', '!task', alice);
-  const a = d.create('First', '!task'), b = d.create('Second', '!task');
+  const a = d.create('First', '!task'); const b = d.create('Second', '!task');
   const loop = d.create('Child', '!task after <#' + post + '>');
   const outside = d.create('Elsewhere', '!task', owner, { parent: other });
   const rows = d.posts.get(post)!.messages;
@@ -90,8 +90,8 @@ test('the owner CLI validates the whole replacement, fences stale versions and c
   }
   await expect(d.run(bob, 'needs', post, '--needs', a)).rejects.toThrow();
   expect(rows).toHaveLength(1);
-  const rest = d.api(alice), send = rest.post;
-  rest.post = async (...args) => { await send(...args); throw Error('Lost receipt'); };
+  const rest = d.api(alice); const send = rest.post;
+  rest.post = async (...args) => { await send(...args); throw new Error('Lost receipt'); };
   const run = (...args: string[]) => ForumAgent.connect(rest, forum, d.now).then(agent => forumCommand(agent, ['needs', post, ...args]));
   const edit = ['--needs', b, '--needs', a, '--version', post];
   await expect(run(...edit)).resolves.toMatchObject({ state: 'waiting', waitingFor: [b, a] });
@@ -156,7 +156,7 @@ test('expiry permits a new plan, while a live lease and an old bot reply cannot 
 
 test('converting linked discussions keeps the original wait and cannot introduce a cycle through a newer task', async () => {
   const d = discord();
-  const first = d.create('First', 'Discuss'), second = d.create('Second', 'Discuss');
+  const first = d.create('First', 'Discuss'); const second = d.create('Second', 'Discuss');
   const third = d.create('Third', '!task after <#' + second + '>');
   const adopted = d.send(second, owner, '!task after <#' + first + '>');
   expect(await d.run(alice, 'show', second)).toMatchObject({ revision: adopted.id, state: 'waiting' });

@@ -50,7 +50,7 @@ async function verifyInput(root: string, name: string, expected: Buffer, mismatc
     const stat = await file.stat();
     if (!stat.isFile() || stat.size !== expected.length) throw new Error(mismatch);
     if (process.platform === 'linux' && (await realpath(`/proc/self/fd/${file.fd}`)) !== path)
-      throw new Error(mismatch);
+      {throw new Error(mismatch);}
     let offset = 0;
     for await (const chunk of file.createReadStream({ autoClose: false })) {
       if (!expected.subarray(offset, offset + chunk.length).equals(chunk)) throw new Error(mismatch);
@@ -87,13 +87,13 @@ async function checkPrefix(git: (cwd: string, ...args: string[]) => Promise<stri
   if (!expected) return;
   const tree = await git(stage, 'write-tree');
   const base = await git(stage, ...commitSettings, 'commit-tree', tree, '-p', 'HEAD', ...commitMessage(manifest));
-  if (base !== expected) throw Error('Prerequisite was reviewed on a different base.');
+  if (base !== expected) throw new Error('Prerequisite was reviewed on a different base.');
 }
 
 export async function prepareWorkerCheckout(spec: WorkerSpec, candidate?: { hash: string; data: Buffer }, discussion?: Iterable<string>,
   prerequisites: readonly PrerequisitePatch[] = [], reviewInput?: string): Promise<string> {
   if (candidate && sha256Hex(candidate.data) !== candidate.hash)
-    throw new Error('Review candidate digest mismatch');
+    {throw new Error('Review candidate digest mismatch');}
   const git = async (cwd: string, ...args: string[]) => (await exec('git',
     ['-c', 'core.hooksPath=/dev/null', '-c', 'protocol.allow=never', '-c', 'protocol.file.allow=always', ...args], {
       cwd, env: { PATH: process.env.PATH, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_TERMINAL_PROMPT: '0',
@@ -105,7 +105,7 @@ export async function prepareWorkerCheckout(spec: WorkerSpec, candidate?: { hash
         await git(spec.cwd, 'rev-parse', 'HEAD') !== revision) throw new Error('Worker checkout does not match the prepared revision');
     if (prerequisites.length || spec.readOnly) await git(spec.cwd, 'diff-index', '--quiet', 'HEAD', '--');
     if (reviewInput !== undefined)
-      await verifyInput(spec.cwd,reviewInputFile,Buffer.from(reviewInput),'Prepared Review input changed');
+      {await verifyInput(spec.cwd,reviewInputFile,Buffer.from(reviewInput),'Prepared Review input changed');}
     if (candidate) {
       const name = reviewerFile(candidate.hash, spec.reviewInMetadata);
       if (spec.reviewInMetadata) await verifyInput(spec.cwd,name,candidate.data,'Prepared review evidence changed');
@@ -118,7 +118,7 @@ export async function prepareWorkerCheckout(spec: WorkerSpec, candidate?: { hash
       const file = await open(join(spec.cwd, discussionFile), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
       try {
         if (!(await file.stat()).isFile()) throw new Error('Prepared discussion is not a file');
-        const expected = createHash('sha256'), actual = createHash('sha256');
+        const expected = createHash('sha256'); const actual = createHash('sha256');
         for (const line of discussion) expected.update(line);
         for await (const bytes of file.createReadStream({ autoClose: false })) actual.update(bytes);
         if (!expected.digest().equals(actual.digest())) throw new Error('Prepared discussion changed');
@@ -188,7 +188,7 @@ export async function openWorkerSession(codex: CodexPort, spec: WorkerSpec, thre
       result.runtimeWorkspaceRoots[0] !== spec.cwd || result.activePermissionProfile?.id !== permissions ||
       result.approvalPolicy !== settings.approvalPolicy || result.approvalsReviewer !== 'user') throw new WorkerSettingsMismatch('Codex did not confirm the requested worker identity and permissions');
   if (selection && (result.model !== selection.model || (selection.effort && result.reasoningEffort !== selection.effort)))
-    throw new WorkerSettingsMismatch('Codex did not confirm the requested worker model and reasoning effort.');
+    {throw new WorkerSettingsMismatch('Codex did not confirm the requested worker model and reasoning effort.');}
   return { ...result.thread, model:result.model ?? result.thread.model,
     reasoningEffort:result.reasoningEffort !== undefined ? result.reasoningEffort : result.thread.reasoningEffort };
 }

@@ -28,7 +28,7 @@ export class UnavailableReply extends Error {
 const invalid = () => new Error('The author correction differs from its original reply, revision or evidence.');
 export function checkCorrectionText(text: string | null, files: readonly unknown[] | undefined) {
   if (text !== null && (text.length > 4000 || (!text.trim() && !files?.length)))
-    throw new Error('Supply a reply of up to 4000 characters.');
+    {throw new Error('Supply a reply of up to 4000 characters.');}
 }
 export function correctionInput(selection: ReplySelection, revision: number, text: string | null) {
   return {
@@ -69,7 +69,7 @@ export function verifyCorrectionCopy(
   const proof = store.db
     .query<
       { digest: string; files: string | null },
-      (number | string)[]
+      Array<number | string>
     >('SELECT digest,files FROM board_managed_corrections WHERE forum=? AND ticket=? AND entry=?')
     .get(forum, ticket, copy.entry);
   if (!copy.message || !proof || proof.digest !== correctionCopyDigest(forum, ticket, copy)) throw invalid();
@@ -81,7 +81,7 @@ export function verifyCorrectionCopy(
         settledFiles(store, copy.post, copy.message, JSON.parse(copy.payload))
       ))
   )
-    throw invalid();
+    {throw invalid();}
 }
 type CopyRow = {
   payload: string | null;
@@ -102,7 +102,7 @@ export function originalDelivery(
     store.db
       .query<
         CopyRow,
-        (string | number)[]
+        Array<string | number>
       >(`SELECT payload,message,delivered FROM board_managed_replies WHERE forum=? AND ticket=? AND entry=? AND id=? AND post=? AND boundary=?`)
       .get(forum, ticket, selection.entry, selection.task, selection.channel, selection.boundary);
   if (!raw?.payload) return;
@@ -125,17 +125,17 @@ export function authorBinding(
     !/^discord:\d{1,20}$/.test(actor) ||
     !matchesSelection(task, selection)
   )
-    throw new UnavailableReply();
+    {throw new UnavailableReply();}
   const copy = originalDelivery(store, forum, ticket, selection, actor.slice(8));
   if (!copy) throw new UnavailableReply();
   if (!copy.row.delivered || !copy.row.message)
-    throw new RetryCorrection('Wait for Discord to confirm the previous version of this reply.');
+    {throw new RetryCorrection('Wait for Discord to confirm the previous version of this reply.');}
   const message = copy.row.message;
   const staged = copies.find(c => matchesFields(c, {
     direction: 'outgoing', task: selection.task, entry: selection.entry, post: selection.channel,
     message, boundary: selection.boundary, actor
   }));
-  let files: ManagedFile[], target: string, initial: number;
+  let files: ManagedFile[]; let target: string; let initial: number;
   if (staged) {
     const frozen = replyTip(store.db, forum, task, forum, selection.entry);
     const settled = settledFiles(store, selection.channel, message, copy.delivery);
@@ -147,7 +147,7 @@ export function authorBinding(
       sha256Hex(frozen.text) !== staged.textSha256 ||
       (copy.delivery.boardTask.replyTo ?? null) !== staged.replyTo
     )
-      throw invalid();
+      {throw invalid();}
     target = staged.native;
     initial = staged.revision;
     files = staged.files.map((f, i) => {
@@ -157,7 +157,7 @@ export function authorBinding(
         !sameArtifactFile(artifact, f) ||
         !settled.some((u) => u.id === f.discordId && sameNamedFile(u, f))
       )
-        throw invalid();
+        {throw invalid();}
       return { native: f.native, type: f.type, artifact };
     });
   } else {
@@ -165,7 +165,7 @@ export function authorBinding(
     const row =
       managed &&
       store.db
-        .query<{ command: string; native_cursor: number }, (string | number)[]>(
+        .query<{ command: string; native_cursor: number }, Array<string | number>>(
           `SELECT r.command,r.native_cursor FROM board_managed_requests r JOIN board_events e ON e.forum=? AND e.root=? AND e.seq=? AND e.actor=r.actor
            AND json_extract(e.fact,'$.nativeEvent')=r.event AND json_extract(e.fact,'$.nativePosition')=r.native_cursor
            WHERE r.forum=? AND r.ticket=? AND r.actor=? AND r.event=? AND json_extract(r.command,'$.action')='post' AND json_extract(r.response,'$.seq')=e.seq`
@@ -177,7 +177,7 @@ export function authorBinding(
       !matchesFields(managed, { origin, marker: copy.delivery.boardTask.contributor.marker,
         native: String(row.native_cursor), recordAfter: selection.boundary })
     )
-      throw new UnavailableReply();
+      {throw new UnavailableReply();}
     const c: ManagedReply = JSON.parse(row.command);
     if (
       c.incoming ||
@@ -185,25 +185,25 @@ export function authorBinding(
       c.scope ||
       !matchesFields(c, { key: managed.marker, id: selection.task, channel: selection.channel, boundary: selection.boundary })
     )
-      throw new UnavailableReply();
+      {throw new UnavailableReply();}
     files = c.files;
     target = managed.native;
     initial = selection.entry;
   }
   const tip = replyTip(store.db, forum, task, historyPartition(forum, ticket), selection.entry);
   if (tip.actor !== actor || tip.entry !== selection.entry) throw new UnavailableReply();
-  let before = copy.delivery,
-    revision = Number(target),
-    delivered = copy.row.delivered;
+  let before = copy.delivery;
+    let revision = Number(target);
+    let delivered = copy.row.delivered;
   if (tip.revision !== initial) {
     const prior = store.db
-      .query<CorrectionCopy & { delivered: number; native_cursor: number; command: string }, (number | string)[]>(
+      .query<CorrectionCopy & { delivered: number; native_cursor: number; command: string }, Array<number | string>>(
         `SELECT p.*,r.native_cursor,r.command FROM board_managed_replies p JOIN board_managed_requests r ON r.forum=p.forum AND r.ticket=p.ticket AND r.event=p.event
       WHERE p.forum=? AND p.ticket=? AND p.entry=? AND p.post=? AND p.boundary=? AND p.id=? AND r.actor=? AND json_extract(r.command,'$.action')='correct-reply'`
       )
       .get(forum, ticket, tip.revision, selection.channel, selection.boundary, selection.task, actor);
     if (!prior || prior.message !== message || !prior.payload || JSON.parse(prior.command).target !== target)
-      throw invalid();
+      {throw invalid();}
     verifyCorrectionCopy(store, forum, ticket, prior, !!prior.delivered);
     const revised: Delivery = JSON.parse(prior.payload);
     revision = prior.native_cursor;
@@ -212,7 +212,7 @@ export function authorBinding(
       !authorDelivery(revised, forum, selection, actor.slice(8)) ||
       revised.boardTask.contributor.correction?.ticket !== ticket
     )
-      throw invalid();
+      {throw invalid();}
     before = revised;
   }
   if (
@@ -222,7 +222,7 @@ export function authorBinding(
       files.map((f) => f.artifact)
     )
   )
-    throw invalid();
+    {throw invalid();}
   return { before, message, files, revision, target, tip, delivered };
 }
 
@@ -240,7 +240,7 @@ export function verifiedCorrection(
     !isDeepStrictEqual(before.artifacts ?? [], command.files.map(file => file.artifact)) ||
     !matchesNativeRevision(command, actor, row, message, forum)
   )
-    throw invalid();
+    {throw invalid();}
   const fact: BoardFact = command.text === null
     ? { type: 'message.deleted', revises: command.selection.entry }
     : {
@@ -262,13 +262,13 @@ export function recoverAuthorCorrection(
   { store, board, task, actor, copies, row, message, add }: ReplyReplay,
   command: AuthorCorrection, receipt: ReplyHistory, journal: Database
 ) {
-  const { forum } = board, { selection } = command, { ticket } = receipt;
+  const { forum } = board; const { selection } = command; const { ticket } = receipt;
   const delivery = correctionCopy.safeParse(receipt).data;
   if (!delivery || !receipt.delivered || receipt.native_cursor !== row.idx) throw invalid();
   verifyCorrectionCopy(store, forum, ticket, delivery, true);
   const key = 'board-entry:' + forum + ':' + selection.entry;
   const copy = store.db
-    .query<{ revision: number; payload: string }, (string | number)[]>(
+    .query<{ revision: number; payload: string }, Array<string | number>>(
       `SELECT c.revision,b.payload FROM board_native_discussion_copies c JOIN outbox b ON b.key=? AND b.channel=c.channel AND b.message=c.message
     WHERE c.forum=? AND c.authority=? AND c.native=? AND c.task=? AND c.entry=? AND c.channel=? AND c.boundary=? AND c.message=? AND c.direction='outgoing' AND b.pending=0 AND b.partial=0 AND b.blocked=0 AND b.failure IS NULL`
     )
@@ -288,7 +288,7 @@ export function recoverAuthorCorrection(
     journal
       .query<
         { n: number | null },
-        (string | number)[]
+        Array<string | number>
       >("SELECT MAX(idx) AS n FROM a2_events WHERE session_id=? AND idx<? AND event_type IN ('message.edited','message.deleted') AND json_extract(payload,'$.id')=CAST(? AS INTEGER)")
       .get(taskLog, row.idx, message.id)!.n ?? Number(message.id);
   if (
@@ -302,20 +302,20 @@ export function recoverAuthorCorrection(
     receipt.digest !==
       sha256Json(correctionInput(selection, command.previous, command.text))
   )
-    throw invalid();
+    {throw invalid();}
   const { fact, before } = verifiedCorrection(command, actor, row, message, forum, JSON.parse(copy.payload));
   for (const { native, type, artifact } of command.files) {
     const file = store.db
-      .query<{ bytes: Uint8Array }, (string | number)[]>(
+      .query<{ bytes: Uint8Array }, Array<string | number>>(
         `SELECT b.bytes FROM board_native_files b JOIN board_native_file_links l ON l.forum=b.forum AND l.authority=b.authority AND l.id=b.id
       WHERE b.forum=? AND b.authority=? AND b.id=? AND b.type=? AND b.name=? AND b.size=? AND b.sha256=? AND b.owner=? AND l.message=? AND l.task=? AND l.live=1`
       )
       .get(forum, copies.origin, native, type, artifact.name, artifact.size, artifact.hash, actor, message.id, task.id);
     if (!file) throw invalid();
     if (command.text !== null)
-      store.db
+      {store.db
         .query('INSERT OR IGNORE INTO artifact_blobs(hash,content,touchedAt) VALUES(?,?,?)')
-        .run(artifact.hash, file.bytes, row.created_at);
+        .run(artifact.hash, file.bytes, row.created_at);}
   }
   const files = settledFiles(store, selection.channel, command.message, before);
   const payload = revisedDelivery(

@@ -48,9 +48,9 @@ export function discordReactionSnapshot(rest:REST, members:ReadonlySet<string>):
 
 /** A Gateway change is authoritative while connected. REST repairs current membership across a missed interval. */
 export class DiscordBoardReactions {
-  private refreshing=new Map<string,{changed:boolean;work:Promise<void>}>();
+  private readonly refreshing=new Map<string,{changed:boolean;work:Promise<void>}>();
   private stopped=false;
-  constructor(private store:Store,private board:BoardService,private config:Pick<Config,'guildId'|'allowedUserIds'>,private snapshot:Snapshot) {}
+  constructor(private readonly store:Store,private readonly board:BoardService,private readonly config:Pick<Config,'guildId'|'allowedUserIds'>,private readonly snapshot:Snapshot) {}
 
   target(channel:string,message:string) {
     if (!/^\d{1,20}$/.test(message)) return;
@@ -116,7 +116,7 @@ export class DiscordBoardReactions {
           }
           for (const mark of marks) {
             if(this.board.memberAccess.allowsSnapshotAdd(mark.member.slice(8),message))
-              this.board.tasks.recordReaction(id,entry,'discord',{...mark,on:true},'snapshot');
+              {this.board.tasks.recordReaction(id,entry,'discord',{...mark,on:true},'snapshot');}
           }
           if (missing && current.native) this.board.removeMessage(channel,message);
         },false);
@@ -135,7 +135,7 @@ export class DiscordBoardReactions {
     const published=this.store.db.query<{cursor:number;message:string},[string,string,string,number]>(`SELECT rowid AS cursor,message FROM outbox
       WHERE channel=? AND json_extract(payload,'$.boardTask.forum')=? AND json_extract(payload,'$.boardTask.id')=?
       AND message IS NOT NULL AND rowid>? ORDER BY rowid LIMIT 100`);
-    const visit=async (cursor:number,page:(after:number)=>{cursor:number;message:string}[])=>{
+    const visit=async (cursor:number,page:(after:number)=>Array<{cursor:number;message:string}>)=>{
       for (;;) {
         if (this.stopped || this.board.tasks.inThread(channel)?.recordAfter!==boundary) return;
         const batch=page(cursor);

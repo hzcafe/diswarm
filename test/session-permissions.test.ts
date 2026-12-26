@@ -59,7 +59,7 @@ test('Codex reports granular switches without exposing roots or guessing at new 
   });
   for (const value of ['sandbox approval · disabled', 'rules · enabled', 'skill approval · disabled',
     'request permissions · enabled', 'mcp elicitations · disabled', 'Network · enabled', 'Reviewer · unreported'])
-    expect(report).toContain(value);
+    {expect(report).toContain(value);}
   expect(report).not.toMatch(/private|future-reviewer/);
   expect(codexPermissions({ approvalPolicy: { granular: {} } })).toContain('Policy · unreported');
 });

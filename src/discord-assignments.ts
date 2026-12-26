@@ -13,7 +13,7 @@ export async function interactAssignment(interaction: ChatInputCommandInteractio
   try {
     const channel = threadIn(interaction.channel, config.boardForumId);
     if (!board || channel?.guildId !== config.guildId)
-      throw new Error('Open an adopted task in the configured forum');
+      {throw new Error('Open an adopted task in the configured forum');}
     if (interaction.isChatInputCommand()) await interaction.deferReply({flags:MessageFlags.Ephemeral});
     else { await interaction.deferUpdate(); updated = true; }
     const before = board.inThread(channel.id);
@@ -52,8 +52,8 @@ export async function interactAssignment(interaction: ChatInputCommandInteractio
     const pages = [];
     if (after) pages.push({label:'First page',cursor:0});
     if (agents.length > 20) pages.push({label:'Next agents',cursor:agents[19]!.cursor});
-    if (pages.length) components.push(actionRow(...pages.map(page=>
-      discordButton('dx:assign:page:'+suffix+':'+page.cursor, page.label))));
+    if (pages.length) {components.push(actionRow(...pages.map(page=>
+      discordButton('dx:assign:page:'+suffix+':'+page.cursor, page.label))));}
     await interaction.editReply({content:'Current assignment · '+(task.assignee ?? 'shared pool')+
       (task.state==='claimed'?'\nThe current holder keeps its lease. The new assignment governs the next claim.':''),components,allowedMentions:{parse:[]}});
   } catch (error) {

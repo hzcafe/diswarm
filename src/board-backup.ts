@@ -19,7 +19,7 @@ export async function outputDirectory(output: string, inputs: string[], conflict
   let ancestor = requested;
   while (!(await present(ancestor))) ancestor = dirname(ancestor);
   const parent = resolve(await realpath(ancestor), relative(ancestor, requested));
-  if (inputs.some(input => parent === input || parent.startsWith(input + sep))) throw Error(conflict);
+  if (inputs.some(input => parent === input || parent.startsWith(input + sep))) throw new Error(conflict);
   await mkdir(parent, { recursive: true, mode: 0o700 });
   return parent;
 }
@@ -30,7 +30,7 @@ export async function copyRegular(source: string, destination: string) {
     filter: async (path) => {
       const entry = await lstat(path);
       if (!entry.isFile() && !entry.isDirectory())
-        throw new Error('The Board backup must contain regular files and directories.');
+        {throw new Error('The Board backup must contain regular files and directories.');}
       return true;
     }
   });
@@ -41,7 +41,7 @@ export async function copyBoardDatabase(source: string, destination: string) {
   const name = basename(registry);
   await copyRegular(registry, join(destination, name));
   if (await present(registry + '-wal'))
-    await copyRegular(registry + '-wal', join(destination, name + '-wal'));
+    {await copyRegular(registry + '-wal', join(destination, name + '-wal'));}
 }
 
 // The destination is private scratch space. Stage verification uses explicit journal and receipt keys.

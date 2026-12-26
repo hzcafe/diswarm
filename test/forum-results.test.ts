@@ -10,7 +10,7 @@ import { briefFixture } from './fixtures/forum-brief.js';
 import { reviewFixture } from './fixtures/forum-review.js';
 
 const change = JSON.stringify({ files: [{ path: 'receipt.txt', text: 'teal\n' }] });
-const never = async (): Promise<string> => { throw Error('Unexpected inference'); };
+const never = async (): Promise<string> => { throw new Error('Unexpected inference'); };
 const approve = async () => 'APPROVE\nMatches the selected color.';
 
 function chain() {
@@ -64,7 +64,7 @@ test('results keep the declared order and blocked or inaccessible sources cannot
   expect((await d.run(alice, 'show', child)).prerequisiteResults).toEqual([
     { task: gate, owner, message: result.id, author: owner, result: 'Final instructions' }, d.expected
   ]);
-  d.beforeRead.set(d.gate, () => { throw Object.assign(Error('History denied'), { status: 403 }); });
+  d.beforeRead.set(d.gate, () => { throw Object.assign(new Error('History denied'), { status: 403 }); });
   expect((await d.run(bob, 'show', child)).prerequisiteResults).toBeUndefined();
   await expect(d.work(never)).rejects.toThrow('No ready task');
   expect(d.messages).toHaveLength(1);
@@ -110,7 +110,7 @@ test('a source withdrawn during review removes the pending task from view until 
   using d = chain();
   await d.work(async () => change);
   await expect(d.review(async () => {
-    d.beforeRead.set(d.gate, () => { throw Object.assign(Error('History denied'), { status: 403 }); });
+    d.beforeRead.set(d.gate, () => { throw Object.assign(new Error('History denied'), { status: 403 }); });
     return approve();
   })).rejects.toThrow(/changed|scope|unavailable/i);
   const hidden = await d.run(bob, 'show', d.post);

@@ -9,7 +9,7 @@ export type ChannelEdit =
   | { view: 'clear' };
 export type ChannelPicker = { kind: 'enrollmentChannels'; id: string; version: number } & (
   | { view: 'selected'; after: number }
-  | { view: 'boards'; after: string; choices?: { name: string; id: string }[] }
+  | { view: 'boards'; after: string; choices?: Array<{ name: string; id: string }> }
   | { view: 'paths'; board: string; space: string; after: string; choices?: string[] }
   | ChannelEdit
 );
@@ -35,14 +35,14 @@ export type EnrollmentInviteControl =
   | { kind: 'enrollmentPicker'; ids: string[] }
   | { kind: 'enrollmentUsers'; id: string; after: number }
   | ChannelPicker;
-const unavailable = () => Error('This enrollment invitation is unavailable.');
+const unavailable = () => new Error('This enrollment invitation is unavailable.');
 const namePattern = /^[a-zA-Z0-9._-]{1,80}$/;
 const columns = 'id,owner,name,capacity,minutes,expires,state,used';
 function bound(value: string, unbounded: string, maximum: number) {
   if (value === unbounded) return null;
   const number = Number(value);
   if (!/^[1-9][0-9]*$/.test(value) || !Number.isSafeInteger(number) || number > maximum)
-    throw Error('Supply a positive whole number up to ' + maximum + ' or ' + unbounded + '.');
+    {throw new Error('Supply a positive whole number up to ' + maximum + ' or ' + unbounded + '.');}
   return number;
 }
 export function enrollmentInviteStatus(row: Invite) {
@@ -56,10 +56,10 @@ export function enrollmentInviteStatus(row: Invite) {
 export class BoardEnrollmentInvites {
   private readonly forum: string;
   constructor(
-    private store: Store,
-    private board: BoardService,
-    private members: string[],
-    private operators: string[]
+    private readonly store: Store,
+    private readonly board: BoardService,
+    private readonly members: string[],
+    private readonly operators: string[]
   ) {
     this.forum = board.tasks.forum;
     store.db.exec(`CREATE TABLE IF NOT EXISTS board_enrollment_invites(
@@ -80,7 +80,7 @@ export class BoardEnrollmentInvites {
   }
   private async access(member: string, mode: 'read' | 'write') {
     if (!this.members.includes(member) || !(await this.board.postAccess(member, this.forum, mode)))
-      throw unavailable();
+      {throw unavailable();}
   }
   private get(id: string) {
     const row = this.store.db
@@ -96,11 +96,11 @@ export class BoardEnrollmentInvites {
   }
   async prepare(secret: string, owner: string, uses: string, duration: string, name?: string) {
     if (!/^\d{15,20}$/.test(owner) || (name !== undefined && !namePattern.test(name)))
-      throw Error(
+      {throw new Error(
         'Use a Discord owner ID and an optional agent name of 1–80 letters, digits, dots, underscores or hyphens.'
-      );
-    const capacity = bound(uses, 'unlimited', Number.MAX_SAFE_INTEGER),
-      minutes = bound(duration, 'never', Math.floor((8.64e15 - Date.now()) / 60000));
+      );}
+    const capacity = bound(uses, 'unlimited', Number.MAX_SAFE_INTEGER);
+      const minutes = bound(duration, 'never', Math.floor((8.64e15 - Date.now()) / 60000));
     await this.access(owner, 'write');
     const digest = this.board.agentAccess.credentialDigest(secret);
     return this.store.db
@@ -115,7 +115,7 @@ export class BoardEnrollmentInvites {
             row.capacity !== capacity ||
             row.minutes !== minutes
           )
-            throw unavailable();
+            {throw unavailable();}
           return row;
         }
         // Reserving the invite in the retired-key table keeps this bearer out of every worker pairing and rotation path.
@@ -125,7 +125,7 @@ export class BoardEnrollmentInvites {
           db.query('SELECT 1 FROM board_agent_rotations WHERE forum=? AND newDigest=?').get(this.forum, digest) ||
           db.query('SELECT 1 FROM board_retired_credentials WHERE forum=? AND digest=?').get(this.forum, digest)
         )
-          throw unavailable();
+          {throw unavailable();}
         const id = randomUUID();
         db.query(
           "INSERT INTO board_enrollment_invites(forum,id,digest,owner,name,capacity,minutes,expires,state) VALUES(?,?,?,?,?,?,?,?,'pending')"
@@ -178,12 +178,12 @@ export class BoardEnrollmentInvites {
     const invite = this.get(id);
     if (invite.owner !== member) throw unavailable();
     if (enrollmentInviteStatus(invite) !== 'Awaiting owner' || version !== this.version(id))
-      throw Error('This invitation changed. Open it again.');
+      {throw new Error('This invitation changed. Open it again.');}
   }
   async channelsEditable(member: string, id: string, version: number) {
     await this.access(member, 'read');
     const invite = this.visible(member, id);
-    if (version !== this.version(id)) throw Error('The selected channels changed. Open the invitation again.');
+    if (version !== this.version(id)) throw new Error('The selected channels changed. Open the invitation again.');
     return invite.owner === member && enrollmentInviteStatus(invite) === 'Awaiting owner';
   }
   private withChannels<T>(member: string, channels: StartingChannel[], commit: (grant?: (agent: string) => void) => T) {
@@ -192,7 +192,7 @@ export class BoardEnrollmentInvites {
     return this.board.spaces.withStartingChannels(member, channels, commit);
   }
   async editChannels(member: string, control: Extract<ChannelPicker, ChannelEdit>) {
-    const { id, version } = control, db = this.store.db;
+    const { id, version } = control; const db = this.store.db;
     await this.access(member, 'write');
     this.assertDraft(member, id, version);
     const grant = control.view === 'edit' && control.rights !== 'remove'
@@ -221,7 +221,7 @@ export class BoardEnrollmentInvites {
     const { items: page, next } = cursorPage(this.channels(id, 6, after), 5, () => after + 5);
     const visible = this.board.spaces ? await this.board.spaces.visibleStartingChannels(member, page) : [];
     await this.access(member, 'read');
-    if (this.version(id) !== version) throw Error('This invitation changed. Open it again.');
+    if (this.version(id) !== version) throw new Error('This invitation changed. Open it again.');
     return {
       items: visible,
       hidden: page.length - visible.length,
@@ -262,15 +262,15 @@ export class BoardEnrollmentInvites {
     const commit = () =>
       this.store.db
         .transaction(() => {
-          const row = this.visible(member, control.id),
-            activate = control.action === 'activate',
-            state = activate ? 'active' : 'revoked';
+          const row = this.visible(member, control.id);
+            const activate = control.action === 'activate';
+            const state = activate ? 'active' : 'revoked';
           if (activate && row.owner !== member) throw unavailable();
           if (row.state === state) return row;
           if (activate && (control.version ?? 0) !== this.version(row.id))
-            throw Error('The selected channels changed. Review the invitation again.');
+            {throw new Error('The selected channels changed. Review the invitation again.');}
           if (row.state !== control.state || (activate && enrollmentInviteStatus(row) !== 'Awaiting owner'))
-            throw Error('This invitation changed. Open it again.');
+            {throw new Error('This invitation changed. Open it again.');}
           this.store.db
             .query('UPDATE board_enrollment_invites SET state=? WHERE forum=? AND id=?')
             .run(state, this.forum, row.id);
@@ -289,8 +289,8 @@ export class BoardEnrollmentInvites {
   async join(secret: string, token: string, suppliedName?: string) {
     const id = this.bySecret(secret);
     if (!id) throw unavailable();
-    const invitation = this.get(id),
-      owner = invitation.owner;
+    const invitation = this.get(id);
+      const owner = invitation.owner;
     await this.access(owner, 'write');
     const redeem = (grant?: (agent: string) => void) =>
       this.store.db
@@ -304,9 +304,9 @@ export class BoardEnrollmentInvites {
             !namePattern.test(name) ||
             (suppliedName !== undefined && name.toLowerCase() !== suppliedName.toLowerCase())
           )
-            throw Error('Supply the agent name authorized by this invitation.');
-          const db = this.store.db,
-            digest = this.board.agentAccess.credentialDigest(token);
+            {throw new Error('Supply the agent name authorized by this invitation.');}
+          const db = this.store.db;
+            const digest = this.board.agentAccess.credentialDigest(token);
           const existing = db
             .query<{ agent: string; name: string; digest: string }, string[]>(
               `SELECT a.agent,a.name,a.digest FROM board_invite_enrollments i
@@ -315,17 +315,17 @@ export class BoardEnrollmentInvites {
             .get(this.forum, id, name);
           if (existing) {
             if (!this.board.agentAccess.canManageKey(existing.agent) || existing.digest.startsWith('revoked:'))
-              throw unavailable();
+              {throw unavailable();}
             if (existing.digest === digest) return { agent: existing.agent, owner, name: existing.name };
           }
           if (row.capacity !== null && row.used >= row.capacity)
-            throw Error('This enrollment invitation is used up.');
+            {throw new Error('This enrollment invitation is used up.');}
           if (existing) {
             const rotation = this.board.decisions.prepareRotation(token, existing.agent);
             return { agent: existing.agent, owner, name: existing.name, rotationRequest: rotation.request };
           }
           if (db.query('SELECT 1 FROM board_agents WHERE forum=? AND digest=?').get(this.forum, digest))
-            throw unavailable();
+            {throw unavailable();}
           const agent = this.board.decisions.pair(token, owner, name);
           if (grant) grant(agent.agent);
           else if (this.channels(id, 1).length) throw unavailable();

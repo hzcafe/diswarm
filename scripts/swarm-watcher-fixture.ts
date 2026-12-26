@@ -16,11 +16,11 @@ export async function verifyForumWatchers(
   task: string,
   sha256: string
 ) {
-  const lane = 'automation/watchers',
-    member = { member: owner },
-    marker = 'Private watcher review ' + task + ' ' + sha256;
-  const spaces = board.spaces!,
-    phone = chatDevice((i) => interactSpaces(i, board, config), config.guildId, config.boardForumId!, channel, owner);
+  const lane = 'automation/watchers';
+    const member = { member: owner };
+    const marker = 'Private watcher review ' + task + ' ' + sha256;
+  const spaces = board.spaces!;
+    const phone = chatDevice((i) => interactSpaces(i, board, config), config.guildId, config.boardForumId!, channel, owner);
   await spaces.channel(member, name, lane, true, 'watch-channel');
   const grant = await spaces.grant(member, name, lane, 'agent:' + agent, 'writer', 'watch-reader');
   const client = await openBoardConnection(config.stateDir, name, lane, key);
@@ -66,7 +66,7 @@ export async function verifyForumWatchers(
         const w = await spaces.inspectWatcher(member, name, lane, gen);
         if (w.effects.some((e) => e.state === 'cycle' && e.acked)) break;
         if (Date.now() > deadline)
-          throw Error('Watcher effects did not settle in time: ' + w.state + ' ' + (w.detail ?? ''));
+          {throw new Error('Watcher effects did not settle in time: ' + w.state + ' ' + (w.detail ?? ''));}
         await Bun.sleep(1000);
       }
     }

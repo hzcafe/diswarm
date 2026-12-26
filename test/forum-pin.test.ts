@@ -9,9 +9,9 @@ import {alice,bob,carol,discord,forum,inboxBot,other,owner,publisher} from './fi
 import {phone} from './fixtures/forum-phone.js';
 import {git,reviewFixture} from './fixtures/forum-review.js';
 
-type Published = {events:{action:string;plan:string;release:string;message:string;task?:string}[];unavailable:string[]};
+type Published = {events:Array<{action:string;plan:string;release:string;message:string;task?:string}>;unavailable:string[]};
 const settings = {bot:inboxBot,allowAnswers:true,forumQuestionOwners:{[publisher]:owner},forumPlanPublishers:[publisher]};
-const never:Respond = async ()=>{throw Error('Unexpected inference');};
+const never:Respond = async ()=>{throw new Error('Unexpected inference');};
 const rows = [{text:'Edit A',for:alice},{text:'Edit B',for:carol}];
 const header = '!plan <@'+publisher+'> in sample with follow-ups and controls and pin';
 
@@ -106,12 +106,12 @@ test('pinning requires a verified local commit before creating anything, and pre
   expect(await t.scan(t.args.map(v=>v===t.base?t.otherBase:v))).toMatchObject({unavailable:[t.post]});
   await expect(t.run(publisher,'publish',...t.route)).rejects.toThrow('serve publish');
   expect(t.snapshot()).toBe(before);
-  const api=t.api(publisher),send=api.post;
+  const api=t.api(publisher); const send=api.post;
   let lost=false;
   api.post=async (path,options)=>{
     if (!lost && path===Routes.channelMessages(t.post)) {
       lost=true;
-      throw Error('Lost publication');
+      throw new Error('Lost publication');
     }
     return send(path,options);
   };

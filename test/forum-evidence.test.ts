@@ -42,10 +42,10 @@ test('a dependent checks the exact reviewed order on a shared prefix and a reord
       await d.accept(post, sent.revision);
       return post;
     };
-    const a = await change('a.txt'), b = await change('b.txt');
+    const a = await change('a.txt'); const b = await change('b.txt');
     const c = await change('c.txt', b, a);
-    const linear = await d.code(c), branched = await d.code(a, c);
-    const direct = await d.checkout(bob, linear), sibling = await d.checkout(bob, branched);
+    const linear = await d.code(c); const branched = await d.code(a, c);
+    const direct = await d.checkout(bob, linear); const sibling = await d.checkout(bob, branched);
     expect(direct.prerequisites.map(p => p.task)).toEqual([b, a, c]);
     expect(sibling.prerequisites.map(p => p.task)).toEqual([a, b, c]);
     expect(git(direct.cwd, 'rev-parse', 'HEAD^{tree}')).toEqual(git(sibling.cwd, 'rev-parse', 'HEAD^{tree}'));
@@ -74,7 +74,7 @@ test.each(['withdrawn', 'hidden'])('an unclaimed checkout discards the directory
     const before = readdirSync(d.output);
     duringVerification(d, post, () => {
       if (event === 'withdrawn') messages.pop();
-      else throw Object.assign(Error('Denied'), { status: 403 });
+      else throw Object.assign(new Error('Denied'), { status: 403 });
     });
     await expect(d.checkout(bob, child)).rejects.toThrow(/changed|not ready/);
     expect(readdirSync(d.output)).toEqual(before);
@@ -188,13 +188,13 @@ test('a lost approval response with changed evidence is reported as uncertain wi
     const candidate = await submit(d, post, 'new\n');
     const messages = d.posts.get(post)!.messages;
     const file = messages.at(-1)!.attachments[0]!;
-    const api = d.api(bob), postMessage = api.post;
+    const api = d.api(bob); const postMessage = api.post;
     let writes = 0;
     api.post = async (path, options) => {
       writes++;
       await postMessage(path, options);
       replaceAttachment(d, file);
-      throw Error('Lost receipt');
+      throw new Error('Lost receipt');
     };
     const reviewer = await ForumAgent.connect(api, forum, d.now);
     const command = ['accept', post, candidate.revision, 'Verified', '--repo', d.second];

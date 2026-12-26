@@ -12,7 +12,7 @@ import { turnDelivery } from '../src/render.js';
 import { displayReferences } from '../src/references.js';
 import type { Binding, Delivery } from '../src/types.js';
 
-const cleanup: (() => void)[] = [];
+const cleanup: Array<() => void> = [];
 afterEach(() => { for (const fn of cleanup.splice(0).reverse()) fn(); });
 function fixture(options: Partial<ArtifactConfig> = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'discordex-artifacts-'));

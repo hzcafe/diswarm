@@ -8,11 +8,11 @@ import { agentUsage } from './forum-usage.js';
 export { agentUsage };
 
 type Input = { agent: ForumAgent; id: string; arg: string; note: string; values: Options; respond?: Respond; signal?: AbortSignal };
-type Spec = { min: number; max?: number; options?: (keyof Options)[]; run: (input: Input) => Promise<unknown> };
+type Spec = { min: number; max?: number; options?: Array<keyof Options>; run: (input: Input) => Promise<unknown> };
 
 function waitSeconds(values: Options) {
   const seconds = Number(values['wait-seconds'] ?? 0);
-  if (!Number.isSafeInteger(seconds) || seconds < 0) throw Error(agentUsage);
+  if (!Number.isSafeInteger(seconds) || seconds < 0) throw new Error(agentUsage);
   return seconds;
 }
 
@@ -30,31 +30,31 @@ async function question({ agent, id, arg, note, values }: Input) {
 }
 
 async function needs({ agent, id, values }: Input) {
-  if (!!values.none === !!values.needs) throw Error(agentUsage);
+  if (!!values.none === !!values.needs) throw new Error(agentUsage);
   const parents = [...new Set((values.needs ?? []).map(discordId))];
   return agent.changeNeeds(discordId(id), parents, expectedId(values.version));
 }
 
 async function claim({ agent, id, values }: Input) {
-  if (Boolean(id) === Boolean(values.ready)) throw Error(agentUsage);
+  if (Boolean(id) === Boolean(values.ready)) throw new Error(agentUsage);
   const lease = duration(values);
   if (id) {
-    if (['from', 'request', 'wait-seconds', 'plan'].some(key => key in values)) throw Error(agentUsage);
+    if (['from', 'request', 'wait-seconds', 'plan'].some(key => key in values)) throw new Error(agentUsage);
     return agent.change(id, lease ? '!claim ' + lease : '!claim');
   }
-  if (values.request !== undefined && !/^[A-Za-z0-9_.-]{1,128}$/.test(values.request)) throw Error(agentUsage);
+  if (values.request !== undefined && !/^[A-Za-z0-9_.-]{1,128}$/.test(values.request)) throw new Error(agentUsage);
   const { takeReady } = await import('./forum-pickup.js');
   return takeReady(agent, { plan: expectedId(values.plan), request: values.request, lease: lease ?? 900, from: (values.from ?? []).map(discordId), seconds: waitSeconds(values) });
 }
 
 function publication(report: boolean): Spec {
-  const options: (keyof Options)[] = ['ready','post','from','via','wait-seconds', ...report ? ['base','project','repo'] as const : ['planner'] as const];
+  const options: Array<keyof Options> = ['ready','post','from','via','wait-seconds', ...report ? ['base','project','repo'] as const : ['planner'] as const];
   return { min:0, options, run: async ({ agent, values, respond, signal }) => {
-    if (values.from?.length !== 1 || !!values.ready === (values.post !== undefined)) throw Error(agentUsage);
+    if (values.from?.length !== 1 || !!values.ready === (values.post !== undefined)) throw new Error(agentUsage);
     const source = ['base','project','repo'].some(key => key in values)
       ? (await import('./forum-assembly.js')).localSource(values) : undefined;
     const harness = values.planner;
-    if (harness !== undefined && harness !== 'codex' && harness !== 'claude') throw Error(agentUsage);
+    if (harness !== undefined && harness !== 'codex' && harness !== 'claude') throw new Error(agentUsage);
     return agent.publish({ report, source, signal, planner:harness && { harness, respond }, from:discordId(values.from[0]), via:discordId(values.via),
       post:expectedId(values.post), seconds:waitSeconds(values) });
   } };
@@ -70,13 +70,13 @@ async function follow({ agent, id, values }: Input) {
 }
 
 function stateFile(values: Options) {
-  if (!values.state?.trim()) throw Error(agentUsage);
+  if (!values.state?.trim()) throw new Error(agentUsage);
   return values.state;
 }
 
 async function listen({ agent, id, values, respond, signal }: Input) {
-  if (id !== 'codex' && id !== 'claude') throw Error(agentUsage);
-  if (values['plan-chat'] && values.join===undefined) throw Error('Use --plan-chat with --join.');
+  if (id !== 'codex' && id !== 'claude') throw new Error(agentUsage);
+  if (values['plan-chat'] && values.join===undefined) throw new Error('Use --plan-chat with --join.');
   if (values.join!==undefined || values.result!==undefined) {
     const { listenResults } = await import('./forum-results-chat.js');
     return listenResults(agent,values,{harness:id,signal,respond,limit:pageSize(values),seconds:waitSeconds(values)});
@@ -85,19 +85,19 @@ async function listen({ agent, id, values, respond, signal }: Input) {
 }
 
 async function ordinaryChat(agent:ForumAgent,id:'codex'|'claude',values:Options,{respond,signal}:Pick<Input,'respond'|'signal'>) {
-  if (values.by || values.publisher!==undefined || values.via!==undefined) throw Error(agentUsage);
-  if ((values.post === undefined) === (values.after === undefined)) throw Error(agentUsage);
-  if ((values.from === undefined) === (values['from-bot'] === undefined)) throw Error(agentUsage);
+  if (values.by || values.publisher!==undefined || values.via!==undefined) throw new Error(agentUsage);
+  if ((values.post === undefined) === (values.after === undefined)) throw new Error(agentUsage);
+  if ((values.from === undefined) === (values['from-bot'] === undefined)) throw new Error(agentUsage);
   const scope = values.post === undefined ? { after: discordId(values.after) } : { post: discordId(values.post) };
   const actors = new Set((values.from ?? [values['from-bot']]).map(discordId));
-  if (actors.has(agent.me)) throw Error('Choose a different sender from the worker bot.');
+  if (actors.has(agent.me)) throw new Error('Choose a different sender from the worker bot.');
   const { listenForum } = await import('./forum-listen.js');
   return listenForum(agent, { ...scope, actors, bot: !values.from, harness: id, images: values.images, mentioned: values.mentioned, signal,
     limit: pageSize(values), seconds: waitSeconds(values) }, respond);
 }
 
 function queueOptions(values: Options) {
-  if (values.plan !== undefined && values.post !== undefined) throw Error(agentUsage);
+  if (values.plan !== undefined && values.post !== undefined) throw new Error(agentUsage);
   return { seconds: waitSeconds(values), only: expectedId(values.post), plan: expectedId(values.plan),
     limit: values.limit === undefined ? undefined : pageSize(values) };
 }
@@ -105,45 +105,45 @@ function queueOptions(values: Options) {
 function workTarget(arg: string, values: Options) {
   if (values.ready) {
     const request = values.request;
-    if (arg || values.claim !== undefined || !request || !/^[A-Za-z0-9_.-]{1,128}$/.test(request)) throw Error(agentUsage);
+    if (arg || values.claim !== undefined || !request || !/^[A-Za-z0-9_.-]{1,128}$/.test(request)) throw new Error(agentUsage);
     return { request, ...queueOptions(values), lease: duration(values) ?? 900 };
   }
-  if (['request', 'wait-seconds', 'lease-seconds', 'limit', 'post', 'plan'].some(key => key in values)) throw Error(agentUsage);
+  if (['request', 'wait-seconds', 'lease-seconds', 'limit', 'post', 'plan'].some(key => key in values)) throw new Error(agentUsage);
   return { post: discordId(arg), claim: discordId(values.claim) };
 }
 
 async function implement({ agent, id, arg, values, respond, signal }: Input) {
-  if (id !== 'codex' && id !== 'claude') throw Error(agentUsage);
-  if (!values.from) throw Error(agentUsage);
+  if (id !== 'codex' && id !== 'claude') throw new Error(agentUsage);
+  if (!values.from) throw new Error(agentUsage);
   const { work } = await import('./forum-work.js');
   const runner = { respond, signal, images:values.images, from:values.from.map(discordId) };
   const target = workTarget(arg, values);
   if (values.text) {
-    if (['base','path','reviewer','repo','project','retry-format'].some(key => key in values)) throw Error(agentUsage);
+    if (['base','path','reviewer','repo','project','retry-format'].some(key => key in values)) throw new Error(agentUsage);
     return work(agent, { ...runner, harness:id, text:true }, target);
   }
-  if (!values.base || !values.path) throw Error(agentUsage);
+  if (!values.base || !values.path) throw new Error(agentUsage);
   return work(agent, { ...runner, harness:id, retryFormat:values['retry-format'], repo:values.repo,
     commit:values.base, project:values.project, paths:values.path, reviewer:discordId(values.reviewer) }, target);
 }
 
 function reviewAnchor(values: Options) {
   if (values.after === undefined) return undefined;
-  if (!values.ready || !(values.post || values.plan) || !values.limit || values.after === values.plan) throw Error(agentUsage);
+  if (!values.ready || !(values.post || values.plan) || !values.limit || values.after === values.plan) throw new Error(agentUsage);
   return discordId(values.after);
 }
 
 async function review({ agent, id, arg, note, values, respond, signal }: Input) {
-  if (id !== 'codex' && id !== 'claude') throw Error(agentUsage);
+  if (id !== 'codex' && id !== 'claude') throw new Error(agentUsage);
   const after = reviewAnchor(values);
   const { reviewPatch } = await import('./forum-verdict.js');
   const options = { harness: id, images: values.images, retryFormat: values['retry-format'], repo: values.repo, respond, signal } as const;
   if (values.ready) {
-    if (arg || !values.from || !values.by || !values.base) throw Error(agentUsage);
+    if (arg || !values.from || !values.by || !values.base) throw new Error(agentUsage);
     return reviewPatch(agent, options, { creators: values.from.map(discordId), authors: values.by.map(discordId),
       commit: values.base, project: values.project, after, ...queueOptions(values) });
   }
-  if (['from', 'by', 'base', 'project', 'wait-seconds', 'limit', 'post', 'plan'].some(key => key in values)) throw Error(agentUsage);
+  if (['from', 'by', 'base', 'project', 'wait-seconds', 'limit', 'post', 'plan'].some(key => key in values)) throw new Error(agentUsage);
   return reviewPatch(agent, options, { post: discordId(arg), review: discordId(note) });
 }
 
@@ -169,11 +169,11 @@ const commands = new Map<string, Spec>([
   } }],
   ['watch', { min: 2, options: ['state', 'join', 'from', 'via', 'publisher'], run: async ({ agent, values, id, arg }) => {
     const { watch, activityScope } = await import('./forum-activity.js');
-    if (arg !== 'follow' && arg !== 'mute' && arg !== 'auto') throw Error(agentUsage);
+    if (arg !== 'follow' && arg !== 'mute' && arg !== 'auto') throw new Error(agentUsage);
     return watch(agent, stateFile(values), discordId(id), {mode:arg, scope:activityScope(agent,values)});
   } }],
   ['answer', { min: 3, options: ['version'], run: ({ agent, values, id, arg, note }) => {
-    if (values.version !== undefined && !/^[a-f0-9]{64}$/.test(values.version)) throw Error(agentUsage);
+    if (values.version !== undefined && !/^[a-f0-9]{64}$/.test(values.version)) throw new Error(agentUsage);
     return agent.answer(id, arg, note, values.version);
   } }],
   ['create', { min: 2, options: ['minutes', 'usage', 'operator', 'inbox', 'via', 'for', 'needs', 'tag', 'base', 'project', 'request'], run: ({ agent, id, arg, values }) => agent.create(id, arg, values) }],
@@ -191,11 +191,11 @@ const commands = new Map<string, Spec>([
   } }],
   ['plan', { min: 0, max: 1, options: ['operator', 'inbox', 'via', 'file', 'request', 'preview', 'tag', 'base', 'project'], run: async ({ agent, id, values }) => {
     if (id) {
-      if (Object.keys(values).length) throw Error(agentUsage);
+      if (Object.keys(values).length) throw new Error(agentUsage);
       const { planStatus } = await import('./forum-plan-scope.js');
       return planStatus(agent, discordId(id));
     }
-    if (!values.file || !values.request) throw Error(agentUsage);
+    if (!values.file || !values.request) throw new Error(agentUsage);
     return agent.plan(values.file, { ...values, request: values.request });
   } }],
   ['adopt', { min: 1, options: ['minutes', 'usage', 'inbox', 'via', 'for', 'needs', 'base', 'project', 'version'], run: ({ agent, id, values }) => agent.adopt(discordId(id), values) }],
@@ -205,13 +205,13 @@ const commands = new Map<string, Spec>([
   ['post', { min: 2, options: ['file', 'request'], run: ({ agent, id, arg, values }) => agent.post(id, arg, values.file, values.request) }],
   ['file', { min: 3, options: ['output', 'sha256', 'version'], run: ({ agent, id, arg, note, values }) => {
     const { output, sha256, version } = values;
-    if (!output) throw Error(agentUsage);
+    if (!output) throw new Error(agentUsage);
     return agent.download(id, discordId(arg), discordId(note), { output, sha256, version });
   } }],
   ['checkout', { min:0, max:1, options:['output','repo','claim','plan','from','after','base','project','version'],
     run: async ({ agent, id, values }) => (await import('./forum-assembly.js')).checkoutCommand(agent, id, values) }],
   ['submit', { min: 2, options: ['file', 'repo', 'claim'], run: async ({ agent, id, arg, values }) => {
-    if (!values.file) throw Error(agentUsage);
+    if (!values.file) throw new Error(agentUsage);
     const { submit } = await import('./forum-review.js');
     return submit(agent, id, arg, { file: values.file, repo: values.repo, ...proof(values) });
   } }],
@@ -251,9 +251,9 @@ export async function forumCommand(agent: ForumAgent, args: string[], respond?: 
   const { positionals, values } = parse(args);
   const [command = '', ...params] = positionals;
   const spec = commands.get(command);
-  if (!spec || params.length < spec.min || params.length > (spec.max ?? spec.min)) throw Error(agentUsage);
+  if (!spec || params.length < spec.min || params.length > (spec.max ?? spec.min)) throw new Error(agentUsage);
   const options = new Set<string>(spec.options);
-  if (params.some(p => !p.trim()) || Object.keys(values).some(k => !options.has(k))) throw Error(agentUsage);
+  if (params.some(p => !p.trim()) || Object.keys(values).some(k => !options.has(k))) throw new Error(agentUsage);
   return spec.run({ agent, ...argumentsFor(params), values, respond, signal });
 }
 
@@ -264,8 +264,8 @@ function failedCheck(result:unknown) {
 async function runCommand(connect: (signal?:AbortSignal) => Promise<ForumAgent>, args: string[]) {
   if (!['work','review','listen','publish','serve','check-plan'].includes(args[0] ?? '')) return forumCommand(await connect(), args);
   const stop = new AbortController();
-  const interrupt = () => stop.abort(Error('SIGINT'));
-  const terminate = () => stop.abort(Error('SIGTERM'));
+  const interrupt = () => stop.abort(new Error('SIGINT'));
+  const terminate = () => stop.abort(new Error('SIGTERM'));
   process.on('SIGINT', interrupt);
   process.on('SIGTERM', terminate);
   try {
@@ -292,8 +292,8 @@ function watches(args:string[]) {
 
 export async function forumCli(args: string[], env = process.env) {
   if (!args.length || args[0] === 'help' || args[0] === '--help') return agentUsage;
-  const path = env.DISWARM_AGENT_TOKEN_FILE, forum = env.DISWARM_AGENT_FORUM_ID, expected = env.DISWARM_AGENT_BOT_ID;
-  if (!path || !forum) throw Error(agentUsage);
+  const path = env.DISWARM_AGENT_TOKEN_FILE; const forum = env.DISWARM_AGENT_FORUM_ID; const expected = env.DISWARM_AGENT_BOT_ID;
+  if (!path || !forum) throw new Error(agentUsage);
   const { workerConnection } = await import('./forum-connection.js');
   const connect = await workerConnection(path,forum,{expected,continuous:watches(args)});
   return JSON.stringify(await runCommand(connect, args), null, 2);

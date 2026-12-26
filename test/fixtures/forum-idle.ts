@@ -19,18 +19,18 @@ export async function proposal(d:Board, rows:unknown[], suffix='') {
   const result = await forumCommand(await d.open(publisher),['publish','--from',owner,'--via',inboxBot,'--post',post]) as
     { plan:string; release:string; receipt:string };
   const tasks = [...d.posts.keys()].filter(id=>!before.has(id) && id!==result.plan);
-  if (tasks.length!==rows.length) throw Error('Missing tasks');
+  if (tasks.length!==rows.length) throw new Error('Missing tasks');
   return {post,...result,tasks,task:tasks[0]!};
 }
 
-const fallback = async ()=>{ throw Error('Unexpected model call'); };
+const fallback = async ()=>{ throw new Error('Unexpected model call'); };
 
 export async function idleScan(d:Board, where:Options, respond?:Respond, role:'publish'|'work'|'review'='work') {
   const actor = role==='publish' ? publisher : role==='work' ? alice : bob;
   const api = d.api(actor);
   const agent = await ForumAgent.connect(api,forum,d.now);
   const get = api.get;
-  let directory = 0, posts = 0;
+  let directory = 0; let posts = 0;
   api.get = async (path,options)=>{
     if (path===Routes.guildActiveThreads(guild)) directory++;
     else posts++;

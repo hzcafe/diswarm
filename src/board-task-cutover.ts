@@ -75,7 +75,7 @@ async function evaluateCutover(
   mode: Cutover
 ) {
   if (mode.kind === 'park' && (!Number.isSafeInteger(mode.generation) || mode.generation < 0))
-    throw new Error('Supply the generation displayed by cutover-check.');
+    {throw new Error('Supply the generation displayed by cutover-check.');}
   await using scratch = await temporaryDirectory(join(tmpdir(), 'discordex-cutover-'));
   snapshotLiveRegistry(stateDir, scratch.path);
   using snapshot = new Database(registryPath(scratch.path), { readonly: true, strict: true });
@@ -107,13 +107,13 @@ async function evaluateCutover(
       now.plan?.fingerprint !== initial.plan?.fingerprint ||
       now.state.admissionRevision !== initial.state.admissionRevision
     )
-      blockers.push('source-changed-during-check');
+      {blockers.push('source-changed-during-check');}
     if (!verified && !blockers.length) blockers.push('repeat-native-verification');
     const ready = verified && !blockers.length;
     let parked = false;
     if (mode.kind === 'transfer') {
       if (!ready || !matchesStage(handoff, manifest))
-        throw new Error('Task writer activation refused: ' + (blockers.join(', ') || 'checkpoint changed'));
+        {throw new Error('Task writer activation refused: ' + (blockers.join(', ') || 'checkpoint changed'));}
       handoff = transferWriter(live, forum, mode.ticket, mode.directory);
     } else if (mode.kind === 'park' && verified) {
       const receipt = parkWriter(live, forum, mode.generation, manifest, ready);
@@ -147,7 +147,7 @@ async function evaluateCutover(
       const code = (error as { code?: string }).code;
       if (mode.kind !== 'park' || (code !== 'SQLITE_BUSY' && code !== 'SQLITE_BUSY_SNAPSHOT')) throw error;
       if (attempt === 2)
-        throw new Error('The registry changed while parking. Retry the same stage and generation.');
+        {throw new Error('The registry changed while parking. Retry the same stage and generation.');}
       await Bun.sleep(10 * (attempt + 1));
     }
   }
@@ -161,17 +161,17 @@ export async function activateTaskWriter(state: string, forum: string, stage: st
     const current = writerHandoff(registry, forum);
     if (current?.ticket === ticket && current.state === 'native') return current;
     if (current?.ticket !== ticket || current.state !== 'parked')
-      throw new Error('Supply the current parked writer ticket.');
+      {throw new Error('Supply the current parked writer ticket.');}
     const key = requiredKey(registry, forum, 'Missing task stage signing key.');
     const { report } = await readSignedTaskStage(stage, forum, key);
     if (!matchesStage(current, report))
-      throw new Error('The signed stage does not identify the parked checkpoint.');
+      {throw new Error('The signed stage does not identify the parked checkpoint.');}
     await mkdir(parent, { recursive: true, mode: 0o700 });
     candidate = await mkdtemp(join(parent, 'writer-'));
     const anchor = join(candidate, 'stage');
     await mkdir(anchor, { mode: 0o700 });
     for (const file of ['manifest.json', 'publication.json', 'upstream'])
-      await copyRegular(join(stage, file), join(anchor, file));
+      {await copyRegular(join(stage, file), join(anchor, file));}
     await copyRegular(join(anchor, 'upstream'), join(candidate, 'upstream'));
     try {
       const result = await evaluateCutover(state, forum, anchor, { kind: 'transfer', ticket, directory: basename(candidate) });
@@ -183,6 +183,6 @@ export async function activateTaskWriter(state: string, forum: string, stage: st
     }
   } finally {
     if (candidate && writerHandoff(registry, forum)?.directory !== basename(candidate))
-      await rm(candidate, { recursive: true, force: true });
+      {await rm(candidate, { recursive: true, force: true });}
   }
 }

@@ -45,16 +45,16 @@ export async function openBoardConnection(
         target.host !== server.url.host ||
         (req.headers.has('origin') && req.headers.get('origin') !== server.url.origin)
       )
-        return new Response(null, { status: 403 });
+        {return new Response(null, { status: 403 });}
       if (target.pathname !== '/api/board' && !target.pathname.startsWith('/api/board/'))
-        return new Response(null, { status: 404 });
+        {return new Response(null, { status: 404 });}
       const path = target.pathname.slice('/api/board'.length) || '/';
       const discovery = req.method === 'GET' && path === '/';
       if (!discovery && req.headers.get('authorization') !== 'Bearer ' + token)
-        return Response.json(
+        {return Response.json(
           { error: { code: 'unauthorized', message: 'Supply the connection bearer token.' } },
           { status: 401 }
-        );
+        );}
       const headers = new Headers({ authorization: 'Bearer ' + credential, 'x-discordex-channel': channel });
       if (integration) {
         headers.set('x-discordex-integration', integration);
@@ -115,7 +115,7 @@ export async function runBoardConnection(dir: string, args: string[]) {
   try {
     const env: NodeJS.ProcessEnv = { BOARD_URL: connection.url, BOARD_TOKEN: connection.token };
     for (const name of ['PATH', 'HOME', 'USER', 'LOGNAME', 'LANG', 'LC_ALL', 'TERM', 'TMPDIR'])
-      if (process.env[name] !== undefined) env[name] = process.env[name];
+      {if (process.env[name] !== undefined) env[name] = process.env[name];}
     const child = Bun.spawn(args.slice(split + 1), { env, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' });
     const stop = (signal: NodeJS.Signals) => child.kill(signal);
     process.once('SIGINT', stop);

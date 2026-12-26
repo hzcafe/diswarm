@@ -34,7 +34,7 @@ test('one operator receipt survives concurrent confirmation, lost delivery and a
   const token = preview.press('Confirm pause');
   let writes = 0;
   const send = ui.rest.post;
-  ui.rest.post = async (...args)=>{ writes++; await send(...args); throw Error('Response lost'); };
+  ui.rest.post = async (...args)=>{ writes++; await send(...args); throw new Error('Response lost'); };
   await Promise.all([ui.interact(token),ui.interact(token)]);
   expect(writes).toBe(1);
   const m = gate.messages.at(-1)!;
@@ -66,9 +66,9 @@ test('only the configured bridge at the original proposal can pause a confirmed 
   const text = pickupCommand(owner,{id:release,paused:false});
   for (const actor of [alice,other,owner,publisher]) d.send(plan,actor,text,{message_reference:{message_id:release}});
   for (const extra of [{message_id:post},{message_id:release,channel_id:task}])
-    d.send(plan,inboxBot,text,{message_reference:extra});
+    {d.send(plan,inboxBot,text,{message_reference:extra});}
   for (const extra of [{edited_timestamp:'later'},{webhook_id:other},{components:[{}]}])
-    d.send(plan,inboxBot,text,{message_reference:{message_id:release},...extra});
+    {d.send(plan,inboxBot,text,{message_reference:{message_id:release},...extra});}
   d.send(plan,inboxBot,pickupCommand(other,{id:release,paused:false}),{message_reference:{message_id:release}});
   d.send(task,inboxBot,text,{message_reference:{message_id:task}});
   const before = JSON.stringify([...d.posts]);
@@ -96,7 +96,7 @@ test('only the configured bridge at the original proposal can pause a confirmed 
 test('pause preserves active leases and holds while replay rejects intervening claims even after resume',async()=>{
   const d = discord();
   const {post,plan,release,task,tasks} = await proposal(d,rows,' with controls and pause');
-  const second = tasks[1]!, third = tasks[2]!;
+  const second = tasks[1]!; const third = tasks[2]!;
   await using ui = panel(d,post);
   const claim = await d.run(alice,'claim',task,'--lease-seconds','30');
   const hold = await d.run(publisher,'hold',third,'Private decision pending');
@@ -137,7 +137,7 @@ test('a waiting worker wakes after resume, isolates other plans and respects lea
 });
 
 for (const end of ['stop','deadline'] as const)
-  test(end+' ends a paused plan and takes precedence over an open resume preview',async()=>{
+  {test(end+' ends a paused plan and takes precedence over an open resume preview',async()=>{
     const d = discord();
     const {plan,post,release,task} = await proposal(d,rows,' for 5m with guidance and usage and follow-ups and controls and pause workers '+alice+' reviewers '+bob);
     await using ui = panel(d,post);
@@ -157,7 +157,7 @@ for (const end of ['stop','deadline'] as const)
       expect((await d.run(alice,'show',task)).state).toBe('cancelled');
       expect((await ui.interact('plan')).buttons.some(b=>b.label==='Resume pickup')).toBeFalse();
     } finally { setSystemTime(); }
-  });
+  });}
 
 test('review can finish during a pause without changing the submitted patch or reopening a completed plan',async()=>{
   const d = reviewFixture();
@@ -182,7 +182,7 @@ test('a pause racing a Discord claim costs no turn and resume permits retry with
   const d = discord();
   const {post,task,plan} = await proposal(d,[{text:'One'}],' with pause');
   await using ui = panel(d,post);
-  const api = d.api(alice), send = api.post;
+  const api = d.api(alice); const send = api.post;
   const nonces:string[] = [];
   api.post = async (path,opts)=>{
     nonces.push((opts!.body as {nonce:string}).nonce);

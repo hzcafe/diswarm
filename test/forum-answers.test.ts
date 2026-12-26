@@ -90,7 +90,7 @@ test('an opted-in task trusts only its named bot and only an intact, attributed 
   d.send(post, inboxBot, answer, { message_reference: { ...reply.message_reference, type: 1 } });
   d.send(post, inboxBot, answer, { message_reference: { ...reply.message_reference, channel_id: other } });
   for (const invalid of ['!cancel', '!resume', '!clarify First frame', answer.replace(owner, other), credit + ' '])
-    d.send(post, inboxBot, invalid, reply);
+    {d.send(post, inboxBot, invalid, reply);}
   expect((await d.run(alice, 'show', post)).revision).toBe(question.id);
   expect(JSON.stringify((await taskBrief(await (await d.open(alice)).snapshot()(post))).history)).not.toContain('creatorClarification');
   await using wrong = phone(d, { ...settings, bot: bob });
@@ -135,7 +135,7 @@ test('lost acknowledgement, immediate follow-up, competing tabs and a restarted 
   const { post, record } = blocked(d);
   await using dir = await temporaryDirectory(join(tmpdir(), 'forum-inbox-'));
   const config = { ...settings, path: join(dir.path, 'store.db') };
-  let id: string, competing: string;
+  let id: string; let competing: string;
   {
     await using f = phone(d, config);
     id = (await compose(f)).confirm;
@@ -149,7 +149,7 @@ test('lost acknowledgement, immediate follow-up, competing tabs and a restarted 
       await send(...args);
       receipt = record.messages.at(-1)!.id;
       await d.run(alice, 'block', post, 'Which file size?');
-      throw Error('Lost acknowledgement');
+      throw new Error('Lost acknowledgement');
     };
     const [first, second, duplicate] = await Promise.all([id, competing, id].map(control => f.interact(control)));
     expect(first!.content).toContain('Answer posted');

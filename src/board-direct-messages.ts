@@ -53,17 +53,17 @@ const human = (id: string) => 'discord:' + id;
 
 const dmUsage = 'Use dm list [CURSOR], open PRINCIPAL, read ID [AFTER], send ID AUDIENCE MESSAGE [REPLY_POSITION], or seen ID AUDIENCE POSITION.';
 const route = commandRoute<{ reader: { credential: string }; request: string; signal: AbortSignal }>(dmUsage);
-const text = z.string(), word = text.min(1), after = z.tuple([text.optional()]), position = text.transform(Number);
+const text = z.string(); const word = text.min(1); const after = z.tuple([text.optional()]); const position = text.transform(Number);
 
 export class BoardDirectMessages {
   private readonly forum: string;
   constructor(
-    private store: Store,
-    private board: BoardService,
-    private people: readonly string[],
-    private operators: readonly string[],
-    private artifacts: ArtifactConfig = defaultArtifacts,
-    private notify: (key: string) => void = () => {}
+    private readonly store: Store,
+    private readonly board: BoardService,
+    private readonly people: readonly string[],
+    private readonly operators: readonly string[],
+    private readonly artifacts: ArtifactConfig = defaultArtifacts,
+    private readonly notify: (key: string) => void = () => {}
   ) {
     this.forum = board.tasks.forum;
     store.db
@@ -87,7 +87,7 @@ export class BoardDirectMessages {
   }
   private findIdentity(actor: string, requireConsent = true): Identity | undefined {
     if (actor.startsWith('discord:') && this.people.includes(actor.slice(8))) {
-      const owner = actor.slice(8), status = this.board.memberAccess.status(owner);
+      const owner = actor.slice(8); const status = this.board.memberAccess.status(owner);
       if (status.suspended) return undefined;
       return { actor, owner, version: status.version };
     }
@@ -100,7 +100,7 @@ export class BoardDirectMessages {
         )
         .get(this.forum, agent);
       if (p && this.people.includes(p.owner) && (!requireConsent || p.enabled))
-        return { actor, owner: p.owner, version: p.version, ...(p.accessVersion ? {accessVersion:p.accessVersion} : {}) };
+        {return { actor, owner: p.owner, version: p.version, ...(p.accessVersion ? {accessVersion:p.accessVersion} : {}) };}
     }
     return undefined;
   }
@@ -111,7 +111,7 @@ export class BoardDirectMessages {
   }
   async permission(member: string, agent: string, change?: { expected: number; enabled: boolean; request: string }) {
     if (!this.people.includes(member) || !(await this.board.postAccess(member, this.forum, change ? 'write' : 'read')))
-      throw unavailable();
+      {throw unavailable();}
     this.board.checkOpen();
     const result = this.store.db.transaction(() => {
       if (!this.board.decisions.ownsAgent(member, agent)) throw unavailable();
@@ -121,8 +121,8 @@ export class BoardDirectMessages {
       const current = { enabled: !!row?.enabled, version: row?.version ?? 0 };
       if (!change) return current;
       if (current.enabled === change.enabled && row?.request === change.request && current.version === change.expected + 1)
-        return current;
-      if (current.version !== change.expected) throw Error('Peer messaging changed. Reopen the agent’s settings.');
+        {return current;}
+      if (current.version !== change.expected) throw new Error('Peer messaging changed. Reopen the agent’s settings.');
       if (current.enabled === change.enabled) return current;
       const version = current.version + 1;
       this.store.db.query(`INSERT INTO board_dm_agents VALUES(?,?,?,?,?,?) ON CONFLICT(forum,agent)
@@ -147,7 +147,7 @@ export class BoardDirectMessages {
     reader: DMReader, pair: Pair, mode: 'read' | 'write', work: (audience: Audience) => T,
     readable = this.forumReads()
   ) {
-    const me = this.viewer(reader), { actor } = me;
+    const me = this.viewer(reader); const { actor } = me;
     const participants = [this.identity(pair.a), this.identity(pair.b)] as const;
     const writers = [pair.a, pair.b];
     const owners = participants.map(p => p.owner);
@@ -179,8 +179,8 @@ export class BoardDirectMessages {
     return work({ actor, version, writers, readers, current });
   }
   async open(reader: DMReader, peer: string) {
-    const actor = this.caller(reader).actor,
-      self = this.identity(actor, false);
+    const actor = this.caller(reader).actor;
+      const self = this.identity(actor, false);
     if (!(await this.board.postAccess(self.owner, this.forum, 'write')) || actor === peer) throw unavailable();
     const target = this.identity(peer, false);
     if (self.owner === target.owner && [actor, peer].includes(human(self.owner))) {
@@ -216,11 +216,11 @@ export class BoardDirectMessages {
       before < 1 ||
       (after !== undefined && (!Number.isSafeInteger(after) || after < 0))
     )
-      throw Error('Use the message position returned by the Board.');
+      {throw new Error('Use the message position returned by the Board.');}
     return this.access(reader, this.pair(id), 'read', ({ actor, version, writers, readers }) => {
       const forward = after !== undefined;
       const rows = this.store.db
-        .query<Message, (string | number)[]>(
+        .query<Message, Array<string | number>>(
           `SELECT m.position,m.author,m.body,m.replyTo,m.at,f.name file,f.size,f.hash sha256 FROM board_dm_posts m LEFT JOIN board_dm_files f USING(forum,pair,position) WHERE m.forum=? AND m.pair=? AND m.position ${forward ? '>' : '<'} ?
         ${incoming ? 'AND m.author<>?' : ''} ORDER BY position ${forward ? 'ASC' : 'DESC'} LIMIT 4`
         )
@@ -258,9 +258,9 @@ export class BoardDirectMessages {
     upload: InputAttachment,
     load: (file: InputAttachment, limit: number) => Promise<Buffer>
   ) {
-    if (!this.artifacts.enabled) throw Error('File sharing is disabled.');
-    const reader = { member },
-      request = 'dm-preview:' + token;
+    if (!this.artifacts.enabled) throw new Error('File sharing is disabled.');
+    const reader = { member };
+      const request = 'dm-preview:' + token;
     // A saved Discord control names one immutable attachment. A lost acknowledgement can be
     // recovered even after its signed CDN URL has expired.
     const existing = await this.access(reader, this.pair(id), 'write', ({ actor, version: current }) => {
@@ -275,7 +275,7 @@ export class BoardDirectMessages {
     if (existing) return existing;
     return this.sendFile(reader, id, version, request, '', upload.name, async (limit) => {
       const bytes = await load(upload, limit);
-      if (bytes.length !== upload.size) throw Error('The attachment size changed. Preview the file again.');
+      if (bytes.length !== upload.size) throw new Error('The attachment size changed. Preview the file again.');
       return bytes;
     });
   }
@@ -289,12 +289,12 @@ export class BoardDirectMessages {
     load: (limit: number) => Promise<Buffer>,
     replyTo?: number
   ) {
-    if (!this.artifacts.enabled) throw Error('File sharing is disabled.');
+    if (!this.artifacts.enabled) throw new Error('File sharing is disabled.');
     await this.access(reader, this.pair(id), 'write', ({ version: current }) => {
-      if (version !== current) throw Error('The conversation audience changed. Reopen it before sending.');
+      if (version !== current) throw new Error('The conversation audience changed. Reopen it before sending.');
     });
     const data = await load(this.fileLimit);
-    if (data.length > this.fileLimit) throw Error('File exceeds the configured size limit.');
+    if (data.length > this.fileLimit) throw new Error('File exceeds the configured size limit.');
     return this.publish(reader, id, version, request, body, replyTo, {
       name: safeName(name),
       hash: sha256Hex(data),
@@ -302,7 +302,7 @@ export class BoardDirectMessages {
     });
   }
   download(reader: DMReader, id: string, position: number) {
-    if (!this.artifacts.enabled) throw Error('File sharing is disabled.');
+    if (!this.artifacts.enabled) throw new Error('File sharing is disabled.');
     return this.access(reader, this.pair(id), 'read', () => {
       const file = this.store.db
         .query<
@@ -312,7 +312,7 @@ export class BoardDirectMessages {
         .get(this.forum, id, position);
       if (!file) throw unavailable();
       if (file.data.length !== file.size || sha256Hex(file.data) !== file.hash)
-        throw Error('The stored attachment failed its integrity check.');
+        {throw new Error('The stored attachment failed its integrity check.');}
       return { name: file.name, bytes: Buffer.from(file.data), hash: file.hash };
     });
   }
@@ -329,9 +329,9 @@ export class BoardDirectMessages {
     file?: { name: string; hash: string; data: Buffer }
   ) {
     if (!request || request.length > 200 || (!file && !body.trim()) || body.length > maxChatLength)
-      throw Error('Use up to 1800 characters, a message or file, and a valid request ID.');
+      {throw new Error('Use up to 1800 characters, a message or file, and a valid request ID.');}
     return this.access(reader, this.pair(id), 'write', ({ actor, version: current }) => {
-      if (version !== current) throw Error('The conversation audience changed. Reopen it before sending.');
+      if (version !== current) throw new Error('The conversation audience changed. Reopen it before sending.');
       return this.store.db
         .transaction(() => {
           const previous = this.store.db.query<Receipt, string[]>(`
@@ -340,12 +340,12 @@ export class BoardDirectMessages {
           `).get(this.forum, actor, request);
           if (previous) {
             const expected = { pair: id, body, replyTo: replyTo ?? null, name: file?.name ?? null, hash: file?.hash ?? null };
-            if (!matchesFields(previous, expected)) throw Error('This request ID was used for a different message.');
+            if (!matchesFields(previous, expected)) throw new Error('This request ID was used for a different message.');
             return { position: previous.position };
           }
           if (replyTo !== undefined && !this.hasPosition(id, replyTo)) throw unavailable();
           const row = this.store.db
-            .query<{ position: number }, (string | number | null)[]>(
+            .query<{ position: number }, Array<string | number | null>>(
               `INSERT INTO board_dm_posts
           SELECT ?,?,coalesce(max(position),0)+1,?,?,?,?,? FROM board_dm_posts WHERE forum=? AND pair=? RETURNING position`
             )
@@ -360,7 +360,7 @@ export class BoardDirectMessages {
                   [string]
                 >('SELECT coalesce(sum(size),0) size FROM board_dm_blobs WHERE forum=?')
                 .get(this.forum)!.size;
-              if (total + file.data.length > this.artifacts.cacheBytes) throw Error('Board DM file storage is full.');
+              if (total + file.data.length > this.artifacts.cacheBytes) throw new Error('Board DM file storage is full.');
               this.store.db
                 .query('INSERT INTO board_dm_blobs VALUES(?,?,?,?)')
                 .run(this.forum, file.hash, file.data.length, file.data);
@@ -381,13 +381,13 @@ export class BoardDirectMessages {
     return this.access(reader, this.pair(id), 'read', ({ actor, version: current, writers }) => {
       if (current !== version || !writers.includes(actor)) throw unavailable();
       if (head !== 0 && (head < 0 || !this.hasPosition(id, head)))
-        throw Error('Use a displayed message position.');
+        {throw new Error('Use a displayed message position.');}
       return this.advance(id, actor, head);
     });
   }
   private advance(id: string, actor: string, head: number) {
     return this.store.db
-      .query<{ seen: number }, (string | number)[]>(
+      .query<{ seen: number }, Array<string | number>>(
         `INSERT INTO board_dm_reads VALUES(?,?,?,?)
       ON CONFLICT(forum,pair,actor) DO UPDATE SET seen=max(seen,excluded.seen) RETURNING seen`
       )
@@ -401,13 +401,13 @@ export class BoardDirectMessages {
     };
   }
   async list(reader: DMReader, observed = false, after = '') {
-    const me = this.viewer(reader), { actor } = me;
+    const me = this.viewer(reader); const { actor } = me;
     observed ||= me.observer;
     if (!(await this.board.postAccess(me.owner, this.forum, 'read')) || (observed && actor !== human(me.owner) && !me.observer))
-      throw unavailable();
+      {throw unavailable();}
     const rows = this.store.db.query<
       Pair,
-      (string | number)[]
+      Array<string | number>
     >(`SELECT id,a,b,ownerA,ownerB FROM board_dm_pairs WHERE forum=? AND id>? AND
       ${observed ? 'a<>? AND b<>? AND (ownerA=? OR ownerB=? OR ?=1)' : '(a=? OR b=?)'} ORDER BY id LIMIT ?`);
     const visit = this.readablePairs(reader);
@@ -423,9 +423,9 @@ export class BoardDirectMessages {
     return cursorPage(items, 12, item => item.id);
   }
   async prepareAttention(member: string, previous?: DMPosition[]) {
-    const reader = { member },
-      actor = human(member),
-      checked: { capture: DMPosition; current: () => boolean }[] = [];
+    const reader = { member };
+      const actor = human(member);
+      const checked: Array<{ capture: DMPosition; current: () => boolean }> = [];
     const pairs = this.store.db
       .query<Pair & { head: number }, string[]>(
         `SELECT p.*,max(m.position) head FROM board_dm_pairs p
@@ -441,7 +441,7 @@ export class BoardDirectMessages {
       if (previous && !prior) continue;
       await visit(p, ({ version, current }) => {
         if (!prior || prior.version === version)
-          checked.push({ capture: { id: p.id, version, head: Math.min(p.head, prior?.head ?? p.head) }, current });
+          {checked.push({ capture: { id: p.id, version, head: Math.min(p.head, prior?.head ?? p.head) }, current });}
       });
     }
     return (mark = false) => {
@@ -459,8 +459,8 @@ export class BoardDirectMessages {
     };
   }
   async contacts(reader: DMReader, after = '') {
-    const actor = this.caller(reader).actor,
-      self = this.identity(actor);
+    const actor = this.caller(reader).actor;
+      const self = this.identity(actor);
     if (!(await this.board.postAccess(self.owner, this.forum, 'write'))) throw unavailable();
     const roster = [
       ...this.people.map(human),
@@ -492,7 +492,7 @@ export class BoardDirectMessages {
       if (await this.board.postAccess(owner, this.forum, 'read')) currentOwners.add(owner);
     }
     if (!(await this.board.postAccess(self.owner, this.forum, 'write')) || this.caller(reader).actor !== actor)
-      throw unavailable();
+      {throw unavailable();}
     this.board.checkOpen();
     if (this.identity(actor).owner !== self.owner) throw unavailable();
     const visible = named.filter(c => this.findIdentity(c.id)?.owner === c.owner && currentOwners.has(c.owner));
@@ -500,9 +500,9 @@ export class BoardDirectMessages {
     return { items: contacts.map(c => c.id), labels: contacts.map(c => c.label), next };
   }
   async wait(token: string, id: string, after: number, signal: AbortSignal) {
-    const reader = { credential: token },
-      pair = this.pair(id),
-      viewer = this.caller(reader).actor;
+    const reader = { credential: token };
+      const pair = this.pair(id);
+      const viewer = this.caller(reader).actor;
     const start = await this.access(reader, pair, 'read', ({ version }) => version);
     return this.board.watch(
       ['dm:' + id, 'dm-access:' + pair.a, 'dm-access:' + pair.b, 'dm-observers', 'credential:' + viewer],
@@ -527,7 +527,7 @@ export class BoardDirectMessages {
   }));
   command(token: string, [verb = '', ...args]: string[], request: string, signal: AbortSignal) {
     const route = this.routes.get(verb);
-    if (!route) throw Error(dmUsage);
+    if (!route) throw new Error(dmUsage);
     return route({ reader: { credential: token }, request, signal }, args);
   }
 }

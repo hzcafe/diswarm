@@ -13,7 +13,7 @@ export function discordButton(id: string, label: string, style = ButtonStyle.Sec
 export function actionRow<T extends AnyComponentBuilder>(...components: T[]) {
   return new ActionRowBuilder<T>().addComponents(components);
 }
-export type ControlRows = (ActionRowBuilder<ButtonBuilder> | ActionRowBuilder<StringSelectMenuBuilder>)[];
+export type ControlRows = Array<ActionRowBuilder<ButtonBuilder> | ActionRowBuilder<StringSelectMenuBuilder>>;
 export const buttonRow = actionRow<ButtonBuilder>;
 export function buttonRows(...groups: ButtonBuilder[][]) {
   return groups.filter(group => group.length).map(group => buttonRow(...group));
@@ -81,7 +81,7 @@ export function prepareDiscordPayload(source: Delivery, artifacts: UploadFile[] 
   const meta = delivery.card;
   const tone = meta?.tone ?? 'info';
   const title = heading(meta?.title ?? 'Diswarm', 180);
-  let components: (ContainerBuilder | TextDisplayBuilder)[];
+  let components: Array<ContainerBuilder | TextDisplayBuilder>;
   if (meta?.compact && !meta.footer && !files.length && !delivery.artifactNotes?.length && !delivery.buttons?.length && delivery.content.length < 500) {
     components = [new TextDisplayBuilder().setContent(`-# ${icons[tone]} ${delivery.content}${meta.hideHeader ? '' : ` · ${title}`}`)];
   } else {
@@ -92,16 +92,16 @@ export function prepareDiscordPayload(source: Delivery, artifacts: UploadFile[] 
     const container = new ContainerBuilder().setAccentColor(tones[tone])
       .addTextDisplayComponents(new TextDisplayBuilder().setContent(text || 'Diswarm'));
     const media = files.filter(f => f.kind === 'image' || f.kind === 'video');
-    if (media.length) container.addMediaGalleryComponents(new MediaGalleryBuilder().addItems(media.map(f =>
-      new MediaGalleryItemBuilder().setURL(`attachment://${f.name}`).setDescription(f.name))));
+    if (media.length) {container.addMediaGalleryComponents(new MediaGalleryBuilder().addItems(media.map(f =>
+      new MediaGalleryItemBuilder().setURL(`attachment://${f.name}`).setDescription(f.name))));}
     for (const file of files.filter(f => f.kind === 'file')) container.addFileComponents(new FileBuilder().setURL(`attachment://${file.name}`));
     const notes = (delivery.artifactNotes ?? []).map(note => escapeMarkdown(note));
     const budget = Math.min(700, 3900 - text.length - (meta?.footer?.length ?? 0));
     if (notes.length && budget > 30) container.addTextDisplayComponents(new TextDisplayBuilder().setContent(compact(notes.join('\n'), budget)));
-    if (meta?.footer) container.addTextDisplayComponents(new TextDisplayBuilder()
-      .setContent(renderedFooter(meta.footer,tone)));
-    if (delivery.buttons?.length) container.addActionRowComponents(actionRow(...delivery.buttons.map(button =>
-        discordButton(button.id, button.label, styles[button.style ?? (button.danger ? 'danger' : 'primary')]))));
+    if (meta?.footer) {container.addTextDisplayComponents(new TextDisplayBuilder()
+      .setContent(renderedFooter(meta.footer,tone)));}
+    if (delivery.buttons?.length) {container.addActionRowComponents(actionRow(...delivery.buttons.map(button =>
+        discordButton(button.id, button.label, styles[button.style ?? (button.danger ? 'danger' : 'primary')]))));}
     components = [container];
   }
   return { source, files, approvalReview: delivery.approvalReview,

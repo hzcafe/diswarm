@@ -38,7 +38,7 @@ export function closeChatQuestions(store: Store, binding: Binding) {
 
 /** One durable presentation per agent turn. */
 export class TurnCards {
-  constructor(private store: Store) {}
+  constructor(private readonly store: Store) {}
 
   private selectedModel(binding: Binding): TurnState['model'] {
     return binding.model ? { name: binding.model, effort: binding.reasoningEffort ?? null, source: 'selected' } : null;

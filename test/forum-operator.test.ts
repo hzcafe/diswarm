@@ -68,7 +68,7 @@ test('grant and bridge identity are explicit, independent from permission to ans
   const d = discord();
   for (const args of [[...grant,'--operator',owner],[...grant,'--inbox',owner],['--operator',owner],['--inbox',owner,'--via',inboxBot,'--operator',other],
     ...[owner,inboxBot,publisher].map(actor=>[...grant,'--for',actor])])
-    await expect(d.run(publisher,'create','Denied','Brief',...args)).rejects.toThrow();
+    {await expect(d.run(publisher,'create','Denied','Brief',...args)).rejects.toThrow();}
   expect(d.posts.size).toBe(0);
   await d.run(publisher,'create','Questions only','Brief',...grant.slice(0,-2),'--request','existing');
   await expect(create(d,'Questions only','--request','existing')).rejects.toThrow();
@@ -116,7 +116,7 @@ test('confirmation survives a restart and lost response but respects a revoked m
   row.thread.thread_metadata.locked=false;
   expect(row.messages).toHaveLength(2);
   const send = ui.rest.post;
-  ui.rest.post=async (...args)=>{await send(...args);throw Error('Lost Discord receipt');};
+  ui.rest.post=async (...args)=>{await send(...args);throw new Error('Lost Discord receipt');};
   for (let i=0;i<2;i++) expect((await ui.interact(confirm)).content).toContain('View receipt');
   expect(row.messages).toHaveLength(3);
   const cancel = (await preview(ui,'Cancel task','Old reason')).press('Confirm change');
@@ -182,7 +182,7 @@ test('changing a pending reviewer keeps the original patch and a fresh delegated
   const patch = (await d.submit(id,d.patch(cwd,'receipt.txt','first\n'))).review!;
   await using ui = phone(d,settings);
   for (const actor of [alice,bob,publisher,owner,inboxBot])
-    expect((await preview(ui,'Change reviewer',actor)).buttons.some(b=>b.label==='Confirm change')).toBeFalse();
+    {expect((await preview(ui,'Change reviewer',actor)).buttons.some(b=>b.label==='Confirm change')).toBeFalse();}
   const revision = await preview(ui,'Change reviewer',carol);
   expect(revision.content).toContain(patch.hash);
   expect((await ui.interact(revision.press('Confirm change'))).content).toContain('View receipt');
@@ -258,7 +258,7 @@ test('competing phone confirmations on page three affect one task once and retur
   const page = await ui.interact(third.press('Manage 2'));
   async function confirm(action:string,value:string) {
     const form = await ui.interact(page.press(action));
-    if (!form.modal) throw Error('Expected a task control dialog.');
+    if (!form.modal) throw new Error('Expected a task control dialog.');
     return (await ui.interact(form.modal,owner,true,value)).press('Confirm change');
   }
   const hold = await confirm('Hold','Investigate');

@@ -93,7 +93,7 @@ function inboxPage(input: PanelInput, prefix: string) {
 function request(input: PanelInput, prefix: string) {
   const operator = prefix+'op:';
   if (!input.isChatInputCommand() && input.customId.startsWith(operator))
-    return {kind:'operator' as const,key:input.customId.slice(operator.length)};
+    {return {kind:'operator' as const,key:input.customId.slice(operator.length)};}
   const plan = planPage(input, prefix);
   if (plan !== undefined) return plan;
   const notes = notesPage(input, prefix);
@@ -154,10 +154,10 @@ function respond(input:PanelInput,reader:Reader,page:NonNullable<ReturnType<type
 
 async function openSelected(input: PanelInput, reader: Reader|undefined, config:Parameters<typeof showInbox>[3]) {
   try {
-    if (!reader) throw Error();
+    if (!reader) throw new Error();
     const {page,reader:source} = selectedPlan(input,reader);
     if (page.manage?.action==='write'||page.add?.action==='write'||page.guide?.action==='write')
-      await access(source,source.selection,source.channel);
+      {await access(source,source.selection,source.channel);}
     return showInbox(input,source,page,config);
   } catch {
     await input.reply({ content:unavailable,flags:MessageFlags.Ephemeral });

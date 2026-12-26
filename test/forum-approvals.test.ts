@@ -10,7 +10,7 @@ import type { Item, RequestId, RpcFailure, ServerRequest, Turn } from '../src/ty
 import { forum, guild, owner, other as post } from './fixtures/forum.js';
 import { buttonId, gateway, member, press } from './fixtures/forum-session.js';
 
-const threadId = 'local', cwd = '/work';
+const threadId = 'local'; const cwd = '/work';
 const permissions = { network: { enabled: true } };
 
 async function wait<T>(read: () => T | undefined) {
@@ -20,17 +20,17 @@ async function wait<T>(read: () => T | undefined) {
     if (value) return value;
     await Bun.sleep(3);
   }
-  throw Error('Missing Discord or harness receipt');
+  throw new Error('Missing Discord or harness receipt');
 }
 
 async function session() {
   const store = new Store(':memory:');
   const config = { sessionForumId: forum, guildId: guild, channelId: 'parent', allowedUserIds: [owner, member],
     approverUserIds: [owner], stateDir: '/unused', projectRoots: [cwd], socketPath: '/unused', autoDiscover: false };
-  const responses: { id: RequestId; result?: unknown; error?: RpcFailure }[] = [];
+  const responses: Array<{ id: RequestId; result?: unknown; error?: RpcFailure }> = [];
   const codex = Object.assign(new EventEmitter(), {
     connected: false, epoch: 'one',
-    async request(method: string): Promise<never> { throw Error('Unexpected call ' + method); },
+    async request(method: string): Promise<never> { throw new Error('Unexpected call ' + method); },
     async respond(id: RequestId, result: unknown, error?: RpcFailure) { responses.push({ id, result, error }); }
   });
   const adapter = new DiscordAdapter(config, store);
@@ -72,7 +72,7 @@ const cases = [
     expected: { action: 'decline', content: null, _meta: null } }
 ];
 
-for (const example of cases) test('the forum handles ' + example.method + ' through ' + example.label, async () => {
+for (const example of cases) {test('the forum handles ' + example.method + ' through ' + example.label, async () => {
   await using f = await session();
   const a = await f.ask('a', example.method, example.params);
   const buttons = example.private ? JSON.stringify((await privateReply(f.click(buttonId(a.body, 'Review privately')))).components) : a.body;
@@ -85,11 +85,11 @@ for (const example of cases) test('the forum handles ' + example.method + ' thro
   await privateReply(f.click(id, { id: tap.id }));
   expect(f.responses).toHaveLength(1);
   expect(f.store.byChannel(post)?.threadId).toBe(threadId);
-});
+});}
 
 test('two approver taps race, a replay cannot approve a second prompt, and a reconnect retires the old card', async () => {
   await using f = await session();
-  const method = 'item/commandExecution/requestApproval', params = { command: 'pwd', cwd };
+  const method = 'item/commandExecution/requestApproval'; const params = { command: 'pwd', cwd };
   const a = await f.ask('a', method, params);
   const first = f.click(buttonId(a.body, 'Decline'));
   const late = f.click(buttonId(a.body, 'Approve once'));
@@ -140,7 +140,7 @@ test('a lost daemon acknowledgement leaves the shared status visible and the dia
   const issue = () => f.ask('same', 'item/commandExecution/requestApproval', { command: 'pwd', cwd });
   const a = await issue();
   const send = f.codex.respond.bind(f.codex);
-  f.codex.respond = async () => { throw Error('Transport detail for the approver'); };
+  f.codex.respond = async () => { throw new Error('Transport detail for the approver'); };
   const attempt = f.click(buttonId(a.body, 'Approve once'));
   expect(JSON.stringify(await privateReply(attempt))).toContain('Transport detail for the approver');
   f.store.skipEditCooldowns();
@@ -225,7 +225,7 @@ test('a stale or forged menu cannot answer, and typing remains available', async
   f.bridge.config.approverUserIds.push(member);
   await privateReply(f.click(modal,{actor:member,fields:[['0']]}));
   for (const invalid of [[],[''],['01'],['2'],['0','0'],['0','1']])
-    await privateReply(f.click(modal,{fields:[invalid]}));
+    {await privateReply(f.click(modal,{fields:[invalid]}));}
   await privateReply(f.click(modal+'x',{fields:[['0']]}));
   await privateReply(f.click(modal,{fields:[['0']],channel:'parent'}));
   expect(f.store.approval(a.token)?.state).toBe('pending');
@@ -304,11 +304,11 @@ async function questionSession() {
       if (method === 'thread/queue/add' && params.clientUserMessageId) {
         sent.push(params.clientUserMessageId);
         incoming.pending = true;
-        if (incoming.loseReceipt) throw Error('Lost queue receipt');
+        if (incoming.loseReceipt) throw new Error('Lost queue receipt');
         return {queuedSubmission:{id:'queued'}};
       }
       if (method === 'thread/queue/start') return {turn:{id:'reply'}};
-      throw Error('Unexpected ' + method);
+      throw new Error('Unexpected ' + method);
     }
   });
   f.codex.emit('notification',{method:'turn/completed',params:{threadId,turn}});
@@ -325,7 +325,7 @@ async function questionSession() {
 
 test('two members replying to an asynchronous question produce one attributed chat input and no approval',async()=>{
   await using f = await questionSession();
-  const modal = await f.open(), second = await f.open(owner);
+  const modal = await f.open(); const second = await f.open(owner);
   const {message} = f;
   const fields = [['1'],'Hide comments'];
   await privateReply(f.click(modal,{message,actor:owner,fields}));
@@ -380,7 +380,7 @@ test('a Codex chat answer rechecks the post, session, project, worker, queue and
 test('prose, moderated text, superseded questions and subagent output keep ordinary session cards',async()=>{
   await using f = await session();
   const binding = f.store.binding(threadId);
-  if (!binding) throw Error('Missing binding');
+  if (!binding) throw new Error('Missing binding');
   const card = (items:Item[], parentThreadId:string|null=null) => turnDelivery({...binding,parentThreadId},
     {turn:{id:'t',status:'completed',items},completedItemIds:items.map(i=>i.id),lastItemId:null});
   const plain = {...asyncItem, id:'plain', delivery:null};
@@ -404,7 +404,7 @@ test('an asynchronous answer with a lost queue receipt recovers by source card a
   f.codex.epoch = 'next';
   f.codex.connected = true;
   const binding = f.store.binding(threadId);
-  if (!binding) throw Error('Missing binding');
+  if (!binding) throw new Error('Missing binding');
   await f.bridge.serial(()=>f.bridge.codexSessions.drain(binding));
   expect(f.store.input(f.message)?.state).toBe('delivered');
   await privateReply(f.click(modal,submit));

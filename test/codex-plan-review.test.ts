@@ -18,8 +18,8 @@ function host(startError?: Error) {
   const codex = Object.assign(new EventEmitter(), { epoch: 'e1', connected: true, respond: async () => {},
     async request(method: string, params: any) {
       calls.push({ method, params });
-      if (method === 'thread/read' || method === 'thread/resume') return { thread: { id: 't1', cwd: '/work/app', status: { type: state.status }, threadSource: null }, model: 'gpt-6.2-astra', reasoningEffort: 'medium',
-        collaborationMode: { mode: state.mode } };
+      if (method === 'thread/read' || method === 'thread/resume') {return { thread: { id: 't1', cwd: '/work/app', status: { type: state.status }, threadSource: null }, model: 'gpt-6.2-astra', reasoningEffort: 'medium',
+        collaborationMode: { mode: state.mode } };}
       if (method === 'thread/settings/update') { state.mode = params.collaborationMode.mode; return {}; }
       if (method === 'thread/turns/list') return { data: [...state.turns].reverse().slice(0, params.limit ?? 50) };
       if (method === 'thread/queue/list') return { data: state.autoStart ? [] : state.queue };
@@ -148,7 +148,7 @@ test('plan approval survives a competing queue start and expires on transport fa
   expect(raced.sent('thread/queue/start')).toHaveLength(1);
   expect(raced.store.approval(accepted.token)?.state).toBe('resolved');
 
-  const disconnected = host(Error('lost connection'));
+  const disconnected = host(new Error('lost connection'));
   const uncertain = await disconnected.planned('turn-1');
   await expect(disconnected.bridge.decide(uncertain.token, 'accept', 'c1', 'owner', undefined, 'i1')).rejects.toThrow('lost connection');
   expect(disconnected.sent('thread/queue/add')).toHaveLength(1);

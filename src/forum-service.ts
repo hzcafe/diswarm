@@ -29,15 +29,15 @@ function route({ agent, id, values }: Input) {
   const via = discordId(values.via);
   const publisher = id === 'publish' ? agent.me : discordId(values.publisher);
   const identities = [scope.from,via,publisher,...id === 'publish' ? [] : [agent.me]];
-  if (new Set(identities).size !== identities.length) throw Error('Use separate member, bridge, publisher and worker identities.');
+  if (new Set(identities).size !== identities.length) throw new Error('Use separate member, bridge, publisher and worker identities.');
   return { via, publisher, ...scope };
 }
 
-function allow(values: Options, ...keys: (keyof Options)[]) {
+function allow(values: Options, ...keys: Array<keyof Options>) {
   const accepted = new Set<string>(['from','via','after','post','once',...keys]);
   if (values.direct) for (const name of ['tag','from-bot','inbox']) accepted.add(name);
   if (!values.direct || !values.tag) accepted.delete('pool');
-  if (Object.keys(values).some(k => !accepted.has(k))) throw Error(agentUsage);
+  if (Object.keys(values).some(k => !accepted.has(k))) throw new Error(agentUsage);
 }
 
 function publicationEvent(outcome:Awaited<ReturnType<ForumAgent['publish']>>) {
@@ -51,7 +51,7 @@ function publicationEvent(outcome:Awaited<ReturnType<ForumAgent['publish']>>) {
 function publisherRole({ agent, values, arg, signal, respond }:Input): Role {
   allow(values,'base','project','repo','planner');
   const harness = values.planner;
-  if (arg || (harness !== undefined && harness !== 'codex' && harness !== 'claude')) throw Error(agentUsage);
+  if (arg || (harness !== undefined && harness !== 'codex' && harness !== 'claude')) throw new Error(agentUsage);
   const local = ['base','project','repo'].some(k => k in values) ? localSource(values) : undefined;
   const planner = harness ? { harness, respond } as const : undefined;
   return async (request,observe) => {
@@ -72,7 +72,7 @@ async function checkProposal(agent:ForumAgent, request:Released, signal?:AbortSi
   signal?.throwIfAborted();
   const fresh = planRequest(await agent.discussion(request.source), request);
   if (fresh.digest !== request.digest || fresh.confirmation !== request.confirmation || fresh.report() ||
-      !sameRelease(fresh.result,request.result)) throw Error('The confirmed proposal changed.');
+      !sameRelease(fresh.result,request.result)) throw new Error('The confirmed proposal changed.');
   signal?.throwIfAborted();
 }
 
@@ -92,17 +92,17 @@ function assignment({ agent, id, values }:Input) {
   if (id === 'review') {
     allow(values,...common,...code,'by');
     const authors = values.by?.map(discordId);
-    if (!authors?.length || authors.includes(agent.me)) throw Error('Choose independent authors with --by.');
+    if (!authors?.length || authors.includes(agent.me)) throw new Error('Choose independent authors with --by.');
     return { source:localSource(values), authors };
   }
-  if (id !== 'work') throw Error(agentUsage);
+  if (id !== 'work') throw new Error(agentUsage);
   if (values.text) {
     allow(values,...common,'lease-seconds','text','pool');
     return { text:true } as const;
   }
   allow(values,...common,...code,'lease-seconds','path','reviewer','pool');
   const reviewer = discordId(values.reviewer);
-  if (reviewer === agent.me) throw Error('Choose an independent reviewer.');
+  if (reviewer === agent.me) throw new Error('Choose an independent reviewer.');
   const paths = values.path ?? [];
   validatePaths(paths);
   return { source:localSource(values), paths, reviewer };
@@ -125,9 +125,9 @@ function allowedRole({agent,values,id}:Input, team?:Team) {
 
 function worker(input:Input) {
   const { agent, arg, values, signal } = input;
-  if ((arg !== 'codex' && arg !== 'claude') || !values.limit) throw Error(agentUsage);
+  if ((arg !== 'codex' && arg !== 'claude') || !values.limit) throw new Error(agentUsage);
   const job = assignment(input);
-  const limit = pageSize(values), lease = duration(values) ?? 900;
+  const limit = pageSize(values); const lease = duration(values) ?? 900;
   const runner = { harness:arg, signal, images:values.images, retryFormat:values['retry-format'], repo:values.repo } as const;
   async function run(from:string[], scope:QueueScope, actor=agent, respond=input.respond) {
     const queue = { ...scope, seconds:0, limit };
@@ -136,7 +136,7 @@ function worker(input:Input) {
       ? await reviewPatch(actor,model,{ ...queue, ...job.source, after:scope.release ?? scope.only, creators:from, authors:job.authors })
       : await work(actor,{ ...model, from, ...job.text ? job : { ...job.source, paths:job.paths, reviewer:job.reviewer } },
         { ...queue, lease, request:scope.only ? 'serve-'+scope.only : 'serve' });
-    if (!('receipts' in output)) throw Error('Missing queue receipts.');
+    if (!('receipts' in output)) throw new Error('Missing queue receipts.');
     return queueEvent(input,output,scope.plan,scope.release);
   }
   return { source:job.source, run };
@@ -160,7 +160,7 @@ function existingReport(request:Request) {
 }
 
 function watcher(agent:ForumAgent, scope:Discovery, run:Role, follow=false) {
-  const completed = new Map<string,string>(), exhausted = new Set<string>();
+  const completed = new Map<string,string>(); const exhausted = new Set<string>();
   const idle = scope.after ? idlePlans(agent.now) : undefined;
   const skip:Discovery['skip'] = ({ id, last_message_id:head }) =>
     exhausted.has(id) || (!!head && completed.get(id) === head) || !!idle?.skip(id);
@@ -179,12 +179,12 @@ function watcher(agent:ForumAgent, scope:Discovery, run:Role, follow=false) {
 
 async function checkRole(request:Released, input:Input) {
   const {values} = input;
-  if (!allowedRole(input,request.team)) throw Error('Check the bot role and peers on the confirmed team.');
+  if (!allowedRole(input,request.team)) throw new Error('Check the bot role and peers on the confirmed team.');
   const kind = values.text ? 'text' : 'code';
-  if (!request.plan.kinds.includes(kind)) throw Error('Choose a role in this plan.');
+  if (!request.plan.kinds.includes(kind)) throw new Error('Choose a role in this plan.');
   if (values.text) return;
   const source = localSource(values);
-  if (!matchesProposal(request,source)) throw Error('Choose the source in this plan.');
+  if (!matchesProposal(request,source)) throw new Error('Choose the source in this plan.');
   await verifyLocalBase(source);
 }
 
@@ -202,7 +202,7 @@ function joinedScan(input:Input & ReturnType<typeof serviceTraffic>, url:string)
   const run = input.guard(workerRole(input,scope.publisher));
   const reserved = new Set([scope.from,scope.via,scope.publisher]);
   const peers = values.reviewer ? [values.reviewer] : values.by ?? [];
-  if (peers.some(id=>reserved.has(id))) throw Error('Choose separate worker and reviewer bots.');
+  if (peers.some(id=>reserved.has(id))) throw new Error('Choose separate worker and reviewer bots.');
   return pinned(scope.post,async () => {
     signal?.throwIfAborted();
     const request = await joinedProposal(agent,scope);
@@ -214,7 +214,7 @@ function joinedScan(input:Input & ReturnType<typeof serviceTraffic>, url:string)
 function listenerScan(input:Input & ReturnType<typeof serviceTraffic>) {
   const {agent,arg,values,signal,respond} = input;
   allow(values,'direct','join','publisher','by','images','limit');
-  if ((arg!=='codex' && arg!=='claude') || !values.limit) throw Error(agentUsage);
+  if ((arg!=='codex' && arg!=='claude') || !values.limit) throw new Error(agentUsage);
   const runner = {harness:arg,signal,respond,limit:pageSize(values),seconds:0} as const;
   if (values.direct) return directScan(input,owner=>input.guard(followDirect(agent,values,runner,owner)));
   if (values.join!==undefined) {

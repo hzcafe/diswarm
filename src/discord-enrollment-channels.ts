@@ -20,15 +20,15 @@ function selectedPaths(items: StartingChannel[], hidden: number) {
 
 export async function enrollmentChannels(input: ButtonInteraction | StringSelectMenuInteraction, board: BoardService,
   control: ChannelPicker, save: (control: EnrollmentInviteControl) => string) {
-  const member = input.user.id, { enrollmentInvites: registry, spaces } = board;
+  const member = input.user.id; const { enrollmentInvites: registry, spaces } = board;
   const { kind, id } = control;
   const editable = await registry.channelsEditable(member, id, control.version);
   const base = { kind, id, version: control.version };
   const selected = (after = 0): Extract<ChannelPicker, { view: 'selected' }> => ({ ...base, view: 'selected', after });
-  const buttons: ButtonBuilder[] = [], rows: ControlRows = [];
+  const buttons: ButtonBuilder[] = []; const rows: ControlRows = [];
   const button = (label: string, target: EnrollmentInviteControl, style = ButtonStyle.Secondary) =>
     buttons.push(discordButton(save(target), label, style));
-  const show = (description: string, files: { name: string; attachment: Buffer }[] = []) => ({
+  const show = (description: string, files: Array<{ name: string; attachment: Buffer }> = []) => ({
     content: '', embeds: [{ description }], components: [...rows, actionRow(...buttons)], files,
     attachments: [], allowedMentions: { parse: [] }
   });
@@ -36,17 +36,17 @@ export async function enrollmentChannels(input: ButtonInteraction | StringSelect
   if (input.isStringSelectMenu()) {
     const value = input.values[0] ?? '';
     const index = Number(value);
-    if (!/^(0|[1-9]\d*)$/.test(value)) throw Error('Choose a current option.');
+    if (!/^(0|[1-9]\d*)$/.test(value)) throw new Error('Choose a current option.');
     if (view.view === 'boards') {
       const choice = view.choices?.[index];
-      if (!choice) throw Error('Choose a current option.');
+      if (!choice) throw new Error('Choose a current option.');
       view = { ...base, view: 'paths', board: choice.name, space: choice.id, after: '' };
     } else {
-      if (view.view !== 'paths') throw Error('Choose a current option.');
+      if (view.view !== 'paths') throw new Error('Choose a current option.');
       const path = view.choices?.[index];
-      if (!path || !spaces?.matches(view.board, view.space) || !editable) throw Error('Choose a current option.');
+      if (!path || !spaces?.matches(view.board, view.space) || !editable) throw new Error('Choose a current option.');
       const rights = await spaces.startingChannel(member, view.board, path);
-      if (!rights.canInvite) throw Error('You can share channels you manage or channels where you are an invited guest.');
+      if (!rights.canInvite) throw new Error('You can share channels you manage or channels where you are an invited guest.');
       const target = { ...base, view: 'edit' as const, board: view.board, space: view.space, path };
       button('Invite to read', { ...target, rights: 'read' }, ButtonStyle.Primary);
       if (rights.canWrite) button('Invite to write', { ...target, rights: 'write' });
@@ -56,7 +56,7 @@ export async function enrollmentChannels(input: ButtonInteraction | StringSelect
     }
   }
   if (view.view === 'clear' || view.view === 'edit') {
-    if (!editable) throw Error('Only the owner can edit a pending invitation.');
+    if (!editable) throw new Error('Only the owner can edit a pending invitation.');
     base.version = await registry.editChannels(member, view);
     view = selected();
   }
@@ -69,7 +69,7 @@ export async function enrollmentChannels(input: ButtonInteraction | StringSelect
     const { description, files } = selectedPaths(page.items, page.hidden);
     return show(description, files);
   }
-  if (!spaces || !editable) throw Error('Starting channels are unavailable. Open the invitation again.');
+  if (!spaces || !editable) throw new Error('Starting channels are unavailable. Open the invitation again.');
   if (view.view === 'boards') {
     const page = await spaces.list({ member }, view.after);
     if (page.items.length) rows.push(indexedSelect(save({ ...view, choices: page.items }), 'Named Boards', page.items.map(b => b.name)));
@@ -77,7 +77,7 @@ export async function enrollmentChannels(input: ButtonInteraction | StringSelect
     button('Starting channels', selected());
     return show('**Choose a named Board**' + (page.items.length ? '' : '\nNo readable Boards on this page.'));
   }
-  if (!spaces.matches(view.board, view.space)) throw Error('Starting channels are unavailable. Open the invitation again.');
+  if (!spaces.matches(view.board, view.space)) throw new Error('Starting channels are unavailable. Open the invitation again.');
   const page = await spaces.channels({ member }, view.board, '', view.after);
   if (page.items.length) rows.push(indexedSelect(save({ ...view, choices: page.items }), 'Choose a channel', page.items));
   if (page.next) button('More channels', { ...view, after: page.next, choices: undefined });

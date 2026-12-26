@@ -22,12 +22,12 @@ export async function verifyForumReadPositions(
   agent: string,
   patch: Buffer
 ) {
-  const s = board.spaces!,
-    reader = { member: owner },
-    target = 'agent:' + agent,
-    path = 'reads/' + task.slice(0, 8);
-  const marker = 'Private read positions ' + task,
-    key = join(config.stateDir, 'replacement-agent.key');
+  const s = board.spaces!;
+    const reader = { member: owner };
+    const target = 'agent:' + agent;
+    const path = 'reads/' + task.slice(0, 8);
+  const marker = 'Private read positions ' + task;
+    const key = join(config.stateDir, 'replacement-agent.key');
   const cli = credentialCommands(boardCommands(config.stateDir), key, 'space');
   await s.channel(reader, name, path, true, 'read-channel');
   const grant = await s.grant(reader, name, path, target, 'writer', 'read-writer');
@@ -35,7 +35,7 @@ export async function verifyForumReadPositions(
   const worker = await cli('unread', name, path);
   assert.equal(worker.unread, 1);
   const c = await openBoardConnection(config.stateDir, name, path, key);
-  let file: string, attachmentMessage: string, latest: string;
+  let file: string; let attachmentMessage: string; let latest: string;
   try {
     const auth = { authorization: 'Bearer ' + c.token };
     const send = async (body: object) => {

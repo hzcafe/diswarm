@@ -63,7 +63,7 @@ export function idlePlans(now:()=>number) {
     const active = new Map(threads.map(thread=>[thread.id,thread]));
     const time = now();
     for (const [id,entry] of entries)
-      if (time>=entry.until || !same(entry.heads,active)) entries.delete(id);
+      {if (time>=entry.until || !same(entry.heads,active)) entries.delete(id);}
   }
 
   function skip(id:string) {

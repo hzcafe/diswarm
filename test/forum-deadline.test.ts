@@ -92,7 +92,7 @@ test.each(['0','1','4','05','241','5.5','-5','999999'])('invalid duration %s can
 
 test('completed results survive the exact cutoff while dependent and archived tasks close',async()=>{
   await using t=await setup(discord(),' for 240m',[...rows,{text:'Held'}]);
-  const built=t.id('Build'), waiting=t.id('Report'), held=t.id('Held');
+  const built=t.id('Build'); const waiting=t.id('Report'); const held=t.id('Held');
   await t.run(publisher,'hold',held,'Later');
   t.posts.get(held)!.thread.thread_metadata.archived=true;
   t.advance(240*60000-1);
@@ -175,7 +175,7 @@ test('a late response and a service restart leave no answer or new claim, and re
   let calls=0;
   const empty={events:[],unavailable:[],suspended:[]};
   for(const worker of [alice,bob])
-    expect(await forumCommand(await t.open(worker),serve,async()=>{calls++;return 'Late';})).toEqual(empty);
+    {expect(await forumCommand(await t.open(worker),serve,async()=>{calls++;return 'Late';})).toEqual(empty);}
   expect(calls).toBe(0);
   expect(JSON.stringify([...t.posts])).toBe(before);
   const announce=async()=>forumCommand(await t.open(publisher),['serve','publish',...t.route,'--once']);
@@ -297,6 +297,6 @@ test('a waiting worker exits a timed plan even when Discord sends no new message
   const worker=await ForumAgent.connect(t.api(alice),forum,clock);
   const args=['work','claude','--text','--ready','--plan',t.plan,'--from',publisher,'--limit','2',
     '--request','wait','--wait-seconds','20'];
-  const result=await forumCommand(worker,args,async()=>{throw Error('Unexpected inference');},AbortSignal.timeout(3000));
+  const result=await forumCommand(worker,args,async()=>{throw new Error('Unexpected inference');},AbortSignal.timeout(3000));
   expect(result).toEqual({receipts:[],reason:'closed',used:0});
 });

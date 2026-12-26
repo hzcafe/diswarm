@@ -156,11 +156,11 @@ export class Store {
     if (outbox.includes('firstSendRevision')) this.db.exec('UPDATE outbox SET firstSendRevision = 1 WHERE message IS NULL');
     addColumns(this.db, 'approvals', { reviewDelivery: "TEXT NOT NULL DEFAULT 'pending'" });
     const inputs = addColumns(this.db, 'inputs', { images: "TEXT NOT NULL DEFAULT '[]'", source: 'TEXT', retryUntil: 'INTEGER' });
-    if (inputs.includes('source')) this.db.exec(`UPDATE outbox
+    if (inputs.includes('source')) {this.db.exec(`UPDATE outbox
       SET payload = '{"content":"The message is saved for Codex.","card":{"title":"Message received"}}', pending = 1,
         revision = revision + 1, attempts = 0, nextAttempt = 0, blocked = 0, partial = 0, failure = NULL
       WHERE key LIKE 'input-media-retry:%' AND json_extract(payload, '$.card.title') = 'Media delayed'
-        AND EXISTS (SELECT 1 FROM inputs WHERE inputs.id = substr(outbox.key, length('input-media-retry:') + 1))`);
+        AND EXISTS (SELECT 1 FROM inputs WHERE inputs.id = substr(outbox.key, length('input-media-retry:') + 1))`);}
     for (const row of this.db.query<{ key: string; moveKey: string }, []>(`SELECT key, json_extract(value, '$.move.key') AS moveKey
       FROM meta WHERE key GLOB 'goal-card:*' AND json_extract(value, '$.move.key') IS NOT NULL`).all()) {
       this.db.query('DELETE FROM outbox WHERE key = ? AND message IS NULL').run(row.moveKey);
@@ -276,9 +276,9 @@ export class Store {
         const goal = this.goalCard(binding.threadId);
         if (goal?.deliveryKey) refresh.add(goal.deliveryKey);
         const turns = this.db.query<{ turnId: string; json: string }, [string]>('SELECT turnId, json FROM turn_cards WHERE threadId = ?').all(binding.threadId);
-        for (const turn of turns) if ((JSON.parse(turn.json) as TurnState).turn.status === 'inProgress') {
+        for (const turn of turns) {if ((JSON.parse(turn.json) as TurnState).turn.status === 'inProgress') {
           refresh.add(`turn:${binding.threadId}:${turn.turnId}`);
-        }
+        }}
       }
       for (const approval of this.pendingApprovals()) if (approval.channel === previous) refresh.add(`approval:${approval.token}`);
       this.db.query("UPDATE approvals SET channel = ?, reviewDelivery = 'pending' WHERE channel = ?").run(replacement, previous);
@@ -363,7 +363,7 @@ export class Store {
       this.db.query('INSERT INTO outbox(key,channel,message,payload,pending,firstSendRevision) VALUES(?,?,?,?,0,1)')
         .run(key, channel, message, JSON.stringify(payload));
       for (const { hash, name } of payload.artifacts ?? [])
-        this.saveArtifactResult(key + ':' + hash, key, JSON.stringify({ name }), hash);
+        {this.saveArtifactResult(key + ':' + hash, key, JSON.stringify({ name }), hash);}
     })();
   }
   delivered(row: Outgoing, message: string, review?: Delivery['approvalReview'], retryAttachments = false): void {
@@ -373,9 +373,9 @@ export class Store {
       const saved = this.db.query(`UPDATE outbox SET pending=?1, partial=?1, attempts=?, nextAttempt=?, message=? WHERE ${pendingDelivery}`)
         .run(Number(retryAttachments), retryAttachments ? row.attempts + 1 : 0, nextAttempt, message, ...versionOf(row));
       if (!saved.changes) return this.rememberMessage(row, message);
-      if (review && row.key === `approval:${review.token}`) this.db.query(
+      if (review && row.key === `approval:${review.token}`) {this.db.query(
         "UPDATE approvals SET reviewDelivery = ? WHERE token = ? AND channel = ? AND state = 'pending'"
-      ).run(review.state, review.token, row.channel);
+      ).run(review.state, review.token, row.channel);}
     })();
   }
   private retryAt(row: Outgoing): number { return Date.now() + retryDelay(row.attempts); }
@@ -469,7 +469,7 @@ export class Store {
     if (!decision) return move();
     return this.db.transaction(() => {
       if (!move()) return false;
-      if (state !== 'submitted') throw Error('A Discord decision must submit a pending approval');
+      if (state !== 'submitted') throw new Error('A Discord decision must submit a pending approval');
       this.db.query('INSERT INTO discord_approval_decisions(interaction,token,actor,action,at) VALUES (?,?,?,?,?)')
         .run(decision.interaction, token, decision.actor, decision.action, Date.now());
       return true;
@@ -486,7 +486,7 @@ export class Store {
   input(id: string): Input | undefined { return this.db.query<Input, [string]>('SELECT * FROM inputs WHERE id = ?').get(id) ?? undefined; }
   requireOfferedInput(id: string, threadId: string): void {
     const offered = this.db.query("SELECT 1 FROM inputs WHERE id = ? AND threadId = ? AND state IN ('queued','unknown','delivered','submitting')").get(id, threadId);
-    if (!offered) throw Error('This message was not offered to this session.');
+    if (!offered) throw new Error('This message was not offered to this session.');
   }
   inputPreparation(id: string) {
     return this.db.query<Pick<Input, 'state' | 'source' | 'retryUntil' | 'threadId'>, [string]>(
@@ -531,8 +531,8 @@ export class Store {
         const used = this.db.query<{ bytes: number }, []>('SELECT COALESCE(SUM(length(images)), 0) AS bytes FROM inputs WHERE images != \'[]\'').get()!.bytes;
         if (used + encoded.length > 128 * 1024 * 1024) throw new InputCapacityError();
       }
-      if (prior) return this.db.query("UPDATE inputs SET text = ?, images = ?, state = 'new', source = NULL, retryUntil = NULL WHERE id = ? AND state = 'preparing'")
-        .run(text, encoded, id).changes > 0;
+      if (prior) {return this.db.query("UPDATE inputs SET text = ?, images = ?, state = 'new', source = NULL, retryUntil = NULL WHERE id = ? AND state = 'preparing'")
+        .run(text, encoded, id).changes > 0;}
       return this.db.query('INSERT INTO inputs (id, threadId, text, images) VALUES (?, ?, ?, ?)').run(id, threadId, text, encoded).changes > 0;
     })();
   }
@@ -545,9 +545,9 @@ export class Store {
   inputState(id: string, state: InputState, queueId: string | null = null, retainPreviews = false): boolean {
     const from = sources<InputState>(inputTransitions, state);
     return this.db.transaction(() => {
-      if (state === 'delivered') this.db.query(`UPDATE inbound_media SET retainedAt = ? WHERE hash IN
+      if (state === 'delivered') {this.db.query(`UPDATE inbound_media SET retainedAt = ? WHERE hash IN
         (SELECT hash FROM inbound_media_refs WHERE inputId = ?) AND EXISTS
-        (SELECT 1 FROM inputs WHERE id = ? AND state != 'delivered')`).run(Date.now(), id, id);
+        (SELECT 1 FROM inputs WHERE id = ? AND state != 'delivered')`).run(Date.now(), id, id);}
       return this.db.query(`UPDATE inputs SET state = ?, queueId = COALESCE(?, queueId),
         images = CASE WHEN ? THEN '[]' ELSE images END WHERE id = ? AND state IN (${from.map(() => '?').join(',')})`)
         .run(state, queueId, state === 'delivered' && !retainPreviews, id, ...from).changes > 0;

@@ -50,7 +50,7 @@ export async function autocompleteRun(input: AutocompleteInteraction, runs: Swar
     if (!runs || !['diswarm', 'codex'].includes(input.commandName) || input.guildId !== config.guildId ||
       !config.boardForumId || !threadIn(input.channel, config.boardForumId) ||
       input.options.getSubcommandGroup(false) !== 'run' || !['plan', 'start', 'review'].includes(input.options.getSubcommand()))
-      return [];
+      {return [];}
     const focused = input.options.getFocused(true);
     return runs.modelChoices(input.user.id, input.channelId!, focused.name, String(focused.value), input.options.getString('model'));
   });
@@ -62,8 +62,8 @@ export async function interactRun(
   config: Config,
   sessionAccess: (member: string, channel: string, mode?: 'read' | 'write') => Promise<boolean>
 ) {
-  const member = input.user.id,
-    channel = input.channelId!;
+  const member = input.user.id;
+    const channel = input.channelId!;
   const hidden = { flags: MessageFlags.Ephemeral as const, allowedMentions: { parse: [] as never[] } };
   const reply = (content: string, extra: Pick<InteractionEditReplyOptions, 'components' | 'files'> = {}) =>
     input.editReply({ content, allowedMentions: { parse: [] }, ...extra });
@@ -75,7 +75,7 @@ export async function interactRun(
       !config.allowedUserIds.includes(member) ||
       !threadIn(input.channel, config.boardForumId)
     )
-      throw new Error('Open run controls in the original adopted forum post.');
+      {throw new Error('Open run controls in the original adopted forum post.');}
     const slash = input.isChatInputCommand();
     const [, , control, run, offset, tip] = slash ? [] : input.customId.split(':');
     if (!slash && input.isStringSelectMenu()) {
@@ -94,7 +94,7 @@ export async function interactRun(
       }
       const position = input.values[0];
       if (control !== 'guide' || !run || !position || !/^\d{1,2}$/.test(position))
-        throw new Error('Choose a task from the run panel.');
+        {throw new Error('Choose a task from the run panel.');}
       const target = await runs.openGuidance(member, channel, run, Number(position));
       await input.showModal(guidanceModal(run, Number(position), target.after, target.title));
       return;
@@ -126,7 +126,7 @@ export async function interactRun(
         return;
       }
       if (control !== 'note' || !run || !offset || !/^\d{1,2}$/.test(offset) || !tip || !/^\d+$/.test(tip))
-        throw new Error('Open Add guidance again.');
+        {throw new Error('Open Add guidance again.');}
       const text = input.fields.getTextInputValue('note');
       try {
         const receipt = await runs.guide(member, channel, run, Number(offset), Number(tip), input.id, text);
@@ -167,14 +167,14 @@ export async function interactRun(
       const id = slash ? input.options.getString('id', true) : run!;
       const invites = await runs.participation.invitations(member, channel, id);
       const page = pageOf(invites, 4, Number(offset) || 0);
-      const rows: ActionRowBuilder<ButtonBuilder>[] = [];
+      const rows: Array<ActionRowBuilder<ButtonBuilder>> = [];
       const lines = ['**Join run**'];
       if (!invites.length) lines.push('You have no available invitations in this post.');
       else
-        lines.push(
+        {lines.push(
           'Accept to share the registered repository, task discussion and reviewed prerequisites with this enrollment. It can submit a patch for independent review.',
           'List accepted tasks on the host with `diswarm board run-work list ' + id + ' --credential-file PATH`.'
-        );
+        );}
       for (const i of page.items) {
         const decision = i.accepted ? 'Accepted' : 'Awaiting owner';
         lines.push(`${compact(escapeMarkdown(i.title), 75)} · ${i.author} · launcher <@${i.launcher}>`,
@@ -182,7 +182,7 @@ export async function interactRun(
         const row = new ActionRowBuilder<ButtonBuilder>();
         const shortId = i.task.slice(0, 8);
         if (!i.accepted && i.owner === member)
-          row.addComponents(discordButton('dx:run:accept:' + i.id, 'Accept · ' + shortId, ButtonStyle.Primary));
+          {row.addComponents(discordButton('dx:run:accept:' + i.id, 'Accept · ' + shortId, ButtonStyle.Primary));}
         row.addComponents(discordButton('dx:run:withdraw:' + i.id, 'Withdraw · ' + shortId));
         rows.push(row);
       }
@@ -191,9 +191,9 @@ export async function interactRun(
       await reply(lines.join('\n'), { components: rows });
       return;
     }
-    let id: string | undefined,
-      page = 0,
-      confirm = false;
+    let id: string | undefined;
+      let page = 0;
+      let confirm = false;
     if (slash) {
       const tasks = () =>
         (input.options.getString('tasks') ?? '')
@@ -201,8 +201,8 @@ export async function interactRun(
           .split(/[\s,]+/)
           .filter(Boolean);
       if (action === 'start' || action === 'plan' || action === 'review') {
-        const model = input.options.getString('model'),
-          effort = input.options.getString('effort');
+        const model = input.options.getString('model');
+          const effort = input.options.getString('effort');
         if (effort && !model) throw new Error('Choose a model before selecting its reasoning effort.');
         const start: RunStart = action === 'review' ? { mode: action } : action === 'plan'
           ? { mode: action }
@@ -231,7 +231,7 @@ export async function interactRun(
     } else {
       const selected = offset ?? '0';
       if (!run || !/^\d{1,3}$/.test(selected) || !['view', 'ask', 'stop'].includes(control ?? ''))
-        throw new Error('Open the run card again.');
+        {throw new Error('Open the run card again.');}
       id = run;
       page = Number(selected);
       confirm = action === 'ask';
@@ -264,9 +264,9 @@ export async function interactRun(
     } else {
       const usage = view.measured ? `${view.tokens.toLocaleString('en-US')} tokens from ${view.measured}/${view.workers} workers on visible tasks` : 'unreported';
       lines.push('Session usage · ' + usage + ' · cost unreported');
-      if (view.lastReport) lines.push(view.firstReport === view.lastReport
+      if (view.lastReport) {lines.push(view.firstReport === view.lastReport
         ? `Last usage report <t:${view.lastReport}:R>`
-        : `Oldest usage report <t:${view.firstReport}:R> · latest <t:${view.lastReport}:R>`);
+        : `Oldest usage report <t:${view.firstReport}:R> · latest <t:${view.lastReport}:R>`);}
     }
     if (view.reason) lines.push(view.reason);
     for (const t of view.tasks) {
@@ -288,7 +288,7 @@ export async function interactRun(
     }
     const components: ControlRows = [buttons];
     if (view.canStop && !confirm) {
-      const menu = (action: string, title: string, options: { label: string; description: string; value: string }[]) => {
+      const menu = (action: string, title: string, options: Array<{ label: string; description: string; value: string }>) => {
         if (options.length) components.push(selectRow('dx:run:' + action + ':' + view.id, title, options));
       };
       menu('guide', 'Add guidance to a task', view.tasks.filter(task => !taskEnded(task.state)).map(task => ({
@@ -304,7 +304,7 @@ export async function interactRun(
   } catch (error) {
     const content = (error as Error).message;
     if (input.deferred || input.replied)
-      await reply(content, { components: [] });
+      {await reply(content, { components: [] });}
     else await input.reply({ ...hidden, content });
   }
 }

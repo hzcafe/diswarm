@@ -28,7 +28,7 @@ test('invalid times, surplus options and limits on governed tasks cannot activat
   }
   await expect(d.run(publisher,'create','Title','Brief','--minutes','5','--minutes','6')).rejects.toThrow('only once');
   await expect(d.run(alice,'claim',plan,'--usage')).rejects.toThrow();
-  expect(await forumCommand(await d.open(alice),writer,async()=>{throw Error('Unexpected');})).toEqual(empty);
+  expect(await forumCommand(await d.open(alice),writer,async()=>{throw new Error('Unexpected');})).toEqual(empty);
 });
 
 test('only the original activation starts the clock, including adopted chats and keyed retries',async()=>{

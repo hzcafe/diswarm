@@ -18,12 +18,12 @@ export async function autocompleteSpaceRecipient(
 ) {
   const remaining = input.createdTimestamp ? input.createdTimestamp + 2400 - Date.now() : 1850;
   return autocompleteWithin(input, Math.min(1850, remaining), async signal => {
-    const forum = config.boardForumId, channel = input.channelId, actor = input.user.id;
+    const forum = config.boardForumId; const channel = input.channelId; const actor = input.user.id;
     if (!board?.spaces || !forum || !channel || input.commandName !== 'diswarm' ||
       input.guildId !== config.guildId || !config.allowedUserIds.includes(actor) || !inBoardForum(input, forum)) return [];
-    const option = input.options.getFocused(true), name = input.options.getString('board'), path = input.options.getString('path');
+    const option = input.options.getFocused(true); const name = input.options.getString('board'); const path = input.options.getString('path');
     if (option.name !== 'recipient' || !name || !path) return [];
-    const type = input.channel?.type, expected = channel === forum ? ChannelType.GuildForum : ChannelType.PublicThread;
+    const type = input.channel?.type; const expected = channel === forum ? ChannelType.GuildForum : ChannelType.PublicThread;
     if (type !== undefined && type !== expected) return [];
     const permissions = [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory];
     const { memberPermissions, appPermissions } = input;
@@ -52,7 +52,7 @@ export const recipientActions = new Map(Object.entries<PickRequest>({
 
 export async function recipientPanel(spaces: BoardSpaces, channel: readonly [SpaceReader, string, string],
   request: RecipientRequest, save: (state: Pick<SpacePanel, 'choices' | 'search' | 'next' | 'recipient' | 'profileNames'>) => string) {
-  const nav = save({}), path = channel[2];
+  const nav = save({}); const path = channel[2];
   if (request.kind === 'recipient') {
     const recipient = await spaces.mentionRecipient(...channel, request.target);
     const profileNames = (await spaces.composerProfiles(...channel)).slice(0, 23);

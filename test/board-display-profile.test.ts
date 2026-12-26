@@ -7,19 +7,19 @@ import { profilePhone } from '../scripts/swarm-profile-fixture.js';
 import { alice, bob, config, fixture } from './board-navigation-fixture.js';
 
 const opts = { allowedUserIds: [alice, bob], boardOperatorUserIds: [alice], boardSpaces: true };
-const firstURL = 'https://cdn.discordapp.com/embed/avatars/0.png',
-  secondURL = 'https://cdn.discordapp.com/embed/avatars/1.png';
+const firstURL = 'https://cdn.discordapp.com/embed/avatars/0.png';
+  const secondURL = 'https://cdn.discordapp.com/embed/avatars/1.png';
 
 test('the Discord picker binds a display name to the sender, including typed and selected recipients and legacy forms', async () => {
-  const f = fixture(undefined, opts),
-    founder = { member: alice },
-    a = 'discord:' + alice,
-    b = 'discord:' + bob,
-    path = 'work',
-    name = 'test';
-  const phone = (member: string) => profilePhone(() => f.board, config, '81', member),
-    owner = phone(alice),
-    guest = phone(bob);
+  const f = fixture(undefined, opts);
+    const founder = { member: alice };
+    const a = 'discord:' + alice;
+    const b = 'discord:' + bob;
+    const path = 'work';
+    const name = 'test';
+  const phone = (member: string) => profilePhone(() => f.board, config, '81', member);
+    const owner = phone(alice);
+    const guest = phone(bob);
   const page = (who: ReturnType<typeof phone>) => who({ command: 'space', strings: { board: name, path } });
   const open = async (who: ReturnType<typeof phone>) => who({ button: (await page(who)).control('Write') });
   try {
@@ -122,15 +122,15 @@ test('the Discord picker binds a display name to the sender, including typed and
 });
 
 test('a real SDK profile is available to its own CLI; lost acknowledgements survive restart without reverting its picture', async () => {
-  const f = fixture(undefined, opts),
-    founder = { member: alice },
-    path = 'reviews',
-    name = 'test',
-    key = join(f.dir, 'agent.key');
+  const f = fixture(undefined, opts);
+    const founder = { member: alice };
+    const path = 'reviews';
+    const name = 'test';
+    const key = join(f.dir, 'agent.key');
   const run = credentialCommands(f.run, key, 'space');
   try {
-    const agent = (await f.run('pair', alice, 'Reviewer', '--credential-file', key)).agent,
-      actor = 'agent:' + agent;
+    const agent = (await f.run('pair', alice, 'Reviewer', '--credential-file', key)).agent;
+      const actor = 'agent:' + agent;
     let spaces = f.board.spaces!;
     await spaces.create(founder, name);
     await spaces.channel(founder, name, path, true, 'room');

@@ -7,7 +7,7 @@ import type { Respond } from '../src/forum-native.js';
 import { alice, bob, forum, inboxBot, other, owner } from './fixtures/forum.js';
 import { git, reviewFixture } from './fixtures/forum-review.js';
 
-const stop: Respond = async () => { throw Error('Unexpected inference'); };
+const stop: Respond = async () => { throw new Error('Unexpected inference'); };
 const patch = async () => JSON.stringify({ files: [{ path: 'receipt.txt', text: 'aqua\n' }] });
 const approve = async () => 'APPROVE\nMatches the requested color.';
 const claim = (base: string) => '!claim 30 in sample at ' + base + ' ' + 'c'.repeat(64);
@@ -32,12 +32,12 @@ function team() {
 
 test('a phone assignment binds the local project commit once and a fresh author and reviewer recover their limits', async () => {
   using d = team();
-  const unrelated = d.task('sample', other), neighbor = d.task('another'), post = d.task();
+  const unrelated = d.task('sample', other); const neighbor = d.task('another'); const post = d.task();
   const messages = d.posts.get(post)!.messages;
   expect((await d.run(bob, 'show', post))).toMatchObject({ state: 'ready', project: 'sample', assignee: alice });
   expect(await d.work(stop)).toEqual(idle);
   await expect(d.run(alice, 'claim', post)).rejects.toThrow('unavailable');
-  await expect(d.work(async () => { throw Error('Interrupted'); }, ...project)).rejects.toThrow('Interrupted');
+  await expect(d.work(async () => { throw new Error('Interrupted'); }, ...project)).rejects.toThrow('Interrupted');
   const view = await d.run(alice, 'show', post);
   expect(view).toMatchObject({ state: 'claimed', commit: d.base, holder: alice, project: 'sample' });
   expect(messages[1]!.content).toContain('in sample at ' + d.base);
@@ -138,7 +138,7 @@ test('competing machines propose different commits, only the winning claim can s
   const calls: string[] = [];
   let sent = 0;
   const start = async (actor: string, base: string, repo: string) => {
-    const api = d.api(actor), send = api.post;
+    const api = d.api(actor); const send = api.post;
     api.post = async (route, options) => {
       if (++sent === 2) barrier.resolve();
       await barrier.promise;
@@ -174,7 +174,7 @@ test('only a valid bot claim pins a project and that pin survives expiry and rea
   d.send(post, bob, claim(newer).replace('sample', 'different'), ref);
   const ready = await d.run(alice, 'show', post);
   expect(ready).toMatchObject({ state: 'ready', revision: post, inboxBot });
-  await expect(d.work(async () => { throw Error('Interrupted'); }, ...project, '--lease-seconds', '30')).rejects.toThrow('Interrupted');
+  await expect(d.work(async () => { throw new Error('Interrupted'); }, ...project, '--lease-seconds', '30')).rejects.toThrow('Interrupted');
   const { revision } = await d.run(alice, 'show', post);
   const resume = ['work', 'codex', post, '--claim', revision, '--from', owner, '--base', d.base, '--path', 'receipt.txt', '--reviewer', bob, ...d.repo];
   await expect(forumCommand(await d.open(alice), resume, stop)).rejects.toThrow('scope');

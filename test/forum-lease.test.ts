@@ -11,7 +11,7 @@ import { reviewFixture } from './fixtures/forum-review.js';
 const patch = JSON.stringify({ files: [{ path: 'receipt.txt', text: 'aqua\n' }] });
 const question = JSON.stringify({ question: 'Which color?' });
 const pickup = ['--ready', '--request', 'receipt', '--lease-seconds', '30'];
-const unexpected = async (): Promise<string> => { throw Error('Unexpected model turn'); };
+const unexpected = async (): Promise<string> => { throw new Error('Unexpected model turn'); };
 
 function fixture() {
   const d = reviewFixture();
@@ -32,7 +32,7 @@ function fixture() {
 test('renewal during inference keeps the original lease and drains before a patch or question', async () => {
   using d = fixture();
   const original = await d.claim();
-  const renewing = Promise.withResolvers<void>(), deliver = Promise.withResolvers<void>();
+  const renewing = Promise.withResolvers<void>(); const deliver = Promise.withResolvers<void>();
   const post = d.api.post;
   d.api.post = async (route, options) => {
     if ((options?.body as { content: string } | undefined)?.content === '!renew') {
@@ -76,15 +76,15 @@ test('a controlled lease survives a lost renewal receipt and a worker restart', 
   const send = d.api.post;
   d.api.post = async (route, options) => {
     const result = await send(route, options);
-    if (d.messages.at(-1)?.content === '!renew') throw Error('Lost renewal receipt');
+    if (d.messages.at(-1)?.content === '!renew') throw new Error('Lost renewal receipt');
     return result;
   };
   await expect(d.runWork([...pickup.slice(0, -1), '29'], unexpected)).rejects.toThrow('30 to 3600');
-  await expect(d.runWork(pickup, async () => { throw Error('Crashed'); })).rejects.toThrow('Crashed');
+  await expect(d.runWork(pickup, async () => { throw new Error('Crashed'); })).rejects.toThrow('Crashed');
   expect(d.messages[1]?.content).toStartWith('!claim 30 ');
   const id = d.messages[1]!.id;
   d.advance(11000);
-  await expect(d.runWork(pickup, async () => { throw Error('Crashed again'); })).rejects.toThrow('Crashed again');
+  await expect(d.runWork(pickup, async () => { throw new Error('Crashed again'); })).rejects.toThrow('Crashed again');
   expect(d.controls()).toEqual(['!task', '!claim', '!renew']);
   d.advance(20000);
   await expect(d.runWork([d.post, '--claim', id, '--lease-seconds', '31'], unexpected)).rejects.toThrow('diswarm');
@@ -105,7 +105,7 @@ test.each(['cancel', 'same bot', 'reassigned', 'archived', 'revoked', 'brief cha
     d.advance(9700);
     let aborted = false;
     const run = d.runWork(held, async (_, __, signal) => {
-      if (!signal) throw Error('Missing turn signal');
+      if (!signal) throw new Error('Missing turn signal');
       if (event === 'cancel') d.send(d.post, owner, '!cancel');
       if (event === 'same bot') {
         d.send(d.post, owner, '!release');
@@ -113,7 +113,7 @@ test.each(['cancel', 'same bot', 'reassigned', 'archived', 'revoked', 'brief cha
       }
       if (event === 'reassigned') d.send(d.post, owner, '!assign <@' + bob + '>');
       if (event === 'archived') d.thread.thread_metadata.archived = true;
-      if (event === 'revoked') d.beforeRead.set(d.post, () => { throw Object.assign(Error('Denied'), { status: 403 }); });
+      if (event === 'revoked') d.beforeRead.set(d.post, () => { throw Object.assign(new Error('Denied'), { status: 403 }); });
       if (event === 'brief changed') d.send(d.post, owner, 'Wait for a new spec.');
       await new Promise<void>(resolve => signal.addEventListener('abort', () => { aborted = true; resolve(); }, { once: true }));
       return patch;
@@ -135,7 +135,7 @@ test('an interrupted wait takes no work, and a stopped worker leaves a replaceme
   };
   const waiting = d.runWork([...pickup, '--wait-seconds', '30'], unexpected, stop.signal);
   await fetching.promise;
-  stop.abort(Error('Interrupted'));
+  stop.abort(new Error('Interrupted'));
   await expect(waiting).rejects.toThrow('Interrupted');
   expect(d.controls()).toEqual(['!task']);
   const held = await d.claim();
@@ -143,7 +143,7 @@ test('an interrupted wait takes no work, and a stopped worker leaves a replaceme
   await expect(d.runWork(held, async () => {
     d.send(d.post, owner, '!release');
     await d.claim();
-    quit.abort(Error('Shutdown'));
+    quit.abort(new Error('Shutdown'));
     return patch;
   }, quit.signal)).rejects.toThrow('stale');
   expect(d.controls()).toEqual(['!task', '!claim', '!release', '!claim']);
@@ -205,7 +205,7 @@ test('a renewal already due on arrival stops the worker without a loop of contro
   d.advance(12000);
   let sends = 0;
   d.api.post = async (route, options) => {
-    if (++sends > 1) throw Error('Unexpected second write');
+    if (++sends > 1) throw new Error('Unexpected second write');
     const reply = await post(route, options);
     d.advance(11000);
     return reply;
@@ -228,7 +228,7 @@ test('local expiry interrupts a model while the renewal receipt is still in flig
   d.advance(28500);
   let stopped = false;
   const run = d.runWork(held, async (_, __, signal) => {
-    if (!signal) throw Error('Missing signal');
+    if (!signal) throw new Error('Missing signal');
     await new Promise<void>(resolve => signal.addEventListener('abort', () => {
       stopped = true;
       receipt.resolve();

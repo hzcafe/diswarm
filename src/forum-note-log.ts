@@ -31,7 +31,7 @@ export type NoteEntry = {
 
 function start({ thread, messages, accepted, task }: RecordView) {
   const opening = messages.find(m => accepted.has(m.id));
-  if (!opening || task.state === 'discussion' || messages[0]?.webhook_id) throw Error('Open a forum task to read public notes.');
+  if (!opening || task.state === 'discussion' || messages[0]?.webhook_id) throw new Error('Open a forum task to read public notes.');
   return { opening, messages, thread };
 }
 

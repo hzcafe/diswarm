@@ -19,8 +19,8 @@ export async function verifyForumHistory(
   task: string,
   patchSha256: string
 ) {
-  const path = 'archive/illustration',
-    forum = config.boardForumId!;
+  const path = 'archive/illustration';
+    const forum = config.boardForumId!;
   const localConfig = join(config.stateDir, 'history-local-config.json');
   await writeFile(
     localConfig,

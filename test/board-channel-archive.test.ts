@@ -5,15 +5,15 @@ import { alice, bob, config, fixture, forum } from './board-navigation-fixture.j
 import { verifyForumChannelArchive } from '../scripts/swarm-channel-archive-fixture.js';
 import { prepareHistory } from '../src/msgboard-bundle.js';
 
-const options = { boardSpaces: true, boardOperatorUserIds: [alice] },
-  owner = { member: alice },
-  writer = { member: bob };
+const options = { boardSpaces: true, boardOperatorUserIds: [alice] };
+  const owner = { member: alice };
+  const writer = { member: bob };
 
 test('archive, show/hide, drop a due send and reopen through two Discord panels and a pre-existing SDK connection', async () => {
   const f = fixture(undefined, options);
   try {
-    const task = f.root('Review archive behavior', '81'),
-      { name } = await f.board.spaces!.create(owner, 'Private archive');
+    const task = f.root('Review archive behavior', '81');
+      const { name } = await f.board.spaces!.create(owner, 'Private archive');
     const { agent } = await f.run(
       'pair',
       alice,
@@ -56,9 +56,9 @@ test('archive, show/hide, drop a due send and reopen through two Discord panels 
 }, 20000);
 
 test('native explicit and implicit creators, stale operations and private grants survive restart', async () => {
-  const f = fixture(undefined, options),
-    b = () => f.board.spaces!,
-    name = 'archive provenance';
+  const f = fixture(undefined, options);
+    const b = () => f.board.spaces!;
+    const name = 'archive provenance';
   try {
     await b().create(owner, name);
     const grant = await b().grant(owner, name, '*', 'discord:' + bob, 'writer', 'delegate');
@@ -70,10 +70,10 @@ test('native explicit and implicit creators, stale operations and private grants
     await b().channel(owner, name, 'private', true, 'private');
     await f.restart();
     for (const path of ['explicit', 'implicit'])
-      expect(await b().channelInfo(writer, name, path)).toMatchObject({
+      {expect(await b().channelInfo(writer, name, path)).toMatchObject({
         canArchive: true,
         createdBy: 'discord:' + bob
-      });
+      });}
     expect(await b().channelInfo(writer, name, 'reader-written')).toMatchObject({
       canArchive: false,
       createdBy: 'discord:' + alice
@@ -124,11 +124,11 @@ test('native explicit and implicit creators, stale operations and private grants
 });
 
 test('archive fences a reviewed history import and a queued watcher reply, keeping sibling paths open', async () => {
-  const f = fixture(undefined, options),
-    b = () => f.board.spaces!,
-    name = 'freeze',
-    lane = 'work',
-    child = 'work/child';
+  const f = fixture(undefined, options);
+    const b = () => f.board.spaces!;
+    const name = 'freeze';
+    const lane = 'work';
+    const child = 'work/child';
   try {
     await b().create(owner, name);
     await b().channel(owner, name, lane, false, 'root');
@@ -168,9 +168,9 @@ test('archive fences a reviewed history import and a queued watcher reply, keepi
 }, 18000);
 
 test('a pending send survives archive, reopening and runner restart before delivery', async () => {
-  const f = fixture(undefined, options),
-    name = 'reopened schedule',
-    path = 'delivery';
+  const f = fixture(undefined, options);
+    const name = 'reopened schedule';
+    const path = 'delivery';
   try {
     await f.board.spaces!.create(owner, name);
     await f.board.spaces!.channel(owner, name, path, false, 'open');
@@ -188,7 +188,7 @@ test('a pending send survives archive, reopening and runner restart before deliv
       await Bun.sleep(100);
     } while (Date.now() < end);
     expect(schedule).toMatchObject({ id, state: 'done', sent: 1, canceled: null });
-    if (!schedule?.last) throw Error('The completed schedule did not record its delivered message.');
+    if (!schedule?.last) throw new Error('The completed schedule did not record its delivered message.');
     expect((await f.board.spaces!.history(owner, name, path)).items.map((m) => m.id)).toEqual([schedule.last]);
   } finally {
     await f.close();
@@ -196,12 +196,12 @@ test('a pending send survives archive, reopening and runner restart before deliv
 }, 20000);
 
 test('a late native channel retains its original creator across multiple index pages and Boards', async () => {
-  const f = fixture(undefined, options),
-    name = 'paged origin',
-    path = 'late';
+  const f = fixture(undefined, options);
+    const name = 'paged origin';
+    const path = 'late';
   try {
-    const b = f.board.spaces!,
-      space = await b.create(owner, name);
+    const b = f.board.spaces!;
+      const space = await b.create(owner, name);
     await b.grant(owner, name, '*', 'discord:' + bob, 'writer', 'writer');
     const { openBoardAuthority } = await import('../src/board-authority.js');
     const native = await openBoardAuthority(join(f.dir, 'board', 'spaces', forum, space.id));
@@ -212,7 +212,7 @@ test('a late native channel retains its original creator across multiple index p
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ channel: 'history', text: String(n), noSync: true })
         });
-        if (!r.ok) throw Error(await r.text());
+        if (!r.ok) throw new Error(await r.text());
       }
     } finally {
       await native.close();

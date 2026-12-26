@@ -52,14 +52,14 @@ test('a creator enables public task notes, other workers replace them, and a new
 
 test('a lost receipt is recovered on restart and a competing save reports the winning version', async () => {
   using d = trial();
-  const rest = d.api(alice), post = rest.post;
+  const rest = d.api(alice); const post = rest.post;
   await Bun.write(d.file, 'Review');
   const args = ['notes', d.post, '--version', '0', '--file', d.file];
   const open = () => ForumAgent.connect(rest, forum, d.now);
   let offline = false;
   const get = rest.get;
-  rest.get = async (...input) => { if (offline) throw Error('Offline'); return get(...input); };
-  rest.post = async (...input) => { await post(...input); offline = true; throw Error('Lost response'); };
+  rest.get = async (...input) => { if (offline) throw new Error('Offline'); return get(...input); };
+  rest.post = async (...input) => { await post(...input); offline = true; throw new Error('Lost response'); };
   await expect(forumCommand(await open(), args)).rejects.toThrow();
   const first = d.messages.at(-1)!.id;
   expect(await forumCommand(await d.open(alice), args)).toMatchObject({ version: first, body: 'Review' });
@@ -91,7 +91,7 @@ test('reply ancestry, edits, Discord forwards and webhooks cannot add unauthoriz
   const id = d.messages.at(-1)!.id;
   for (const extra of [{ ...reply(id), webhook_id: other }, { ...reply(id), edited_timestamp: 'changed' },
     { message_reference: { message_id: id, type: 1 } }, { message_reference: { message_id: id, channel_id: old } }, reply(d.post), {}])
-    d.send(d.post, bob, '!notes\nIgnored', extra);
+    {d.send(d.post, bob, '!notes\nIgnored', extra);}
   const now = d.send(d.post, owner, '!notes\n!cancel\n@everyone', reply(id));
   expect(await d.notes(bob)).toMatchObject({ body: '!cancel\n@everyone', version: now.id });
   const after = await (await d.open(bob)).snapshot()(d.post);
@@ -117,7 +117,7 @@ test('validate public notes as UTF-8 Markdown and recheck the attachment, source
   await expect(d.notes(bob)).rejects.toThrow(/digest/);
   await expect(d.save(alice, rev.id, 'Replace')).rejects.toThrow(/digest/);
   d.files.set(file.id, Buffer.from(body));
-  const rest = d.api(bob), get = rest.get;
+  const rest = d.api(bob); const get = rest.get;
   let reads = 0;
   rest.get = async (...input) => {
     if (input[0] === Routes.channelMessages(d.post) && ++reads === 2) rev.edited_timestamp = 'edited';

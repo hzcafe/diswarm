@@ -28,14 +28,14 @@ async function sequential(agent: ForumAgent, after: string, respond: Respond) {
     const receipt = await respondOnce(agent, t.id, options, respond);
     if (receipt) return { me: agent.me, harness: options.harness, receipts: [receipt] };
   }
-  throw Error('No answer');
+  throw new Error('No answer');
 }
 
 async function measure(count: number, serial: boolean) {
   const { d, after, post } = backlog(count);
-  const api = d.api(alice), { get, post: send } = api;
+  const api = d.api(alice); const { get, post: send } = api;
   const agent = await ForumAgent.connect(api, forum, d.now);
-  let peak = 0, active = 0, reads = 0, writes = 0, calls = 0, promptMs = 0;
+  let peak = 0; let active = 0; let reads = 0; let writes = 0; let calls = 0; let promptMs = 0;
   api.get = async (route, options) => {
     reads++;
     peak = Math.max(peak, ++active);
@@ -71,13 +71,13 @@ const median = (samples: Sample[]) => samples.toSorted((a, b) => a.ms - b.ms)[1]
 
 await measure(1, false);
 for (const posts of [1, 243]) {
-  const before: Sample[] = [], after: Sample[] = [];
+  const before: Sample[] = []; const after: Sample[] = [];
   for (let i = 0; i < 3; i++) {
     if (i % 2 === 0) before.push(await measure(posts, true));
     after.push(await measure(posts, false));
     if (i % 2 !== 0) before.push(await measure(posts, true));
   }
-  const serial = median(before), concurrent = median(after);
+  const serial = median(before); const concurrent = median(after);
   for (const sample of [...before, ...after]) assert.equal(sample.digest, serial.digest);
   assert(concurrent.reads <= serial.reads);
   const speedup = serial.ms / concurrent.ms;

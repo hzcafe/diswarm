@@ -19,7 +19,7 @@ export type Confirmed = ReturnType<typeof planRequest> & { confirmation: string 
 
 async function verifiedPin(request:Confirmed, source?:Source) {
   if (!request.pin) return undefined;
-  if (!source || source.project!==request.project) throw Error('Use serve publish with the trusted project, base commit and repository.');
+  if (!source || source.project!==request.project) throw new Error('Use serve publish with the trusted project, base commit and repository.');
   await verifyLocalBase(source);
   return source.commit;
 }
@@ -30,18 +30,18 @@ async function deliver(agent: ForumAgent, rest: Transport, route: PublishOptions
   const plan = projectBase ? request.bind(projectBase) : request.plan;
   function check(view: Discussion) {
     const fresh = planRequest(view, route);
-    if (fresh.digest !== request.digest || fresh.confirmation !== confirmation) throw Error(changed);
+    if (fresh.digest !== request.digest || fresh.confirmation !== confirmation) throw new Error(changed);
     return fresh;
   }
   const guarded: Transport = {
     get: (path, options) => rest.get(path, options),
     post: async (path, options) => {
-      if (check(await agent.discussion(source)).result) throw Error(changed);
+      if (check(await agent.discussion(source)).result) throw new Error(changed);
       return rest.post(path, options);
     }
   };
   const worker = await ForumAgent.connect(guarded, agent.forum, agent.now);
-  if (worker.me !== request.publisher || worker.guild !== agent.guild) throw Error(changed);
+  if (worker.me !== request.publisher || worker.guild !== agent.guild) throw new Error(changed);
   const result = await releasePlan(worker, guarded, plan);
   const content = released + 'https://discord.com/channels/' + agent.guild + '/' + result.plan + '/' + result.release + projectBaseLine(projectBase);
   const receipt = await agent.answer(source, confirmation, content, view => { check(view); });
@@ -99,7 +99,7 @@ export async function* requests(agent: ForumAgent, rest: Transport, options: Dis
 
 export async function* proposals(agent: ForumAgent, rest: Transport, options: PublishOptions) {
   for await (const request of requests(agent, rest, options))
-    if ('plan' in request) yield request;
+    {if ('plan' in request) yield request;}
 }
 
 async function pending(agent: ForumAgent, rest: Transport, options: PublishOptions) {
@@ -114,10 +114,10 @@ async function pending(agent: ForumAgent, rest: Transport, options: PublishOptio
 
 export async function publishRequest(agent: ForumAgent, rest: Transport, options: PublishOptions) {
   const { from, via } = options;
-  if (new Set([agent.me, from, via]).size !== 3) throw Error('Use distinct publisher, member and bridge IDs.');
+  if (new Set([agent.me, from, via]).size !== 3) throw new Error('Use distinct publisher, member and bridge IDs.');
   if (options.expand && options.post) {
     const request = confirmed(await agent.discussion(options.post),options,agent.me);
-    if (!request || !('plan' in request) || !request.result || !request.additions) throw Error(changed);
+    if (!request || !('plan' in request) || !request.result || !request.additions) throw new Error(changed);
     const { addRequested } = await import('./forum-follow-up.js');
     const result = await addRequested(agent, rest, { ...request,result:request.result },options.signal);
     if (result) return result;

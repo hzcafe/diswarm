@@ -13,14 +13,14 @@ import { Store } from '../src/store.js';
 import type { ChatPort } from '../src/types.js';
 import type { Config } from '../src/config.js';
 
-const alice = '110000000000000001', bob = '110000000000000002';
-const parent = '220000000000000001', post = '220000000000000002';
-const key = 'preview-policy', title = 'Private question: which GIF preview?';
+const alice = '110000000000000001'; const bob = '110000000000000002';
+const parent = '220000000000000001'; const post = '220000000000000002';
+const key = 'preview-policy'; const title = 'Private question: which GIF preview?';
 function fixture() {
   const dir = mkdtempSync(join(tmpdir(), 'discordex-inbox-'));
-  const path = join(dir, 'alice.key'), db = join(dir, 'board.sqlite');
+  const path = join(dir, 'alice.key'); const db = join(dir, 'board.sqlite');
   const config = { guildId: 'guild', channelId: 'sessions', boardForumId: parent, allowedUserIds: [alice, bob], approverUserIds: [bob], stateDir: dir } as Config;
-  let readable = true, writable = true, locked = false, botRead = true;
+  let readable = true; let writable = true; let locked = false; let botRead = true;
   const guild = { members: { fetch: async ({ user }: { user: string }) => ({ id: user, isCommunicationDisabled: () => false }) }, roles: { fetch: async () => [] } };
   const forum = {
     id: parent, guild, name: 'Reviews',
@@ -44,7 +44,7 @@ function fixture() {
   };
   let dm: (owner: string) => Promise<unknown> = async () => { throw new Error('Unexpected private notification'); };
   const threads = new Map([[post, thread]]);
-  let store: Store, adapter: DiscordAdapter;
+  let store: Store; let adapter: DiscordAdapter;
   function open() {
     store = new Store(db);
     adapter = new DiscordAdapter(config, store);
@@ -56,7 +56,7 @@ function fixture() {
   open();
   const flush = () => new Bridge(config, {} as any, store, adapter, () => { }).flush();
   const request = async (kind: string, owner: string, fields: Record<string, unknown>) => {
-    let response: any, modal: any, ack: any;
+    let response: any; let modal: any; let ack: any;
     const input = {
       user: { id: owner }, id: randomUUID(), guildId: 'guild', channelId: post, channel: thread, commandName: 'diswarm',
       isChatInputCommand: () => kind === 'command', isButton: () => kind === 'button', isStringSelectMenu: () => kind === 'select', isModalSubmit: () => kind === 'modal',
@@ -261,7 +261,7 @@ test('a crash after Discord publishes an answer recovers its original ID on the 
   } finally { await f.close(); }
 });
 test('new independent boards can publish the same entry number with the same bot without reusing a Discord nonce', async () => {
-  const left = fixture(), right = fixture();
+  const left = fixture(); const right = fixture();
   try {
     const publish = async (f: ReturnType<typeof fixture>) => {
       const task = f.task();
@@ -371,7 +371,7 @@ test('marking a rendered page read is atomic across grants and excludes question
     const { agent } = await f.agent('pair', alice, 'zebra');
     await f.cmd('link-agent', alice, { agent });
     const a = await f.agent('propose', task.id, key, 'From Z');
-    const second = '220000000000000050', thread = { ...f.threads.get(post)!, id: second, name: 'A new post' };
+    const second = '220000000000000050'; const thread = { ...f.threads.get(post)!, id: second, name: 'A new post' };
     f.threads.set(second, thread);
     const other = (f.adapter as any).board.act('discord:' + alice, '151', { action: 'create', text: 'Unrelated task title', channel: second, recordAfter: '151', needs: [] });
     const agentPath = join(f.dir, 'agent-a');
@@ -476,10 +476,10 @@ test('owner-confirmed rotation preserves identity and rejects old credentials in
     const { agent } = await f.agent('pair', alice, 'agent');
     await f.cmd('link-agent', alice, { agent });
     const item = await f.agent('propose', task.id, key, title, 'Yes', 'No');
-    const newPath = join(f.dir, 'new.key'), competing = join(f.dir, 'competing.key');
+    const newPath = join(f.dir, 'new.key'); const competing = join(f.dir, 'competing.key');
     const using = (path: string, ...args: string[]) => f.cli(...args, '--credential-file', path);
     const prepare = (path: string) => using(path, 'prepare-rotation', agent);
-    const next = await prepare(newPath), stale = await prepare(competing);
+    const next = await prepare(newPath); const stale = await prepare(competing);
     expect(await prepare(newPath)).toEqual(next);
     expect(statSync(newPath).mode & 0o777).toBe(0o600);
     await expect(using(newPath, 'pair', alice, 'agent')).rejects.toThrow('enrollment');
@@ -489,7 +489,7 @@ test('owner-confirmed rotation preserves identity and rejects old credentials in
     expect(preview.content).toContain(agent);
     const buttonId = control(preview, 'Replace credential').custom_id;
     const confirm = () => f.request('button', alice, { customId: buttonId });
-    const entered = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
+    const entered = Promise.withResolvers<void>(); const finish = Promise.withResolvers<void>();
     const thread = f.threads.get(post)!;
     let wait = true;
     const fetchMember = thread.guild.members.fetch;
@@ -541,7 +541,7 @@ test('consented private digests batch new unread questions, honor quiet hours ac
     await f.agent('propose', task.id, 'one', 'Private updated', '--version', String(first.version));
     expect(batches()).toHaveLength(1);
     expect(batches()[0]!.due).toBe(Date.UTC(2026, 0, 6, 6));
-    let posts = 0, opens = 0;
+    let posts = 0; let opens = 0;
     const stored = new Map<string, unknown>();
     const attempted = Promise.withResolvers<void>();
     f.setDM(async owner => {
@@ -598,12 +598,12 @@ test('consented private digests batch new unread questions, honor quiet hours ac
 
 test('ordered Inbox quotes resolve current messages, survive restart and follow every source audience', async () => {
   const f = fixture();
-  const second = '220000000000000050',
-    json = join(f.dir, 'details.json');
+  const second = '220000000000000050';
+    const json = join(f.dir, 'details.json');
   const board = () => (f.adapter as any).board;
   try {
-    const task = f.task(),
-      { agent } = await f.agent('pair', alice, 'artist');
+    const task = f.task();
+      const { agent } = await f.agent('pair', alice, 'artist');
     await f.cmd('link-agent', alice, { agent });
     const otherThread = { ...f.threads.get(post)!, id: second, name: 'Private references' };
     f.threads.set(second, otherThread);
@@ -705,11 +705,11 @@ test('ordered Inbox quotes resolve current messages, survive restart and follow 
 test('evidence uses the combined 16,000-character and 20-source limits and refuses malformed or copied quote blocks', async () => {
   const f = fixture();
   try {
-    const task = f.task(),
-      { agent } = await f.agent('pair', alice, 'writer');
+    const task = f.task();
+      const { agent } = await f.agent('pair', alice, 'writer');
     await f.cmd('link-agent', alice, { agent });
-    const file = join(f.dir, 'details.json'),
-      entries: number[] = [];
+    const file = join(f.dir, 'details.json');
+      const entries: number[] = [];
     for (let i = 0; i < 21; i++) entries.push((await f.cli('post', task.id, 'Sample ' + i)).seq);
     const question = async (details: unknown, key = 'bound') => {
       await Bun.write(file, JSON.stringify(details));

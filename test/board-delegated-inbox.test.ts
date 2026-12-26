@@ -5,17 +5,17 @@ import { fixture, alice, bob, config } from './board-navigation-fixture.js';
 import { verifyDelegatedInbox } from '../scripts/swarm-delegated-inbox-fixture.js';
 
 test('the owner delegates one post through Discord and a worker reads its patch, manages its state and loses access on withdrawal', async () => {
-  const f = fixture(),
-    task = f.root('Original task', '80'),
-    other = f.root('Other task', '81');
+  const f = fixture();
+    const task = f.root('Original task', '80');
+    const other = f.root('Other task', '81');
   try {
-    const key = join(f.dir, 'proposer'),
-      { agent } = await f.run('pair', alice, 'author', '--credential-file', key);
+    const key = join(f.dir, 'proposer');
+      const { agent } = await f.run('pair', alice, 'author', '--credential-file', key);
     await f.board.decisions.link(alice, agent, '80', 'link-author');
     await f.board.decisions.link(alice, agent, '81', 'link-other');
     const { id } = await f.run('propose', other.id, 'another', 'Unrelated private question', '--credential-file', key);
-    const bytes = Buffer.from('Downloaded candidate\n'),
-      hash = Bun.SHA256.hash(bytes, 'hex');
+    const bytes = Buffer.from('Downloaded candidate\n');
+      const hash = Bun.SHA256.hash(bytes, 'hex');
     const art = { name: 'candidate.patch', hash, kind: 'file' as const, size: bytes.length };
     const { seq } = f.board.post(
       'discord:' + alice,
@@ -57,8 +57,8 @@ test('the owner delegates one post through Discord and a worker reads its patch,
       )
     ).rejects.toThrow();
     expect(await Bun.file(join(f.dir, 'denied')).exists()).toBe(false);
-    const foreign = join(f.dir, 'bob'),
-      third = await f.run('pair', bob, 'same-name', '--credential-file', foreign);
+    const foreign = join(f.dir, 'bob');
+      const third = await f.run('pair', bob, 'same-name', '--credential-file', foreign);
     const g = await f.board.decisions.link(bob, third.agent, '80', 'bob-link');
     await f.board.decisions.confirmDelegation(bob, '80', f.board.decisions.delegateControl(bob, '80', g.grantId).token);
     expect((await f.run('inbox', 'list', 'all', '--credential-file', foreign)).count).toBe(0);
@@ -68,17 +68,17 @@ test('the owner delegates one post through Discord and a worker reads its patch,
 });
 
 test('delegation checks quote grants, changed sources, human drafts, grant and credential races, and both neighbors of a move', async () => {
-  const f = fixture(),
-    root = f.root('Origin', '80'),
-    secret = f.root('Restricted evidence', '81');
+  const f = fixture();
+    const root = f.root('Origin', '80');
+    const secret = f.root('Restricted evidence', '81');
   try {
     const make = async (name: string) => {
-      const key = join(f.dir, name),
-        { agent } = await f.run('pair', alice, name, '--credential-file', key);
+      const key = join(f.dir, name);
+        const { agent } = await f.run('pair', alice, name, '--credential-file', key);
       return { agent, run: credentialCommands(f.run, key) };
     };
-    const author = await make('author'),
-      helper = await make('helper');
+    const author = await make('author');
+      const helper = await make('helper');
     await f.board.decisions.link(alice, author.agent, '80', 'author-root');
     await f.board.decisions.link(alice, author.agent, '81', 'author-secret');
     const { grantId } = await f.board.decisions.link(alice, helper.agent, '80', 'helper-root');
@@ -138,8 +138,8 @@ test('delegation checks quote grants, changed sources, human drafts, grant and c
     await expect(helper.run('inbox', 'list', 'all', '0', 'invalid')).rejects.toThrow();
     await f.restart();
     expect((await helper.run('inbox', 'search', 'Restricted quote')).count).toBe(1);
-    const arrived = Promise.withResolvers<void>(),
-      release = Promise.withResolvers<void>();
+    const arrived = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
     f.access(async (_member, channel) => {
       if (channel === '81' && _member === alice) {
         arrived.resolve();
@@ -162,8 +162,8 @@ test('delegation checks quote grants, changed sources, human drafts, grant and c
     const restricted = f.root('Third post', '82');
     await f.board.decisions.link(alice, author.agent, '82', 'last-source');
     const privateSeq = f.post(restricted.id, { text: 'new limited quote' });
-    const later = Promise.withResolvers<void>(),
-      finish = Promise.withResolvers<void>();
+    const later = Promise.withResolvers<void>();
+      const finish = Promise.withResolvers<void>();
     f.access(async (_member, channel) => {
       if (channel === '81') {
         later.resolve();

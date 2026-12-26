@@ -62,12 +62,12 @@ try {
       const bundle = join(import.meta.dir,'../test/fixtures/msgboard-public-channel.zip');
       const archive = await sh`${executable} board prepare-history ${bundle}`.cwd(cwd).env({PATH:'/usr/bin:/bin',HOME:cwd}).json();
       if (archive.counts.messages!==3 || archive.counts.bytes!==40 || archive.digest.length!==64)
-        throw new Error('Packaged msgboard channel verification failed');
+        {throw new Error('Packaged msgboard channel verification failed');}
       const checked=await sh`${executable} board verify-notes-backup ${snapshot}`.cwd(cwd).env({PATH:'/usr/bin:/bin',HOME:cwd}).json();
       if (checked.scopes!==1 || checked.versions!==1 || checked.bytes!==Buffer.byteLength(doc)) throw new Error('Packaged Board note verification failed');
       const staged=await sh`${executable} board stage-tasks ${snapshot} 200000000000000000 ${join(temp,'stages')}`.cwd(cwd).env({PATH:'/usr/bin:/bin',HOME:cwd}).json();
       if (staged.tasks!==1 || staged.reused!==Boolean(previousStage) || (previousStage && previousStage!==staged.sourceDigest))
-        throw new Error('Packaged Board task staging failed');
+        {throw new Error('Packaged Board task staging failed');}
       previousStage=staged.sourceDigest;
       const search=await sh`${executable} board search all searchable --sort relevance`.cwd(cwd).env({PATH:'/usr/bin:/bin',HOME:cwd}).json();
       if(search.total!==1 || search.hits[0]?.actor!=='discord:'+id) throw new Error('Packaged Board search failed');
@@ -82,9 +82,9 @@ try {
       const ready=await sh`${executable} board ready`.cwd(cwd).env({PATH:'/usr/bin:/bin',HOME:cwd}).json();
       const health=await sh`${executable} board health ${id}`.cwd(cwd).env({PATH:'/usr/bin:/bin',HOME:cwd}).json();
       if (!ready.ready || !health.ready || !health.registryReadable || health.storage.kind!=='memory' || 'host' in health)
-        throw Error('Packaged Board health or readiness probe failed');
+        {throw new Error('Packaged Board health or readiness probe failed');}
       const analytics=await sh`${executable} board analytics ${id}`.cwd(cwd).env({PATH:'/usr/bin:/bin',HOME:cwd}).json();
-      if (!analytics.posters.some((p:{actor:string})=>p.actor==='agent:'+agent)) throw Error('Packaged analytics CLI missed the enrolled author');
+      if (!analytics.posters.some((p:{actor:string})=>p.actor==='agent:'+agent)) throw new Error('Packaged analytics CLI missed the enrolled author');
       const filename=join(temp,'reader-state.sqlite');
       await Bun.write(filename,onlineStore.db.serialize());
       await sh`${executable} help`.cwd(cwd).env({PATH:'/usr/bin:/bin',HOME:cwd,
@@ -103,10 +103,10 @@ try {
       const preview=await cmd('preview-rule','release',ruleLane,rule).json();
       const applied=await cmd('apply-rule','release',ruleLane,String(preview.version),rule).json();
       const active=await cmd('rules','release',ruleLane).json();
-      if(applied.version!==preview.version+1 || active.version!==applied.version || active.rules[0]?.id!=='draft')throw Error('Packaged posting rule did not persist');
+      if(applied.version!==preview.version+1 || active.version!==applied.version || active.rules[0]?.id!=='draft')throw new Error('Packaged posting rule did not persist');
       const sample=await cmd('test-rules','release',ruleLane,'api','edit','Draft: release').json();
       const declined=await cmd('post','release',ruleLane,'Draft: release').nothrow();
-      if(sample.rejection!=='Finish the draft.' || !declined.exitCode || !declined.stderr.toString().includes(sample.rejection))throw Error('Packaged rule preview differs from write');
+      if(sample.rejection!=='Finish the draft.' || !declined.exitCode || !declined.stderr.toString().includes(sample.rejection))throw new Error('Packaged rule preview differs from write');
       const watch=JSON.stringify({id:'release-watch',event:'message.posted',reply:'Packaged receipt'});
       const proposed=await cmd('preview-watcher','release',ruleLane,watch).json();
       const installed=await cmd('install-watcher','release',ruleLane,proposed.expected,watch).json();
@@ -115,11 +115,11 @@ try {
       for(;;){
         const details=await cmd('watcher','release',ruleLane,installed.generation).json();
         if(details.effects.some((e:any)=>e.source===triggered.id && e.state==='sent' && e.acked))break;
-        if(Date.now()>until)throw Error('Packaged watcher failed to acknowledge its reply');
+        if(Date.now()>until)throw new Error('Packaged watcher failed to acknowledge its reply');
         await Bun.sleep(100);
       }
       const stopped=await cmd('stop-watcher','release',ruleLane,installed.generation).json();
-      if(stopped.state!=='stopped')throw Error('Packaged watcher failed to stop');
+      if(stopped.state!=='stopped')throw new Error('Packaged watcher failed to stop');
       await online.spaces!.revoke({member:id},'release',manager.id,crypto.randomUUID());
       const readNative="const r=await fetch(process.env.BOARD_URL+'/me',{headers:{authorization:'Bearer '+process.env.BOARD_TOKEN}}); if(!r.ok) throw Error('Connection failed'); console.log(await r.text())";
       const connected=await sh`${executable} board connect release work --credential-file ${key} -- ${process.execPath} -e ${readNative}`.cwd(cwd).env({PATH:'/usr/bin:/bin',HOME:cwd}).json();

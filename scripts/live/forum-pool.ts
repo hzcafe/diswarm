@@ -36,7 +36,7 @@ function contest(...args:Parameters<typeof d.api>) {
 }
 await using lab = forumLab({...d,api:contest});
 const reverse = process.argv.includes('--reverse');
-const author = reverse ? 'codex' : 'claude', reviewer = reverse ? 'claude' : 'codex';
+const author = reverse ? 'codex' : 'claude'; const reviewer = reverse ? 'claude' : 'codex';
 const scope = ['--direct','--tag',tag,'--from',owner,'--project','sample','--base',d.base,'--limit','2','--after',after,'--once'];
 const work = ['serve','work',author,...scope,'--pool','--path','receipt.txt','--reviewer',carol];
 const clone = (name:string,actor:string)=>machine(lab,join(d.dir,name),actor,{source:d.seed,native:true});

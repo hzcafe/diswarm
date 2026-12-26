@@ -21,7 +21,7 @@ export const select = (label: string, action: string, key: string, values: strin
 export function selectRows(label: string, action: string, key: string, values: string[]): Rows {
   return values.length ? [select(label, action, key, values)] : [];
 }
-export function choiceMenu<S extends object>(label: string, action: string, options: readonly { id: string; label: string }[],
+export function choiceMenu<S extends object>(label: string, action: string, options: ReadonlyArray<{ id: string; label: string }>,
   state: S, save: (page: S & { choices: string[]; next?: string }) => string, next?: string | null) {
   const token = save({ ...state, choices: options.map(option => option.id), next: next ?? undefined });
   return { token, rows: selectRows(label, action, token, options.map(option => option.label)) };
@@ -41,7 +41,7 @@ export function listPage<T>(items: T[], size: number, current: number, action: s
 }
 
 export function panelValue<T>(value: T | undefined, error: string): T {
-  if (!value) throw Error(error);
+  if (!value) throw new Error(error);
   return value;
 }
 

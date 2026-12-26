@@ -19,7 +19,7 @@ const text = 'Scripted forum transfer check.\n';
 export async function transferTrial(rest: Transport, { forum, actor, post, dir }: Trial) {
   const allowed = new Set<string>([Routes.user('@me'), Routes.currentApplication(), Routes.channel(forum),
     Routes.channel(post), Routes.channelMessages(post), Routes.channelMessage(post, post)]);
-  let sent = '', attempts = 0;
+  let sent = ''; let attempts = 0;
   const transport: Transport = {
     get(path, options) {
       assert(allowed.has(path), 'Transfer read outside its own post');
@@ -30,14 +30,14 @@ export async function transferTrial(rest: Transport, { forum, actor, post, dir }
       assert.equal(++attempts, 1, 'A retry attempted a second upload');
       sent = postReceipt.parse(await rest.post(path, options)).id;
       allowed.add(Routes.channelMessage(post, sent));
-      throw Error('Scripted response loss after Discord accepted the upload');
+      throw new Error('Scripted response loss after Discord accepted the upload');
     }
   };
   const worker = await ForumAgent.connect(transport, forum);
   assert.equal(worker.me, actor);
   const start = await worker.inspect(post);
   assert(start.owner === actor && start.state === 'discussion' && start.messages.length === 1);
-  const path = join(dir, 'checks.txt'), output = join(dir, 'copy.txt');
+  const path = join(dir, 'checks.txt'); const output = join(dir, 'copy.txt');
   const sha256 = sha256Hex(text);
   writeFileSync(path, text, { flag: 'wx', mode: 0o600 });
   const args = ['post', post, 'Scripted file receipt', '--file', path, '--request', 'receipt-test'];
@@ -77,12 +77,12 @@ function routing(state: string, post: string, messages: string[]) {
 
 export async function archivedTrial(post: string, title: string) {
   const forum = discordId(process.env.DISWARM_PILOT_FORUM_ID);
-  const config = await readConfig(), token = discordToken();
+  const config = await readConfig(); const token = discordToken();
   assert(token && forum === config.boardForumId);
   const rest = new REST({ retries: 0 }).setToken(token);
   const parent = await rest.get(Routes.channel(forum)) as APIChannel;
   assert(parent.type === ChannelType.GuildForum && parent.name === 'swarm-pilot' && parent.guild_id === config.guildId);
-  const agent = await ForumAgent.connect({ get: rest.get.bind(rest), async post() { throw Error('Read-only check'); } }, forum);
+  const agent = await ForumAgent.connect({ get: rest.get.bind(rest), async post() { throw new Error('Read-only check'); } }, forum);
   const { thread, messages } = await agent.discussion(post);
   assert(thread.thread_metadata?.archived && thread.name === title && thread.owner_id === agent.me);
   assert(messages.every(m => m.author.id === agent.me && m.author.bot && !m.webhook_id && !m.edited_timestamp));
@@ -97,7 +97,7 @@ async function readBack(post: string) {
   const file = message.attachments[0];
   assert(file && file.filename === 'checks.txt' && message.attachments.length === 1);
   await using dir = await temporaryDirectory(join(tmpdir(), 'diswarm-readback-'));
-  const path = join(dir.path, 'copy.txt'), sha256 = sha256Hex(text);
+  const path = join(dir.path, 'copy.txt'); const sha256 = sha256Hex(text);
   const copy = await forumCommand(agent, ['file', post, message.id, file.id, '--output', path, '--sha256', sha256,
     '--version', messageVersion(message)]);
   assert.deepEqual(copy, { path, bytes: Buffer.byteLength(text), sha256 });

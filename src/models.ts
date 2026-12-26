@@ -18,7 +18,7 @@ export function workerModelChoice(value: string, effort?: string): WorkerModel {
 
 export interface ModelOption {
   id: string; model: string; displayName: string; description: string; hidden: boolean;
-  supportedReasoningEfforts: { reasoningEffort: string; description: string }[];
+  supportedReasoningEfforts: Array<{ reasoningEffort: string; description: string }>;
   defaultReasoningEffort: string;
 }
 type Settings = { model: string | null; effort: string | null; provider: string | null };
@@ -110,7 +110,7 @@ export function codexModelCatalog(codex: CodexPort, eligible: (thread: Thread) =
  * settings as they are now, so a picker opened earlier still works; Refresh redraws it.
  */
 export class Models {
-  constructor(private catalog: ModelCatalog) {}
+  constructor(private readonly catalog: ModelCatalog) {}
   private get words() {
     return this.catalog.immediate
       ? { hint: 'Choose a model and effort, then Apply. Changes apply from the next response.', saved: 'Saved. It applies from the next response, also in a turn that is running.' }
@@ -138,7 +138,7 @@ export class Models {
     if (control.action === 'refresh') return this.open(binding);
     const { epoch, current, models } = await this.now(binding);
     const byKey = (key: string | null) => key === null ? undefined : models.find(m => modelKey(m.model) === key);
-    let chosen = byKey(control.model), effort = control.effort, page = control.page, notice = this.words.hint;
+    let chosen = byKey(control.model); let effort = control.effort; let page = control.page; let notice = this.words.hint;
     if (control.model !== null && !chosen) notice = 'The model chosen earlier is no longer offered. Choose one from the current list.';
     if (control.action === 'model') {
       const picked = byKey(value ?? null);
@@ -152,9 +152,9 @@ export class Models {
     } else if (control.action === 'apply') {
       if (!chosen) return this.draw(current, models, null, null, notice === this.words.hint ? 'Choose a model, then Apply.' : notice, page);
       if (effort !== null && !chosen.supportedReasoningEfforts.some(o => o.reasoningEffort === effort))
-        return this.draw(current, models, chosen.model, selectedEffort(chosen, null), 'That effort is not offered for this model. Choose another.', page);
+        {return this.draw(current, models, chosen.model, selectedEffort(chosen, null), 'That effort is not offered for this model. Choose another.', page);}
       if (current.model === chosen.model && (effort === null || current.effort === effort))
-        return this.draw(current, models, chosen.model, effort, 'These settings are already active.', page);
+        {return this.draw(current, models, chosen.model, effort, 'These settings are already active.', page);}
       // After an uncertain response the agent may already have taken the change, so it is reported as uncertain.
       try {
         await this.catalog.apply(binding, { model: chosen.model, effort }, epoch);
@@ -188,9 +188,9 @@ export function modelPickerPayload(picker: ModelPicker) {
   const buttons = actionRow(
     discordButton(id('apply'), 'Apply', ButtonStyle.Primary).setDisabled(!selected),
     discordButton(id('refresh'), 'Refresh'));
-  if (pages > 1) buttons.addComponents(
+  if (pages > 1) {buttons.addComponents(
     discordButton(id('prev'), 'Previous').setDisabled(!picker.page),
-    discordButton(id('next'), 'Next').setDisabled(picker.page === pages - 1));
+    discordButton(id('next'), 'Next').setDisabled(picker.page === pages - 1));}
   const current = `${picker.current.model ?? 'Unknown model'} · ${picker.current.effort ?? 'Effort not reported'}`;
   const offPage = selected && Math.floor(picker.selected / 25) !== picker.page
     ? `\nSelected: ${escapeMarkdown(compact(`${selected.displayName || selected.model} · ${picker.effort ?? 'No effort selected'}`, 160))}` : '';

@@ -42,9 +42,9 @@ export function needsAttention({ task, thread, evidenceIssue }: RecordView, me: 
 
 export function checkClaim(task: Pick<ForumTask, 'lease' | 'holder'>, actor: string, id?: string) {
   if (id !== undefined && (task.lease?.id !== id || task.holder !== actor))
-    throw Error('This claim is stale or belongs to another worker. Read the current task.');
+    {throw new Error('This claim is stale or belongs to another worker. Read the current task.');}
   if (task.lease && task.holder === actor && !id)
-    throw Error('Supply --claim ID from the original lease.');
+    {throw new Error('Supply --claim ID from the original lease.');}
 }
 
 function contested(view: RecordView, actor: string, proof: ChangeProof) {
@@ -56,21 +56,21 @@ function contested(view: RecordView, actor: string, proof: ChangeProof) {
 
 function checkTarget(view: RecordView, actor: string, proof: ChangeProof, content:string) {
   const target = commandTarget(view.task,content);
-  if (proof.owner && view.thread.thread_metadata?.archived) throw Error('The task has been archived.');
+  if (proof.owner && view.thread.thread_metadata?.archived) throw new Error('The task has been archived.');
   if (/^!claim(?:\s|$)/.test(content) && contested(view, actor, proof)) throw new ClaimTaken('Another worker took this task.');
   if (proof.expected !== undefined && proof.expected !== target)
-    throw Error('The task changed during verification.');
+    {throw new Error('The task changed during verification.');}
   if (proof.owner !== undefined && proof.owner !== view.thread.owner_id)
-    throw Error('The task owner changed during verification.');
+    {throw new Error('The task owner changed during verification.');}
 }
 
 export function checkChange(view: RecordView, actor: string, content: string, proof: ChangeProof) {
-  if (view.task.hold && /^!resume(?:\s|$)/.test(content.trimStart()) && !proof.expected) throw Error('Supply the current hold.id to resume.');
+  if (view.task.hold && /^!resume(?:\s|$)/.test(content.trimStart()) && !proof.expected) throw new Error('Supply the current hold.id to resume.');
   checkTarget(view, actor, proof, content);
   if (proof.evidence) checkEvidence(view, proof.evidence);
   if (/^!(claim|renew|submit|done|accept|ask|block)(?:\s|$)/.test(content)) requireEvidence(view);
   if (proof.claim || /^!(renew|submit|release|fail|block|handoff|done)(?:\s|$)/.test(content))
-    checkClaim(view.task, actor, proof.claim);
+    {checkClaim(view.task, actor, proof.claim);}
   return proof.check?.(view);
 }
 
@@ -83,7 +83,7 @@ function unconfirmed(fresh: RecordView, actor: string, {content,proof}:Change, s
     if (fresh.task.pickup?.paused) throw new ClaimTaken('Pickup paused.');
     if (contested(fresh,actor,proof)) throw new ClaimTaken('Another worker took this task.');
   }
-  throw Error('The post changed or the command was unconfirmed. Read the current task before acting.');
+  throw new Error('The post changed or the command was unconfirmed. Read the current task before acting.');
 }
 
 function lastControl(task: ForumTask) {
@@ -102,10 +102,10 @@ export function confirmChange(fresh: RecordView, actor: string, change:Change, s
   const message = fresh.messages.find(m => m.author.id === actor && m.content === content &&
     m.message_reference?.message_id === commandTarget(prior, content) && fresh.accepted.has(m.id));
   if (!message) unconfirmed(fresh, actor, change, sent);
-  if ('id' in sent && message.id !== sent.id) throw Error('Discord returned a different command receipt.');
+  if ('id' in sent && message.id !== sent.id) throw new Error('Discord returned a different command receipt.');
   checkReceipt(fresh, proof, message.id);
   if (lastControl(fresh.task) === message.id) {
-    if (fresh.task.expired) throw Error('The claim expired before confirmation. Read the current task.');
+    if (fresh.task.expired) throw new Error('The claim expired before confirmation. Read the current task.');
     if (!proof.patch) return {};
   }
   if (/^!(claim|renew)(?:\s|$)/.test(content)) unconfirmed(fresh, actor, change, sent);

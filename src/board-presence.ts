@@ -30,15 +30,15 @@ export const recentPollMs = 60_000;
 const unavailable = () => new Error('This agent presence is unavailable.');
 
 export class BoardPresence {
-  private dirty = new Map<string, Observation>();
+  private readonly dirty = new Map<string, Observation>();
   private timer?: ReturnType<typeof setTimeout>;
   private sequence = 0;
-  private held = new Map<string, number>();
-  private latest = new Map<string, number>();
+  private readonly held = new Map<string, number>();
+  private readonly latest = new Map<string, number>();
   constructor(
-    private store: Store,
-    private board: BoardService,
-    private operators: readonly string[]
+    private readonly store: Store,
+    private readonly board: BoardService,
+    private readonly operators: readonly string[]
   ) {
     store.db.exec(
       `CREATE TABLE IF NOT EXISTS board_agent_presence(forum TEXT NOT NULL, agent TEXT NOT NULL, observation TEXT NOT NULL, PRIMARY KEY(forum,agent));
@@ -100,8 +100,8 @@ export class BoardPresence {
     if (ticket < latest) return;
     if (holding) this.held.set(agent, ticket);
     else this.held.delete(agent);
-    const record = this.read(agent),
-      previous = record.poll;
+    const record = this.read(agent);
+      const previous = record.poll;
     const now = Date.now();
     const isNew = ticket !== latest;
     const samePosition =
@@ -129,7 +129,7 @@ export class BoardPresence {
     const ownerFor = this.store.db.query<{ owner: string }, [string, string]>('SELECT owner FROM board_agents WHERE forum=? AND agent=?');
     const observed = [];
     for (const [agent, ticket] of this.held) {
-      const enrollment = ownerFor.get(this.forum, agent), poll = this.read(agent).poll;
+      const enrollment = ownerFor.get(this.forum, agent); const poll = this.read(agent).poll;
       if (enrollment && poll) observed.push({ agent, owner: enrollment.owner, scope: poll.scope, ticket });
     }
     const visible = await this.visibleScopes(member, observed);
@@ -143,7 +143,7 @@ export class BoardPresence {
       if (scope.kind === 'chat' ? member === owner :
           await this.board.assigned.canSeePresence(agent, scope.task, scope.audience, member, canRead)) visible.push(listener);
     }
-    if (!(await this.board.postAccess(member, this.forum, 'read'))) throw Error('Board access changed.');
+    if (!(await this.board.postAccess(member, this.forum, 'read'))) throw new Error('Board access changed.');
     this.board.checkOpen();
     // A local grant or consent can change while another scope awaits Discord.
     return visible.filter(({ agent, owner, scope }) => this.board.decisions.ownsAgent(owner, agent) &&
@@ -163,7 +163,7 @@ export class BoardPresence {
       (admin ? '' : ' AND owner=?') +
       ' ORDER BY rowid LIMIT 21';
     const items = this.store.db
-      .query<Enrollment & { position: number }, (string | number)[]>(sql)
+      .query<Enrollment & { position: number }, Array<string | number>>(sql)
       .all(this.forum, after, ...(admin ? [] : [member]));
     return cursorPage(items, 20, item => item.position);
   }

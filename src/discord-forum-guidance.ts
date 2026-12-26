@@ -57,12 +57,12 @@ export function guideButtons(ctx:Context, plan:Plan, targets:Target[]) {
 function load(reader:Reader, token:string) {
   const draft = reader.board.browser.load(reader.owner,reader.channel,token,unavailable,'forumGuide');
   current(reader,draft);
-  if (!canPublish(reader,draft.publisher)) throw Error(unavailable);
+  if (!canPublish(reader,draft.publisher)) throw new Error(unavailable);
   return draft;
 }
 
 export async function composeGuide(input:PanelInput, reader:Reader, token:string) {
-  if (!input.isButton()) throw Error();
+  if (!input.isButton()) throw new Error();
   try {
     const draft = load(reader,token);
     await access(reader,draft,draft.post);
@@ -74,21 +74,21 @@ export async function composeGuide(input:PanelInput, reader:Reader, token:string
   }
 }
 
-function response(content:string, reader:Reader, buttons:ReturnType<typeof discordButton>[] = []):InteractionEditReplyOptions {
+function response(content:string, reader:Reader, buttons:Array<ReturnType<typeof discordButton>> = []):InteractionEditReplyOptions {
   const back = discordButton(reader.prefix+'plan:'+reader.channel+':0:0','Back to plan');
   return { content, components:buttonRows([...buttons,back]), embeds:[], flags:MessageFlags.SuppressEmbeds, allowedMentions:{ parse:[] } };
 }
 
 function preview(reader:Reader, draft:GuideDraft, input:PanelInput, view:RecordView) {
-  if (!input.isModalSubmit()) throw Error();
+  if (!input.isModalSubmit()) throw new Error();
   const text = input.fields.getTextInputValue('guidance').trim();
-  if (!text || text.length > guidanceLimit || text.includes('\u0000')) throw Error();
+  if (!text || text.length > guidanceLimit || text.includes('\u0000')) throw new Error();
   const token = save(reader,{ ...draft, text });
   const title = displayText(view.thread.name,80).toWellFormed();
   const publicNote = '<@' + draft.bot + '> will post this publicly in <#' + draft.post + '> for <@' + reader.owner + '>.';
   const details = 'The next claim reads the latest five notes. Current work and its review stay unchanged.';
   const content = ['**Guide '+draft.number+' · '+title+'**',codeBlock(text),publicNote,details].join('\n');
-  if (content.length > 2000) throw Error();
+  if (content.length > 2000) throw new Error();
   return response(content,reader,[
     discordButton(reader.prefix+'guide:send:'+token,'Post guidance',ButtonStyle.Primary),
     discordButton(reader.prefix+'guide:write:'+token,'Edit')
@@ -97,9 +97,9 @@ function preview(reader:Reader, draft:GuideDraft, input:PanelInput, view:RecordV
 
 function selected(ctx:Context, plan:Plan, draft:GuideDraft) {
   if (ctx.agent.me !== draft.bot || !eligible(ctx,plan) || plan.post !== draft.plan ||
-      plan.release !== draft.release || plan.publisher !== draft.publisher) throw Error();
+      plan.release !== draft.release || plan.publisher !== draft.publisher) throw new Error();
   const view = plan.views[draft.number-1];
-  if (view?.thread.id !== draft.post || !view.guidance) throw Error();
+  if (view?.thread.id !== draft.post || !view.guidance) throw new Error();
   return { view, notes:view.guidance };
 }
 
@@ -107,15 +107,15 @@ async function target(ctx:Context, plan:Plan, draft:GuideDraft) {
   const { view,notes } = selected(ctx,plan,draft);
   await access(ctx.reader,draft,draft.post);
   const index = draft.after === draft.post ? 0 : notes.findIndex(note => note.id === draft.after)+1;
-  if (draft.after !== draft.post && !index) throw Error();
+  if (draft.after !== draft.post && !index) throw new Error();
   const saved = notes[index];
   if (saved && draft.text && saved.text === draft.text) return { view,receipt:saved.id };
-  if (!writable(view) || plan.stopped || version(view,plan) !== draft.version) throw Error();
+  if (!writable(view) || plan.stopped || version(view,plan) !== draft.version) throw new Error();
   return { view };
 }
 
 async function sendGuidance(input:PanelInput, reader:Reader, draft:GuideDraft) {
-  if (!draft.text) throw Error();
+  if (!draft.text) throw new Error();
   const content = guidanceBody({ member:reader.owner, bot:draft.bot, release:draft.release },draft.after,draft.text);
   const nonce = sha256Json(['guide',draft.post,draft.release,draft.after]).slice(0,24);
   await input.client.rest.post(Routes.channelMessages(draft.post),{ body:{
@@ -131,14 +131,14 @@ export async function guidancePanel(ctx:Context, plan:Plan, { input,control,relo
   const draft = load(reader,control.token);
   const { view } = await target(ctx,plan,draft);
   if (control.action === 'check') return preview(reader,draft,input,view);
-  if (control.action !== 'send' || !draft.text) throw Error();
+  if (control.action !== 'send' || !draft.text) throw new Error();
   return deliveries.run(draft.post,async () => {
     let { receipt } = await target(ctx,await reload(),draft);
     if (!receipt) {
       await sendGuidance(input,reader,draft).catch(() => {});
       receipt = (await target(ctx,await reload(),draft)).receipt;
     }
-    if (!receipt) throw Error();
+    if (!receipt) throw new Error();
     await access(reader,draft,receipt);
     return response('[Guidance recorded]('+link(reader,draft,receipt)+') for the next claim in <#'+draft.post+'>.',reader);
   });

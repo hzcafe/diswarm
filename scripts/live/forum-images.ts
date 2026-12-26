@@ -11,7 +11,7 @@ async function run(harness: string) {
   const messages = d.posts.get(post)!.messages;
   const colors = ['red', 'blue', 'yellow', 'green', 'black', 'white'];
   const pick = () => colors.splice(randomInt(colors.length), 1)[0]!;
-  const first = pick(), second = pick(), third = pick();
+  const first = pick(); const second = pick(); const third = pick();
   messages[0]!.attachments = [d.attachment(post, '1.png', await swatch(first)), d.attachment(post, '2.png', await swatch(second))];
   const args = ['listen', harness, '--images', '--from', owner, '--post', post, '--limit', '1'];
   const answer = async (input: string, expected: string) => {

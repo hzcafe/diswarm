@@ -8,7 +8,7 @@ export function wireValue<S extends z.ZodType>(schema: S) {
 
 export function checked<T>(schema: z.ZodType<T>, value: unknown, message: string): T {
   const result = schema.safeParse(value);
-  if (!result.success) throw Error(message);
+  if (!result.success) throw new Error(message);
   return result.data;
 }
 

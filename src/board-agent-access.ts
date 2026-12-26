@@ -46,17 +46,17 @@ type Enrollment = { agent: string; owner: string; accessVersion: number; role: E
 const enrollmentRows = `SELECT a.rowid AS position,a.agent,a.name,a.owner,a.digest,
       (r.agent IS NOT NULL) reader,coalesce(s.version,0) version,coalesce(s.disabled,0) disabled,coalesce(s.suspended,0) suspended,coalesce(s.reason,'') reason,coalesce(m.version,0) ownerVersion,coalesce(m.suspended,0) ownerSuspended
       FROM board_agents a LEFT JOIN board_reader_agents r ON r.forum=a.forum AND r.agent=a.agent LEFT JOIN board_agent_access s ON s.forum=a.forum AND s.agent=a.agent LEFT JOIN board_member_access m ON m.forum=a.forum AND m.member=a.owner`;
-const unavailable = () => Error('This enrollment is unavailable.');
-const stale = () => Error('This enrollment changed. Open its access settings again.');
+const unavailable = () => new Error('This enrollment is unavailable.');
+const stale = () => new Error('This enrollment changed. Open its access settings again.');
 
 // A credential proves possession. An enrollment holds grants and can also act through scheduled work.
 export class BoardAgentAccess {
   private readonly forum: string;
   constructor(
-    private store: Store,
-    private board: BoardService,
-    private operators: readonly string[],
-    private members: readonly string[]
+    private readonly store: Store,
+    private readonly board: BoardService,
+    private readonly operators: readonly string[],
+    private readonly members: readonly string[]
   ) {
     this.forum = board.tasks.forum;
     store.db.exec(`CREATE TABLE IF NOT EXISTS board_agent_access (
@@ -158,7 +158,7 @@ export class BoardAgentAccess {
     const actions: AgentAccessAction[] = [];
     if (member === row.owner) {
       if (!row.suspended && !row.disabled && !row.ownerSuspended && this.operator(member))
-        actions.push(row.reader ? 'restore-worker' : 'make-reader');
+        {actions.push(row.reader ? 'restore-worker' : 'make-reader');}
       if (!row.suspended) actions.push(row.disabled ? 'enable' : 'disable');
       if (!row.digest.startsWith('revoked:')) actions.push('revoke-key');
     }
@@ -193,9 +193,9 @@ export class BoardAgentAccess {
       after < 0 ||
       (scope === 'suspended' && !this.operators.includes(member))
     )
-      throw unavailable();
+      {throw unavailable();}
     const predicate = scope === 'mine' ? 'a.owner=?' : '(s.suspended=1 OR m.suspended=1)';
-    const stmt = this.store.db.query<Status & { position: number }, (string | number)[]>(
+    const stmt = this.store.db.query<Status & { position: number }, Array<string | number>>(
       enrollmentRows + ' WHERE a.forum=? AND a.rowid>? AND ' + predicate + ' ORDER BY a.rowid LIMIT 11'
     );
     const rows = scope === 'mine' ? stmt.all(this.forum, after, member) : stmt.all(this.forum, after);
@@ -217,12 +217,12 @@ export class BoardAgentAccess {
   }
   async preview(member: string, agent: string, action: AgentAccessAction, reason = '') {
     await this.access(member, 'write');
-    const current = this.row(agent),
-      view = this.view(member, current);
+    const current = this.row(agent);
+      const view = this.view(member, current);
     if (!view.actions.includes(action)) throw unavailable();
     reason = reason.trim();
     if ([...reason].length > 500 || (action !== 'suspend' && reason))
-      throw Error('A suspension can include a reason of up to 500 characters.');
+      {throw new Error('A suspension can include a reason of up to 500 characters.');}
     return {
       view,
       panel: {
@@ -239,8 +239,8 @@ export class BoardAgentAccess {
     await this.access(member, 'write');
     const result = this.store.db
       .transaction(() => {
-        const row = this.row(panel.agent),
-          view = this.view(member, row);
+        const row = this.row(panel.agent);
+          const view = this.view(member, row);
         const change = { agent: panel.agent, actor: member, action: panel.action, version: panel.version + 1, reason: panel.reason };
         const prior = this.store.db.query<typeof change, [string, string]>(
           'SELECT agent,actor,action,version,reason FROM board_agent_access_changes WHERE forum=? AND request=?'
@@ -254,7 +254,7 @@ export class BoardAgentAccess {
           panel.revision !== this.revision(row) ||
           !view.actions.includes(panel.action)
         )
-          throw stale();
+          {throw stale();}
         const disabled = panel.action === 'disable' ? 1 : panel.action === 'enable' ? 0 : row.disabled;
         const suspended = panel.action === 'suspend' ? 1 : panel.action === 'reinstate' ? 0 : row.suspended;
         const reason = panel.action === 'suspend' ? panel.reason : suspended ? row.reason : '';

@@ -51,7 +51,7 @@ async function reply(agent: ForumAgent, post: string, options: Listener, respond
   }
   const check = (fresh: Discussion) => {
     checkActive(options);
-    if (context(fresh, audience, input.id)?.digest !== digest) throw Error('Conversation changed before delivery. Read it again.');
+    if (context(fresh, audience, input.id)?.digest !== digest) throw new Error('Conversation changed before delivery. Read it again.');
   };
   const text = await whileCurrent(options.signal, async () => check(await agent.discussion(post)),
     signal => respond(options.harness, prompt.text, signal, { pngs:prompt.pngs }));

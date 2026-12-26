@@ -7,9 +7,9 @@ import { boardPrincipal } from '../src/board-authority.js';
 async function setup() {
   const options = { boardSpaces: true, boardOperatorUserIds: [alice] };
   const f = fixture(undefined, options);
-  const key = join(f.dir, 'worker.key'),
-    lane = 'reviews/patch',
-    owner = { member: alice };
+  const key = join(f.dir, 'worker.key');
+    const lane = 'reviews/patch';
+    const owner = { member: alice };
   const { agent } = await f.run('pair', bob, 'reviewer', '--credential-file', key);
   const spaces = f.board.spaces!;
   const { name } = await spaces.create(owner, 'Pilot');
@@ -131,7 +131,7 @@ test('published SDK and CLI use the same native Board, with exact lane grants an
     await f.board.spaces!.revoke(owner, name, x.grant.id, 'revoke');
     expect((await request('/attachments/' + file)).status).toBe(404);
     for (const table of ['board_events', 'outbox', 'inputs', 'approvals', 'bindings'])
-      expect(f.store.db.query('SELECT count(*) AS n FROM ' + table).get()).toEqual({ n: 0 });
+      {expect(f.store.db.query('SELECT count(*) AS n FROM ' + table).get()).toEqual({ n: 0 });}
   } finally {
     await x.close();
   }
@@ -323,8 +323,8 @@ test('a rotated enrollment cannot finish a file download already in progress', a
       headers: { authorization: 'Bearer ' + connection.token }
     });
     const { attachment } = await staged.json();
-    const inside = Promise.withResolvers<void>(),
-      release = Promise.withResolvers<void>();
+    const inside = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
     let calls = 0;
     f.access(async () => {
       if (++calls === 2) {

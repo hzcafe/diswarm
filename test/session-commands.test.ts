@@ -17,7 +17,7 @@ for (const autoDiscover of [true, false]) {
   test(`session command registration with autoDiscover=${autoDiscover}`, async () => {
     const store = new Store(':memory:');
     const adapter = new DiscordAdapter(configuration(autoDiscover), store);
-    const registered: ReturnType<SlashCommandBuilder['toJSON']>[] = [];
+    const registered: Array<ReturnType<SlashCommandBuilder['toJSON']>> = [];
     adapter.client.login = async () => {
       adapter.client.emit(Events.ClientReady, adapter.client as any);
       return 'test-token';
@@ -82,7 +82,7 @@ function sessionCommands() {
   const config = configuration(false);
   const store = new Store(':memory:');
   const adapter = new DiscordAdapter(config, store);
-  const methods: { method: string; threadId?: string }[] = [];
+  const methods: Array<{ method: string; threadId?: string }> = [];
   const loaded = ['linked', 'unlinked', 'temporary', 'outside'];
   const codex = Object.assign(new EventEmitter(), { connected: true, epoch: 'one',
     request: async (method: string, params: { threadId?: string }) => {

@@ -100,17 +100,17 @@ export class SwarmRuns {
   private readonly steerChanged = () => this.wake();
   private pending?: Promise<void>;
   private dirty = false;
-  private retryAt = new Map<string, number>();
+  private readonly retryAt = new Map<string, number>();
   private closed = false;
   private timer?: ReturnType<typeof setTimeout>;
   constructor(
-    private bridge: Bridge,
-    private board: BoardService,
-    private launch: LaunchRunWorker,
-    private wakeWorkers: () => void,
-    private workerEligible: (id: string) => Promise<boolean> = async () => false,
+    private readonly bridge: Bridge,
+    private readonly board: BoardService,
+    private readonly launch: LaunchRunWorker,
+    private readonly wakeWorkers: () => void,
+    private readonly workerEligible: (id: string) => Promise<boolean> = async () => false,
     forumPublisher?: PipelineForum,
-    private providers: { of(threadId: string): WorkerLauncher; all(): WorkerLauncher[] } = { of: () => codexWorkers(bridge), all: () => [codexWorkers(bridge)] }
+    private readonly providers: { of(threadId: string): WorkerLauncher; all(): WorkerLauncher[] } = { of: () => codexWorkers(bridge), all: () => [codexWorkers(bridge)] }
   ) {
     this.db.exec(`CREATE TABLE IF NOT EXISTS board_runs(
       id TEXT PRIMARY KEY, forum TEXT NOT NULL,request TEXT NOT NULL,input TEXT NOT NULL,actor TEXT NOT NULL,task TEXT NOT NULL,channel TEXT NOT NULL,boundary TEXT NOT NULL,
@@ -175,7 +175,7 @@ export class SwarmRuns {
       !origin?.recordAfter ||
       !(await this.board.postAccess(member, channel, 'write'))
     )
-      return [];
+      {return [];}
     const catalog = await this.workerModels();
     const choices =
       field === 'model'
@@ -187,7 +187,7 @@ export class SwarmRuns {
       !this.allowed(member) ||
       !this.board.boundTask(origin.id, channel, origin.recordAfter)
     )
-      return [];
+      {return [];}
     return choices
       .filter((c) => c.value.length <= 100 && [c.name, c.value].some((v) => v.toLowerCase().includes(term)))
       .slice(0, 25);
@@ -219,7 +219,7 @@ export class SwarmRuns {
   }
   private assertWritable() {
     if (!this.board.writerAvailable())
-      throw new Error('The task writer is parked.');
+      {throw new Error('The task writer is parked.');}
   }
   private async access(r: Run, member: string, channel: string, manage = false) {
     if (manage) this.assertWritable();
@@ -230,7 +230,7 @@ export class SwarmRuns {
       !(await this.board.postAccess(member, channel, manage ? 'write' : 'read')) ||
       !this.board.boundTask(r.task, channel, r.boundary)
     )
-      throw denied();
+      {throw denied();}
   }
   async canPublish(id: string, channel: string) {
     const r = this.get(id);
@@ -270,8 +270,8 @@ export class SwarmRuns {
   }
   // Called inside the transaction that creates the run or changes its displayed state.
   private publish(run: Run) {
-    const key = 'board-run:' + this.forum + ':' + run.id,
-      delivery = this.render(run);
+    const key = 'board-run:' + this.forum + ':' + run.id;
+      const delivery = this.render(run);
     this.bridge.store.enqueue(key, run.channel, delivery);
     this.bridge.store.revise(key, delivery);
   }
@@ -300,7 +300,7 @@ export class SwarmRuns {
   }
   private async selected(actor: string, tasks: string[]) {
     if (!tasks.length || tasks.length > 50 || new Set(tasks).size !== tasks.length)
-      throw new Error('Use up to 50 distinct planned task IDs.');
+      {throw new Error('Use up to 50 distinct planned task IDs.');}
     const steps: Task[] = [];
     for (const id of tasks) {
       // Resolve the audience before returning any task details to the caller.
@@ -327,14 +327,14 @@ export class SwarmRuns {
         this.owning(step.id) ||
         this.workerLoad(step.id).onTask
       )
-        throw new InvalidPipelinePlan('A planned task is unavailable, assigned, or already in a run.');
+        {throw new InvalidPipelinePlan('A planned task is unavailable, assigned, or already in a run.');}
     }
   }
   private appendWork(id: string, steps: Task[], offset: number) {
     for (const [i, t] of steps.entries())
-      this.db
+      {this.db
         .query('INSERT INTO board_run_tasks(run,task,channel,boundary,position) VALUES(?,?,?,?,?)')
-        .run(id, t.id, t.channel!, t.recordAfter!, offset + i);
+        .run(id, t.id, t.channel!, t.recordAfter!, offset + i);}
   }
   async start(
     actor: string,
@@ -355,12 +355,12 @@ export class SwarmRuns {
     if (workerModel && agent) throw new Error('Model selection applies to managed workers, not to an enrolled external agent.');
     if (limits && agent) throw new Error('Enrolled external workers cannot report usage against a run budget.');
     if (!config || (!review && this.bridge.config.artifacts?.enabled === false))
-      throw new Error('Pipeline runs require a configured launcher and file sharing.');
+      {throw new Error('Pipeline runs require a configured launcher and file sharing.');}
     if (!(await this.board.postAccess(actor, channel, 'write'))) throw denied();
     const origin = this.board.inThread(channel);
     if (!origin?.recordAfter) throw new Error('Start a run in an adopted task post.');
     const tasks = start.tasks?.length ? start.tasks : [origin.id];
-    const slots = options.slots ?? config.maxWorkers, minutes = options.minutes ?? config.timeoutMinutes;
+    const slots = options.slots ?? config.maxWorkers; const minutes = options.minutes ?? config.timeoutMinutes;
     if (
       !Number.isInteger(slots) ||
       slots < 1 ||
@@ -369,7 +369,7 @@ export class SwarmRuns {
       minutes < 1 ||
       minutes > config.timeoutMinutes
     )
-      throw new Error('Choose worker and time limits within the configured ceilings.');
+      {throw new Error('Choose worker and time limits within the configured ceilings.');}
     if (!request) throw new Error('A request ID is required.');
     const input = JSON.stringify({
       actor,
@@ -401,7 +401,7 @@ export class SwarmRuns {
         (m) => m.provider === (workerModel.provider ?? 'codex') && m.model === workerModel.model
       );
       if (!choice || (workerModel.effort !== undefined && !choice.efforts.includes(workerModel.effort)))
-        throw new Error('Choose an available model and reasoning effort from the list.');
+        {throw new Error('Choose an available model and reasoning effort from the list.');}
       modelSource = { launcher: choice.launcher, epoch: choice.launcher.epoch };
     }
     if (mode !== 'start') await this.planner.canStart(channel, actor);
@@ -422,12 +422,12 @@ export class SwarmRuns {
             )
             .get(this.forum, channel, origin.recordAfter!)
         )
-          throw new Error('This post already has an active run.');
+          {throw new Error('This post already has an active run.');}
         if (modelSource && !connectedAt(modelSource.launcher, modelSource.epoch))
-          throw new Error(modelSource.launcher.name + ' reconnected. Choose the run model again.');
+          {throw new Error(modelSource.launcher.name + ' reconnected. Choose the run model again.');}
         this.checkSteps(steps);
-        const id = randomUUID(),
-          now = Date.now();
+        const id = randomUUID();
+          const now = Date.now();
         this.db
           .query(
             `INSERT INTO board_runs(id,forum,request,input,actor,task,channel,boundary,objective,repository,revision,version,slots,started,deadline,phase,activity)
@@ -476,7 +476,7 @@ export class SwarmRuns {
           this.board.operations().draining ||
           !this.settingsMatch(r)
         )
-          throw denied();
+          {throw denied();}
         this.reviews.addArea(this.get(id)!, path, focus, request);
       })
       .immediate();
@@ -506,7 +506,7 @@ export class SwarmRuns {
         >('SELECT run,actor,tasks FROM board_run_additions WHERE forum=? AND request=?')
         .get(this.forum, request);
       if (previous && !matchesFields(previous, { run: id, actor: member, tasks: input }))
-        throw new Error('This interaction already added different work.');
+        {throw new Error('This interaction already added different work.');}
       return !!previous;
     };
     if (replay()) return;
@@ -516,18 +516,18 @@ export class SwarmRuns {
       .transaction(() => {
         this.assertWritable();
         if (replay()) return;
-        const current = this.get(id),
-          offset = this.work(id).length;
+        const current = this.get(id);
+          const offset = this.work(id).length;
         if (current?.phase !== 'active' || current.deadline <= Date.now())
-          throw new Error('The run is no longer accepting work.');
+          {throw new Error('The run is no longer accepting work.');}
         if (
           !this.settingsMatch(current) ||
           !this.board.boundTask(current.task, current.channel, current.boundary)
         )
-          throw denied();
+          {throw denied();}
         const reserved = this.planner.reserved(id, current.slots);
         if (offset + steps.length + reserved > 50)
-          throw new Error('A run supports up to 50 tasks including space for its planner.');
+          {throw new Error('A run supports up to 50 tasks including space for its planner.');}
         this.checkSteps(steps);
         this.appendWork(id, steps, offset);
         this.db
@@ -558,7 +558,7 @@ export class SwarmRuns {
         step.outcome ||
         taskEnded(task.state))
     )
-      throw denied();
+      {throw denied();}
     return task;
   }
   async invite(member: string, channel: string, run: string, task: string, agent: string, request: string) {
@@ -567,10 +567,10 @@ export class SwarmRuns {
     await this.taskTarget(member, channel, run, row.position);
     if (this.model(this.get(run))) throw new Error('Model selection applies to managed workers, not to an enrolled external agent.');
     if (this.budgets.limits(run))
-      throw new Error('Enrolled external workers cannot report usage against a run budget.');
+      {throw new Error('Enrolled external workers cannot report usage against a run budget.');}
     if (this.reviews.active(run)) throw new Error('Review assigns independent read-only workers.');
     if (row.position === 0 && this.planner.plan(run))
-      throw new Error('The run assigns its own planner. Invite workers to the generated tasks.');
+      {throw new Error('The run assigns its own planner. Invite workers to the generated tasks.');}
     return this.db.transaction(() => this.participation.offer(run, task, agent, member, request)).immediate();
   }
   async openGuidance(member: string, channel: string, id: string, position: number) {
@@ -610,7 +610,7 @@ export class SwarmRuns {
   ) {
     const body = text.trim();
     if (!interaction || !body || body.length > 1500 || !Number.isSafeInteger(after) || after < 0)
-      throw new Error('Supply guidance of 1–1500 characters.');
+      {throw new Error('Supply guidance of 1–1500 characters.');}
     const task = await this.taskTarget(member, channel, id, position, true);
     const actor = 'discord:' + member;
     const digest = Bun.SHA256.hash(body, 'hex');
@@ -625,7 +625,7 @@ export class SwarmRuns {
           .get(this.forum, interaction);
         if (existing) {
           if (!matchesFields(existing, { run: id, task: task.id, actor, tip: after, digest }))
-            throw new Error('This interaction already submitted different guidance.');
+            {throw new Error('This interaction already submitted different guidance.');}
           const committed = this.acceptedGuidance(id, task.id).find((row) => row.request === existing.request);
           if (committed) return { seq: committed.seq } as const;
           return { request: existing.request } as const;
@@ -637,7 +637,7 @@ export class SwarmRuns {
           live.deadline <= Date.now() ||
           taskEnded(task.state)
         )
-          throw denied();
+          {throw denied();}
         const key = randomUUID();
         this.db
           .query(
@@ -701,7 +701,7 @@ export class SwarmRuns {
       binding.parentThreadId ||
       !this.bridge.eligible(binding)
     )
-      throw denied();
+      {throw denied();}
     if (
       live &&
       (run.phase !== 'active' ||
@@ -712,7 +712,7 @@ export class SwarmRuns {
         row.stop ||
         !holdsLeaseAtEpoch(task, 'swarm:' + target.worker, row.epoch))
     )
-      throw new Error('This worker turn is no longer active. Refresh the run panel.');
+      {throw new Error('This worker turn is no longer active. Refresh the run panel.');}
     return { binding, post: row.post, boundary: row.boundary };
   }
   openSteer(member: string, channel: string, run: string, selection: string) {
@@ -733,23 +733,23 @@ export class SwarmRuns {
   ) {
     const body = text.trim();
     if (!interaction || !body || body.length > 2000)
-      throw new Error('Supply a steering instruction of 1–2000 characters.');
+      {throw new Error('Supply a steering instruction of 1–2000 characters.');}
     const target = await this.steerScope(member, channel, token, access);
     this.currentSteerTarget(member, target, false);
-    const id = 'run-steer-' + token,
-      digest = Bun.SHA256.hash(body, 'hex');
+    const id = 'run-steer-' + token;
+      const digest = Bun.SHA256.hash(body, 'hex');
     const prior = this.history.prior(id, target, member, digest);
     if (prior) return prior;
     this.currentSteerTarget(member, target, true);
-    const launcher = this.providers.of(target.thread),
-      epoch = launcher.epoch;
+    const launcher = this.providers.of(target.thread);
+      const epoch = launcher.epoch;
     const page = await launcher.turns(target.thread, null);
     if (page.data[0]?.id !== target.turn || page.data[0].status !== 'inProgress')
-      throw new Error('This worker turn is no longer active. Refresh the run panel.');
+      {throw new Error('This worker turn is no longer active. Refresh the run panel.');}
     if (!(await this.workerEligible(target.worker))) throw denied();
     await this.steerScope(member, channel, token, access);
     if (this.closed || !connectedAt(launcher, epoch))
-      throw new Error('The worker connection changed. Open the run panel again.');
+      {throw new Error('The worker connection changed. Open the run panel again.');}
     const reservation = this.history.reserve(id, interaction, member, digest, target, () =>
       this.currentSteerTarget(member, target, true)
     );
@@ -768,7 +768,7 @@ export class SwarmRuns {
 
   private acceptedGuidance(run: string, task: string) {
     // Read the writer's accepted receipt. This also works after a crash between the native commit and the modal response.
-    const sources = [guidanceReceipts('board_requests')], params = [run, task];
+    const sources = [guidanceReceipts('board_requests')]; const params = [run, task];
     const writer = this.board.writerHandoff();
     if (writer?.state === 'native') {
       sources.push(guidanceReceipts('board_managed_requests') + ' AND r.ticket=?3 AND r.response IS NOT NULL');
@@ -803,7 +803,7 @@ export class SwarmRuns {
         .query('SELECT 1 FROM board_run_tasks WHERE run=? AND task=? AND channel=? AND boundary=? AND outcome IS NULL')
         .get(owner.id, task.id, task.channel, task.recordAfter ?? null)
     )
-      throw new Error('This task belongs to a run or its launch control is stale.');
+      {throw new Error('This task belongs to a run or its launch control is stale.');}
     if (
       task.review &&
       !this.db
@@ -813,7 +813,7 @@ export class SwarmRuns {
         )
         .get(owner.id, task.id, task.review.hash, task.review.entry, task.review.revision)
     )
-      throw new Error('The pending review belongs to a different run.');
+      {throw new Error('The pending review belongs to a different run.');}
     return owner.deadline;
   }
   attach(run: string | undefined, worker: string) {
@@ -838,12 +838,12 @@ export class SwarmRuns {
     const exhausted = this.budgets.reached(r.id);
     if (exhausted) return exhausted;
     if (r.phase !== 'active' || r.deadline <= Date.now() || !this.board.boundTask(r.task, r.channel, r.boundary))
-      return r.reason ?? 'Run ended or its original post is unavailable.';
+      {return r.reason ?? 'Run ended or its original post is unavailable.';}
     if (!task) return null;
     if (this.reviews.active(r.id) && this.reviews.gate(r, task) !== 'ready')
-      return 'A Review source or its accepted evidence changed.';
+      {return 'A Review source or its accepted evidence changed.';}
     if (this.planner.prerequisite(r, task) !== 'ready')
-      return 'The generated task lost its original planning prerequisite.';
+      {return 'The generated task lost its original planning prerequisite.';}
     return null;
   }
   async workerAccess(worker: string) {
@@ -871,9 +871,9 @@ export class SwarmRuns {
         FROM board_workers w JOIN board_run_workers l ON l.worker=w.id
         LEFT JOIN board_worker_reviews v ON v.reviewer=w.id WHERE l.run=? AND w.task=? ORDER BY w.rowid DESC
       `).all(r.id, t.id);
-      const readings: ReturnType<RunBudgets['visible']>[] = [];
-      let tokens = 0, measured = 0, first = Infinity, last = 0;
-      const sessions: (Omit<VisibleSession, 'steer'> & { target?: RunSteerTarget })[] = [];
+      const readings: Array<ReturnType<RunBudgets['visible']>> = [];
+      let tokens = 0; let measured = 0; let first = Infinity; let last = 0;
+      const sessions: Array<Omit<VisibleSession, 'steer'> & { target?: RunSteerTarget }> = [];
       for (const job of jobs) {
         const { thread, turn } = job;
         if (!thread) continue;
@@ -1028,12 +1028,12 @@ export class SwarmRuns {
           .get(this.forum)!.n;
         const audit = this.history.nextPublication();
         if (audit !== null && (next === null || audit < next) && !this.closed)
-          this.timer = setTimeout(() => this.wake(), Math.max(20, Math.min(5000, audit - Date.now())));
+          {this.timer = setTimeout(() => this.wake(), Math.max(20, Math.min(5000, audit - Date.now())));}
         else if (next !== null && !this.closed)
-          this.timer = setTimeout(
+          {this.timer = setTimeout(
             () => this.wake(),
             next > Date.now() ? Math.min(5000, Math.max(1, next - Date.now())) : 1000
-          );
+          );}
       });
   }
   private acceptedPatch(run: string, task: Task): boolean {
@@ -1083,7 +1083,7 @@ export class SwarmRuns {
       r.version !== swarmLaunchVersion(config) ||
       !(await this.canPublish(r.id, r.channel))
     )
-      return this.halt(r, 'failed', 'Run launch permission, post or repository settings changed.');
+      {return this.halt(r, 'failed', 'Run launch permission, post or repository settings changed.');}
     const review = this.reviews.active(r.id);
     if (review && this.db.query('SELECT 1 FROM board_pipeline_steps WHERE run=? AND task IS NULL').get(r.id)) {
       if (this.board.operations().draining) return;
@@ -1099,11 +1099,11 @@ export class SwarmRuns {
           !this.settingsMatch(r) ||
           taskEnded(root.state)
         )
-          throw new InvalidReview('Review publication lost its original run or post.');
+          {throw new InvalidReview('Review publication lost its original run or post.');}
       };
       const authorize = async () => {
         if (!(await this.canPublish(r.id, r.channel)))
-          throw new InvalidReview('Review publication lost its original audience.');
+          {throw new InvalidReview('Review publication lost its original audience.');}
         check();
       };
       try {
@@ -1127,24 +1127,24 @@ export class SwarmRuns {
       if (this.closed || this.get(r.id)?.phase !== 'active') return;
       if (step.outcome) continue;
       if (!(await this.board.postAccess(r.actor, step.channel, 'write')))
-        return this.halt(r, 'failed', 'The launcher lost access to a planned task.');
+        {return this.halt(r, 'failed', 'The launcher lost access to a planned task.');}
       const t = this.board.boundTask(step.task, step.channel, step.boundary);
       if (!t) return this.halt(r, 'failed', 'A planned task lost its original post.');
       const prerequisite = review ? this.reviews.gate(r, t) : this.planner.prerequisite(r, t);
       if (prerequisite === 'lost')
-        return this.halt(
+        {return this.halt(
           r,
           'failed',
           review
             ? 'A review area or its independent evidence is unavailable.'
             : 'A generated task lost its accepted planner result or original prerequisite.'
-        );
+        );}
       if (prerequisite === 'waiting') continue;
       let outcome: StepOutcome | null = null;
       if (taskEnded(t.state)) {
         const planner = step.position === 0 && !!automatic;
         if (planner && !this.planner.completed(r, t))
-          return this.halt(r, 'failed', t.reason ?? 'The original planner did not complete an accepted work plan.');
+          {return this.halt(r, 'failed', t.reason ?? 'The original planner did not complete an accepted work plan.');}
         const completed = review ? this.reviews.completed(r, t) : planner || this.acceptedPatch(r.id, t);
         outcome = completed ? 'completed' : 'failed';
       } else if (t.state === 'waiting' && t.needs.some(need =>
@@ -1159,7 +1159,7 @@ export class SwarmRuns {
         t.state === 'waiting' &&
         t.needs.some((need) => ['blocked', 'failed', 'canceled'].includes(this.board.scopedTask(need).state))
       )
-        blocked = true;
+        {blocked = true;}
       if (t.state === 'blocked' || t.assignee) {
         blocked = true;
         continue;
@@ -1182,7 +1182,7 @@ export class SwarmRuns {
     const count = this.count(r.id);
     if (!count && steps.every(step => step.outcome)) {
       if (steps.some(step => step.outcome === 'failed'))
-        this.transition(r.id, 'finish', 'failed', 'Open the failed task in View run to see its outcome.');
+        {this.transition(r.id, 'finish', 'failed', 'Open the failed task in View run to see its outcome.');}
       else this.transition(r.id, 'finish', 'completed', null);
       return;
     }

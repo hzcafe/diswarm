@@ -33,7 +33,7 @@ async function applyDownloadedPatch(seed: string, evaluator: string, base: strin
 
 async function checkWorkerModels(
   codex: CodexPort,
-  workers: { id: string; thread: string; turn: string }[],
+  workers: Array<{ id: string; thread: string; turn: string }>,
   choice: WorkerModel
 ) {
   const receipts = [];
@@ -100,8 +100,8 @@ export async function verifyGeneratedPlan(
     JSON.parse(plan.document),
     steps.map(({ title, brief }) => ({ title, brief }))
   );
-  const s = steps[0]!,
-    child = await board.readTask(s.task);
+  const s = steps[0]!;
+    const child = await board.readTask(s.task);
   assert.deepEqual(child.needs, [task.id]);
   assert.equal(child.state, 'completed');
   const patch = child.reviewedPatch!;
@@ -111,7 +111,7 @@ export async function verifyGeneratedPlan(
   const message = store.db
     .query<
       { message: string },
-      (number | string)[]
+      Array<number | string>
     >('SELECT message FROM board_managed_replies WHERE id=? AND entry=? AND delivered=1')
     .get(s.task, patch.entry)!.message;
   const uploaded: UploadedFile[] = JSON.parse(store.getMeta('attachments:' + s.post + ':' + message)!);
@@ -180,12 +180,12 @@ export async function verifyGeneratedPlan(
 if (import.meta.main) {
   const [directory, executable] = process.argv.slice(2);
   assert(directory && executable, 'Supply the planning pilot directory and a release executable.');
-  const input = resolve(directory),
-    saved = JSON.parse(await readFile(join(input, 'result.json'), 'utf8')) as Awaited<
+  const input = resolve(directory);
+    const saved = JSON.parse(await readFile(join(input, 'result.json'), 'utf8')) as Awaited<
       ReturnType<typeof verifyGeneratedPlan>
     > & { recoveredPlannedPost: string };
-  const config = await readConfig(),
-    forum = await PilotForum.connect(config.guildId, config.boardForumId);
+  const config = await readConfig();
+    const forum = await PilotForum.connect(config.guildId, config.boardForumId);
   const isolation = observeProduction(config.stateDir);
   const scratch = await mkdtemp(join(tmpdir(), 'dx-plan-replay-'));
   const original = new Database(registryPath(input), { readonly: true });

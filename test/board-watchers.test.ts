@@ -9,7 +9,7 @@ import { managedGeneration } from '../src/board-watchers.js';
 
 test('a displayed actor can identify a managed watcher only under its canonical principal', () => {
   const generation = '12345678-1234-1234-1234-123456789abc';
-  const actor = 'watcher:' + generation, principal = boardPrincipal(actor);
+  const actor = 'watcher:' + generation; const principal = boardPrincipal(actor);
   expect(managedGeneration(principal)).toBe(generation);
   expect(decodeBoardActor(principal + '=')).toBe(actor);
   expect(managedGeneration(principal + '=')).toBeUndefined();
@@ -23,13 +23,13 @@ const wait = async <T>(read: () => Promise<T>, done: (v: T) => boolean, ms = 10_
     await Bun.sleep(60);
     last = await read();
   }
-  if (!done(last)) throw Error('Watcher timeout: ' + JSON.stringify(last));
+  if (!done(last)) throw new Error('Watcher timeout: ' + JSON.stringify(last));
   return last;
 };
 async function setup() {
-  const f = fixture(undefined, { boardSpaces: true, boardOperatorUserIds: [alice] }),
-    owner = { member: alice },
-    lane = 'work/review';
+  const f = fixture(undefined, { boardSpaces: true, boardOperatorUserIds: [alice] });
+    const owner = { member: alice };
+    const lane = 'work/review';
   const spaces = () => f.board.spaces!;
   const { name } = await spaces().create(owner, 'Automation');
   await spaces().channel(owner, name, lane, true, 'create-lane');
@@ -40,12 +40,12 @@ async function setup() {
   const client = await openBoardConnection(f.dir, name, lane, key);
   const get = async (path: string) => {
     const r = await fetch(client.url + path, { headers: { authorization: 'Bearer ' + client.token } });
-    if (!r.ok) throw Error('Read ' + r.status);
+    if (!r.ok) throw new Error('Read ' + r.status);
     return r.json();
   };
   const install = async (id: string, label = '', event = 'message.posted') => {
-    const spec = { id, label, event, reply: id + ' acknowledged' },
-      draft = await cli('preview-watcher', name, lane, JSON.stringify(spec));
+    const spec = { id, label, event, reply: id + ' acknowledged' };
+      const draft = await cli('preview-watcher', name, lane, JSON.stringify(spec));
     const args = [
       'install-watcher',
       name,
@@ -83,14 +83,14 @@ test('two managed watchers autonomously bound each other’s replies and their o
   const x = await setup();
   try {
     const { f, name, lane, install, inspect, cli, get } = x;
-    const a = (await install('alpha')).result,
-      b = (await install('beta')).result;
+    const a = (await install('alpha')).result;
+      const b = (await install('beta')).result;
     const root = await cli('post', name, lane, 'Original', '--request-id', 'root');
     for (const w of [a, b])
-      await wait(
+      {await wait(
         () => inspect(w.generation),
         (s) => s.effects.some((e: any) => e.state === 'cycle' && e.acked)
-      );
+      );}
     const messages = (await get('/messages?channel=' + lane)).messages;
     expect(messages).toHaveLength(5);
     expect(messages.filter((m: any) => m.re === root.id)).toHaveLength(4);
@@ -175,8 +175,8 @@ test('native grant withdrawal stops queued work, closes registration, and stale 
   const x = await setup();
   const { spaces, owner, name, lane, install, cli, f, inspect } = x;
   try {
-    const a = await install('review', 'stage=ready'),
-      gen = a.result.generation;
+    const a = await install('review', 'stage=ready');
+      const gen = a.result.generation;
     await spaces().revoke(owner, name, a.result.grant, 'withdraw');
     const stopped = await wait(
       () => inspect(gen),
@@ -184,8 +184,8 @@ test('native grant withdrawal stops queued work, closes registration, and stale 
     );
     expect(stopped.detail).toContain('withdrawn');
     expect((await cli(...a.args)).state).toBe('stopped');
-    const spec = JSON.stringify(a.spec),
-      p = await cli('preview-watcher', name, lane, spec);
+    const spec = JSON.stringify(a.spec);
+      const p = await cli('preview-watcher', name, lane, spec);
     await expect(cli('install-watcher', name, lane, '-', spec, '--request-id', 'stale')).rejects.toThrow('changed');
     const b = await cli('install-watcher', name, lane, p.expected, spec, '--request-id', 'new-generation');
     expect(b.generation).not.toBe(gen);
@@ -288,7 +288,7 @@ test('edits and label removals follow native tail semantics and a policy denial 
       body: JSON.stringify(body)
     });
     const value = await response.json();
-    if (!response.ok) throw Error(JSON.stringify(value));
+    if (!response.ok) throw new Error(JSON.stringify(value));
     return value;
   };
   try {

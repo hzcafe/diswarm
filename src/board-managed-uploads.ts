@@ -49,7 +49,7 @@ function validateUpload(file: UploadFile, limits: ArtifactConfig) {
     size > Math.min(limits.maxFileBytes, limits.maxTotalBytes) ||
     sha256Hex(data) !== hash
   )
-    throw new Error('The evidence exceeds the native upload limit or has invalid metadata.');
+    {throw new Error('The evidence exceeds the native upload limit or has invalid metadata.');}
 }
 
 type ReplyBinding = { channel: string | null; boundary?: string; scope?: TaskScope; observation?: string };
@@ -80,11 +80,11 @@ export async function openManagedUploads(
       !nativeFileName(f.name) ||
       sha256Hex(f.bytes) !== f.hash
     )
-      throw new Error('The pending Discord upload changed.');
+      {throw new Error('The pending Discord upload changed.');}
     if (!complete(f.native)) {
       const r = await upload(f.actor, f.name, f.bytes, f.native);
       if (!r.ok || uploadReceipt.safeParse(await r.json()).data?.attachment.id !== f.native)
-        throw new Error('Could not confirm the reserved Discord upload (HTTP ' + r.status + ').');
+        {throw new Error('Could not confirm the reserved Discord upload (HTTP ' + r.status + ').');}
     }
     const saved = await read(f.actor, f.native, { name: f.name, hash: f.hash, size: f.bytes.length },
       'The native file differs from the observed Discord attachment.');
@@ -96,16 +96,16 @@ export async function openManagedUploads(
   async function stageObserved(actor: string, file: UploadFile, source: Source) {
     const { name, hash, kind, size, discordId } = file;
     if (!discordId || !/^\d{1,20}$/.test(discordId) || !source.attachmentIds?.includes(discordId))
-      throw new Error('The file is outside the observed Discord attachment list.');
+      {throw new Error('The file is outside the observed Discord attachment list.');}
     const origin = { actor, channel: source.channel, message: source.message, discord_id: discordId, name, hash };
     const id = reservedId(origin);
     if (!complete(id))
-      store.db
+      {store.db
         .query(
           `INSERT INTO board_pending_discord_upload
       (forum,ticket,actor,channel,message,discord_id,native,name,hash,bytes) VALUES(?,?,?,?,?,?,?,?,?,?)`
         )
-        .run(forum, ticket, actor, source.channel, source.message, discordId, id, name, hash, file.data);
+        .run(forum, ticket, actor, source.channel, source.message, discordId, id, name, hash, file.data);}
     const type = await finish({ ...origin, native: id, bytes: file.data });
     return { native: id, type, artifact: { name, hash, kind, size, discordId } };
   }
@@ -136,16 +136,16 @@ export async function openManagedUploads(
     }
     if (!id) {
       if (!row)
-        store.db.query('INSERT INTO board_managed_uploads(forum,ticket,actor,name,hash) VALUES(?,?,?,?,?)').run(...key);
+        {store.db.query('INSERT INTO board_managed_uploads(forum,ticket,actor,name,hash) VALUES(?,?,?,?,?)').run(...key);}
       const uploaded = await upload(actor, name, data);
       if (!uploaded.ok) throw new Error('Native evidence upload returned HTTP ' + uploaded.status);
       id = uploadReceipt.parse(await uploaded.json()).attachment.id;
     }
     const saved = await read(actor, id, file, 'The native attachment differs from the supplied evidence.');
     if (row?.native !== id)
-      store.db
+      {store.db
         .query('UPDATE board_managed_uploads SET native=? WHERE forum=? AND ticket=? AND actor=? AND name=? AND hash=?')
-        .run(id, ...key);
+        .run(id, ...key);}
     return { native: id, artifact: { name, hash, kind, size }, type: saved.type };
   }
   // Freeze the selected file before the upload service can accept it and lose the acknowledgement.
@@ -162,7 +162,7 @@ export async function openManagedUploads(
     const audience = JSON.stringify(binding);
     if (prior) {
       if (prior.digest !== digest || prior.binding !== audience)
-        throw new Error('The original evidence request or audience has changed.');
+        {throw new Error('The original evidence request or audience has changed.');}
       const expected = frozenArtifacts.parse(JSON.parse(prior.files));
       const saved = expected.map((a) => ({ ...a, data: store.artifactBlob(a.hash) }));
       if (saved.every((f): f is UploadFile => f.data !== undefined)) return saved;
@@ -173,12 +173,12 @@ export async function openManagedUploads(
           files.map(({ data, ...f }) => f)
         )
       )
-        throw new Error('The original evidence bytes are unavailable.');
+        {throw new Error('The original evidence bytes are unavailable.');}
       return files;
     }
     const files = await loadFiles();
     if (files.length)
-      store.db
+      {store.db
         .transaction(() => {
           const metadata = files.map(({ data, ...f }) => f);
           for (const f of files) {
@@ -192,7 +192,7 @@ export async function openManagedUploads(
             )
             .run(...key, digest, audience, JSON.stringify(metadata));
         })
-        .immediate();
+        .immediate();}
     return files;
   }
   const f = store.db

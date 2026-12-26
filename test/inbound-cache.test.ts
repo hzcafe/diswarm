@@ -7,7 +7,7 @@ import { InboundMediaCache, MediaCacheFull } from '../src/inbound-cache.js';
 import { Store } from '../src/store.js';
 
 const gif = { extension: 'gif', mimeType: 'image/gif' };
-const cleanup: (() => Promise<void> | void)[] = [];
+const cleanup: Array<() => Promise<void> | void> = [];
 afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
 async function fixture(overrides: Partial<InboundConfig> = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'discordex-input-cache-'));

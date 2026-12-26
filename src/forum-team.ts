@@ -6,19 +6,19 @@ const invalid = 'Name distinct worker and reviewer bots, separate from the membe
 function list(text:string) {
   return text.trim().split(/\s+/).map(value=>{
     const id = mention.exec(value)?.[1] ?? value;
-    if (!/^[1-9]\d{16,19}$/.test(id)) throw Error(invalid);
+    if (!/^[1-9]\d{16,19}$/.test(id)) throw new Error(invalid);
     return id;
   });
 }
 
-export function parseTeam(text:string | undefined, reserved:(string | undefined)[]) {
+export function parseTeam(text:string | undefined, reserved:Array<string | undefined>) {
   if (text===undefined) return undefined;
   const [work,review,...extra] = text.split(/\s+reviewers\s+/);
-  if (!work || extra.length) throw Error(invalid);
+  if (!work || extra.length) throw new Error(invalid);
   const workers = list(work);
   const reviewers = review===undefined ? [] : list(review);
   const all = [...workers,...reviewers];
-  if (new Set(all).size!==all.length || all.some(id=>reserved.includes(id))) throw Error(invalid);
+  if (new Set(all).size!==all.length || all.some(id=>reserved.includes(id))) throw new Error(invalid);
   return {workers,reviewers};
 }
 
@@ -36,9 +36,9 @@ export function workerHint(team?:Team) {
   return names.length<=500 ? 'Eligible workers · '+names : 'Choose a worker listed on the release.';
 }
 
-export function releasedTeam(line:string | undefined,reserved:(string | undefined)[]) {
+export function releasedTeam(line:string | undefined,reserved:Array<string | undefined>) {
   const team = parseTeam(line?.slice('\n-# Worker bots · '.length).replace('\n-# Reviewer bots · ',' reviewers '),reserved);
-  if (line!==undefined && teamLine(team)!==line) throw Error(invalid);
+  if (line!==undefined && teamLine(team)!==line) throw new Error(invalid);
   return team;
 }
 
@@ -50,10 +50,10 @@ export function canWork(team:Team | undefined, actor:string, reviewer?:string) {
   return !team || (team.workers.includes(actor) && (!reviewer || team.reviewers.includes(reviewer)));
 }
 
-export function checkTeam(team:Team | undefined, steps:{for?:string}[], code:boolean) {
+export function checkTeam(team:Team | undefined, steps:Array<{for?:string}>, code:boolean) {
   if (!team) return;
-  if (code && !team.reviewers.length) throw Error('Name at least one reviewer bot for code.');
-  if (steps.some(step=>!canAssign(team,step.for))) throw Error('Assign tasks to workers on this plan.');
+  if (code && !team.reviewers.length) throw new Error('Name at least one reviewer bot for code.');
+  if (steps.some(step=>!canAssign(team,step.for))) throw new Error('Assign tasks to workers on this plan.');
 }
 
 type Actor = { actor:string; bot?:boolean };

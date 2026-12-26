@@ -28,7 +28,7 @@ export class StaleChannelLayout extends Error {
 function groupName(value: string) {
   const name = value.trim().normalize('NFC');
   if (!name || name.length > 80 || /[\u0000-\u001f\u007f]/.test(value))
-    throw Error('Use a group name of 1–80 characters without control characters.');
+    {throw new Error('Use a group name of 1–80 characters without control characters.');}
   return name;
 }
 
@@ -40,14 +40,14 @@ function ungrouped(prefs: Preferences, visible: Set<string>) {
   const grouped = new Set(prefs.groups.flatMap(group => group.channels));
   const ranks = new Map(prefs.ranks);
   return [...visible].filter(path => !grouped.has(path)).sort((a, b) => {
-    const first = ranks.get(a) ?? a, second = ranks.get(b) ?? b;
+    const first = ranks.get(a) ?? a; const second = ranks.get(b) ?? b;
     return first === second ? 0 : first < second ? -1 : 1;
   });
 }
 
 function swap<T>(values: T[], first: T, second: T) {
-  const a = values.indexOf(first),
-    b = values.indexOf(second);
+  const a = values.indexOf(first);
+    const b = values.indexOf(second);
   values[a] = second;
   values[b] = first;
 }
@@ -55,13 +55,13 @@ function swap<T>(values: T[], first: T, second: T) {
 function apply(prefs: Preferences, visible: Set<string>, change: LayoutChange) {
   if (change.action === 'archive-filter') { prefs.hideArchived=change.hide; return; }
   if (change.action === 'create') {
-    if (prefs.groups.length >= 50) throw Error('A personal layout can have up to 50 groups.');
+    if (prefs.groups.length >= 50) throw new Error('A personal layout can have up to 50 groups.');
     prefs.groups.push({ id: randomUUID(), name: groupName(change.name), collapsed: false, channels: [] });
     return;
   }
   if ('group' in change) {
-    const index = prefs.groups.findIndex((group) => group.id === change.group),
-      group = prefs.groups[index];
+    const index = prefs.groups.findIndex((group) => group.id === change.group);
+      const group = prefs.groups[index];
     if (!group) throw new StaleChannelLayout();
     switch (change.action) {
       case 'rename':
@@ -82,14 +82,14 @@ function apply(prefs: Preferences, visible: Set<string>, change: LayoutChange) {
     return;
   }
   const path = change.path;
-  if (!visible.has(path)) throw Error('This Board or channel is unavailable.');
+  if (!visible.has(path)) throw new Error('This Board or channel is unavailable.');
   const current = prefs.groups.find((group) => group.channels.includes(path));
   if (change.action === 'assign') {
     const target = prefs.groups.find((group) => group.id === change.destination);
-    if (change.destination !== null && !target) throw Error('Reopen the destination group.');
+    if (change.destination !== null && !target) throw new Error('Reopen the destination group.');
     if (current === target) return;
     if (target && !current && prefs.groups.reduce((total, group) => total + group.channels.length, 0) >= 1000)
-      throw Error('A personal layout can group up to 1,000 channels.');
+      {throw new Error('A personal layout can group up to 1,000 channels.');}
     if (current) current.channels.splice(current.channels.indexOf(path), 1);
     target?.channels.push(path);
     return;
@@ -101,14 +101,14 @@ function apply(prefs: Preferences, visible: Set<string>, change: LayoutChange) {
     swap(current.channels, path, neighbor);
   } else {
     // Swap only these two native sort positions, even if they live thousands of channels into the list.
-    const ranks = new Map(prefs.ranks),
-      a = ranks.get(path) ?? path,
-      b = ranks.get(neighbor) ?? neighbor;
+    const ranks = new Map(prefs.ranks);
+      const a = ranks.get(path) ?? path;
+      const b = ranks.get(neighbor) ?? neighbor;
     if (path === b) ranks.delete(path);
     else ranks.set(path, b);
     if (neighbor === a) ranks.delete(neighbor);
     else ranks.set(neighbor, a);
-    if (ranks.size > 1000) throw Error('A personal layout can customize up to 1,000 ungrouped channel positions.');
+    if (ranks.size > 1000) throw new Error('A personal layout can customize up to 1,000 ungrouped channel positions.');
     prefs.ranks = [...ranks];
   }
 }

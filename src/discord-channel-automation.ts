@@ -49,7 +49,7 @@ export const channelAutomations = [
       const { spec, expected, request } = panelValue(panel.watchPreview, 'Reopen the watcher preview.');
       generation = (await spaces.installWatcher(...channel, spec, expected, request)).generation;
     }
-    if (!generation) throw Error('Reopen the watcher.');
+    if (!generation) throw new Error('Reopen the watcher.');
     let notice = '';
     if (action === 'apply-stop-watcher') await spaces.stopWatcher(...channel, generation);
     if (action === 'apply-wake-watcher') {
@@ -61,19 +61,19 @@ export const channelAutomations = [
     const token = save({ watcher: generation, next: w.next ?? undefined });
     const goBack = button('Back', 'inspect-watcher', token);
     if (action === 'submit-wake-watcher') {
-      const delay = value('delay'), text = value('body');
+      const delay = value('delay'); const text = value('body');
       const [, , path] = channel;
       const preview = scheduleDraft(text, delay, '', '', 'board');
-      if (!/^\d+(?:\.\d+)?[smhd]$/.test(delay)) throw Error('Use a relative delay such as 30m.');
+      if (!/^\d+(?:\.\d+)?[smhd]$/.test(delay)) throw new Error('Use a relative delay such as 30m.');
       const confirm = save({ watcher: generation, reminder: { delay, text, request: 'wake:' + request } });
       return show('Confirm reminder for `' + w.spec.id + '`', [row(button('Schedule reminder', 'apply-wake-watcher', confirm), goBack)], [
         embed('Board-only post in ' + compact(path, 180), compact(escapeMarkdown(preview.text), 3500)),
         embed('When', delay + ' after confirmation. The watcher can respond to its own scheduled post.')
       ]);
     }
-    if (action === 'stop-watcher') return show('Stop `' + w.spec.id + '` and withdraw its channel grant?', [
+    if (action === 'stop-watcher') {return show('Stop `' + w.spec.id + '` and withdraw its channel grant?', [
       row(button('Confirm stop', 'apply-stop-watcher', token), goBack)
-    ]);
+    ]);}
     const buttons = row(...buttonsFor(token,
       ['Schedule a reminder', 'wake-watcher', !rights.archived && w.state === 'active' && w.spec.event === 'message.posted'],
       ['Refresh', 'inspect-watcher']), button('Watchers', 'watchers', nav),
@@ -137,7 +137,7 @@ export const channelAutomations = [
       [{ description: current.rules.map(r => compact(describeRule(r), 230)).join('\n') || 'No posting rules in this channel.' }]);
   }),
   ...on(['submit-schedule'], async ({ spaces, channel, rights, panel, value, save, show }) => {
-    if (!rights.can.includes('post')) throw Error('Posting permission is required.');
+    if (!rights.can.includes('post')) throw new Error('Posting permission is required.');
     if (panel.message) await spaces.message(...channel, panel.message);
     const [reader] = channel;
     const draft = scheduleDraft(
@@ -160,13 +160,13 @@ export const channelAutomations = [
     }
     if (action === 'apply-cancel-schedule') await spaces.cancelSchedule(...channel, panelValue(id, 'Reopen the schedule.'));
     const schedule = (await spaces.schedules(...channel, panel.message, true)).find(s => s.id === id);
-    if (!schedule) throw Error('This schedule is unavailable.');
+    if (!schedule) throw new Error('This schedule is unavailable.');
     const token = save({ message: panel.message, scheduleId: schedule.id, ended: panel.ended });
     const [reader] = channel;
     const canCancel = rights.can.includes('manage') || (rights.can.includes('post') && schedule.by.actor === boardPrincipal('discord:' + reader.member));
     const buttons = [button('Schedules', 'schedules', token)];
-    if (schedule.state === 'pending' && canCancel) buttons.unshift(action === 'cancel-schedule'
-      ? button('Confirm cancellation', 'apply-cancel-schedule', token) : button('Cancel schedule', 'cancel-schedule', token));
+    if (schedule.state === 'pending' && canCancel) {buttons.unshift(action === 'cancel-schedule'
+      ? button('Confirm cancellation', 'apply-cancel-schedule', token) : button('Cancel schedule', 'cancel-schedule', token));}
     const until = schedule.until ? ' · until ' + timestamp(schedule.until) : schedule.times ? ' · ' + schedule.times + ' sends' : '';
     const first = schedule.next ? 'Next ' + timestamp(schedule.next) : 'First ' + timestamp(schedule.first);
     const timing = [first, schedule.every ? 'every ' + repeatInterval(schedule.every) + until : 'once', schedule.sent + ' sent'];

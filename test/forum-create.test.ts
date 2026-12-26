@@ -11,9 +11,9 @@ const args = ['Release', 'Prepare a preview', '--request', key, '--for', bob];
 type Fixture = ReturnType<typeof discord>;
 
 async function interrupt(d: Fixture) {
-  const rest = d.api(alice), send = rest.post;
+  const rest = d.api(alice); const send = rest.post;
   rest.post = async (path, options) => {
-    if (path !== Routes.threads(forum)) throw Error('Worker offline');
+    if (path !== Routes.threads(forum)) throw new Error('Worker offline');
     return send(path, options);
   };
   await expect(forumCommand(await ForumAgent.connect(rest, forum, d.now), ['create', ...args])).rejects.toThrow('Worker offline');
@@ -23,13 +23,13 @@ async function interrupt(d: Fixture) {
 test('lost create and activation responses recover a single assigned task across processes and archive', async () => {
   const d = discord();
   const neighbor = d.create('Another creator', '!task', owner);
-  const rest = d.api(alice), send = rest.post;
+  const rest = d.api(alice); const send = rest.post;
   let writes = 0;
-  rest.post = async (...request) => { await send(...request); writes++; throw Error('Lost receipt'); };
+  rest.post = async (...request) => { await send(...request); writes++; throw new Error('Lost receipt'); };
   const run = async () => forumCommand(await ForumAgent.connect(rest, forum, d.now), ['create', ...args]);
   const result = await run() as Awaited<ReturnType<ForumAgent['inspect']>>;
   expect(result).toMatchObject({ title: 'Release', state: 'ready', assignee: bob, owner: alice });
-  const post = result.id, rows = d.posts.get(post)!;
+  const post = result.id; const rows = d.posts.get(post)!;
   expect(rows.messages).toHaveLength(2);
   expect(rows.messages[0]!.content).not.toContain(key);
   expect(rows.messages[1]!.message_reference?.message_id).toBe(post);
@@ -63,7 +63,7 @@ test('a draft left by a crash is neither work nor chat and the same request can 
 
 test('request identity covers the creator, forum, assignment, brief, title, project, ordered dependencies and set of tags', async () => {
   const d = discord();
-  const a = d.create('A', '!task', owner), b = d.create('B', '!task', owner);
+  const a = d.create('A', '!task', owner); const b = d.create('B', '!task', owner);
   const flags = ['--project', 'project', '--needs', a, '--needs', b];
   const run = (...input: string[]) => d.run(alice, 'create', ...input);
   const first = await run(...args, ...flags, '--tag', owner, '--tag', other);
@@ -71,7 +71,7 @@ test('request identity covers the creator, forum, assignment, brief, title, proj
   expect(await run(...args, ...flags, ...tags)).toMatchObject({ id: first.id, state: 'waiting', needs: [a, b] });
   const all = [...args, ...flags, ...tags];
   for (const [old, replacement] of [['Release', 'Changed'], ['Prepare a preview', 'Another brief'], [bob, other], ['project', 'demo'], [other, bob]] as const)
-    await expect(run(...all.map(v => v === old ? replacement : v))).rejects.toThrow('Conflicting');
+    {await expect(run(...all.map(v => v === old ? replacement : v))).rejects.toThrow('Conflicting');}
   await expect(run(...all.map(v => v === a ? b : v === b ? a : v))).rejects.toThrow('Conflicting');
   expect(d.posts.size).toBe(3);
   const otherTask = await d.run(bob, 'create', ...args);
@@ -80,8 +80,8 @@ test('request identity covers the creator, forum, assignment, brief, title, proj
 });
 
 test('duplicate drafts from simultaneous requests never become competing runnable tasks', async () => {
-  const d = discord(), ready = Promise.withResolvers<void>();
-  const rest = d.api(alice), send = rest.post;
+  const d = discord(); const ready = Promise.withResolvers<void>();
+  const rest = d.api(alice); const send = rest.post;
   let writes = 0;
   rest.post = async (path, options) => {
     expect(path).toBe(Routes.threads(forum));
@@ -113,11 +113,11 @@ test.each(['edited', 'archived', 'webhook', 'retitled', 'retagged', 'extra', 'wr
     if (issue === 'extra') d.send(post, owner, 'Changed');
     if (issue === 'wrong bot') root.author.id = bob;
     if (issue === 'missing') messages.length = 0;
-    const rest = d.api(alice), read = rest.get;
-    if (issue === 'incomplete') rest.get = async (path, options) => {
-      if (path === Routes.channelThreads(forum, 'public')) throw Error('Archive unavailable');
+    const rest = d.api(alice); const read = rest.get;
+    if (issue === 'incomplete') {rest.get = async (path, options) => {
+      if (path === Routes.channelThreads(forum, 'public')) throw new Error('Archive unavailable');
       return read(path, options);
-    };
+    };}
     const before = messages.length;
     await expect(forumCommand(await ForumAgent.connect(rest, forum, d.now), ['create', ...args])).rejects.toThrow();
     expect(d.posts.size).toBe(1);
@@ -167,7 +167,7 @@ test('manual adoption cannot replace the draft assignment and an edited activati
 test('a renamed payload during activation invalidates the version and stops pickup', async () => {
   const d = discord();
   const post = await interrupt(d);
-  const rest = d.api(alice), send = rest.post;
+  const rest = d.api(alice); const send = rest.post;
   rest.post = async (...input) => {
     const first = d.posts.get(post)!.messages[0]!;
     first.content = first.content.replace('Prepare a preview', 'Changed');
@@ -183,14 +183,14 @@ test('a failed starter read stops the next batch before writing, with no thread 
   const d = discord();
   const mine = Array.from({ length: 64 }, () => d.create('Earlier work', '!task', alice));
   d.create('Another author', '!task', other);
-  const rest = d.api(alice), get = rest.get;
-  let starts = 0, writes = 0;
-  rest.post = async () => { writes++; throw Error('Unexpected write'); };
+  const rest = d.api(alice); const get = rest.get;
+  let starts = 0; let writes = 0;
+  rest.post = async () => { writes++; throw new Error('Unexpected write'); };
   rest.get = async (path, options) => {
     if (path.includes('/messages')) {
       expect(mine.some(post => path === Routes.channelMessage(post, post))).toBe(true);
       starts++;
-      if (path === Routes.channelMessage(mine[0]!, mine[0]!)) throw Error('Permission lost');
+      if (path === Routes.channelMessage(mine[0]!, mine[0]!)) throw new Error('Permission lost');
     }
     return get(path, options);
   };

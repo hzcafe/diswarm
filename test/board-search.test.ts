@@ -48,7 +48,7 @@ test('current text, stable entries, attachments, actors, UTC dates, exact replie
     expect((await search('schematic')).hits.map((h: any) => h.entry)).toEqual([child]);
     expect((await search(combined)).hits).toEqual([]);
     for (const name of ['inputs', 'approvals', 'bindings'])
-      expect(f.store.db.query('SELECT COUNT(*) AS n FROM ' + name).get()).toEqual({ n: 0 });
+      {expect(f.store.db.query('SELECT COUNT(*) AS n FROM ' + name).get()).toEqual({ n: 0 });}
   } finally {
     await f.close();
   }
@@ -57,13 +57,13 @@ test('current text, stable entries, attachments, actors, UTC dates, exact replie
 test('private pages hide inaccessible posts before limiting results and recheck current changes across restart', async () => {
   const f = fixture();
   try {
-    const visible = f.root('Visible', '81'),
-      secret = f.root('Hidden', '82');
+    const visible = f.root('Visible', '81');
+      const secret = f.root('Hidden', '82');
     const entries = [];
     for (let i = 0; i < 8; i++)
-      entries.push(
+      {entries.push(
         f.post(visible.id, { text: 'verified report ' + i, source: { channel: '81', message: String(101 + i) } })
-      );
+      );}
     for (let i = 0; i < 10; i++) f.post(secret.id, { text: 'verified confidential ' + i });
     f.access(async (_member, channel) => channel !== '82');
     const page = await f.mobile('verified', 'relevance');
@@ -89,8 +89,8 @@ test('private pages hide inaccessible posts before limiting results and recheck 
     f.access(async (_member, id) => id === forum);
     expect((await f.mobile('', '', button)).content).toContain('No matching messages');
     expect((await f.mobile('verified')).components).toHaveLength(0);
-    const permission = Promise.withResolvers<void>(),
-      resume = Promise.withResolvers<void>();
+    const permission = Promise.withResolvers<void>();
+      const resume = Promise.withResolvers<void>();
     f.access(async (_member, channel) => {
       if (channel === '81') {
         permission.resolve();
@@ -155,13 +155,13 @@ test('directory finds visible post titles and distinct participants with the sam
     return kind === 'actor' ? [id === bob ? 'Bob designer' : 'Alice contributor'] : [];
   });
   try {
-    const first = f.root('First brief', '91'),
-      other = f.root('Other brief', '92');
+    const first = f.root('First brief', '91');
+      const other = f.root('Other brief', '92');
     const pair = async (i: number) =>
       f.run('pair', alice, 'twin-reviewer', '--credential-file', join(f.dir, i + '.key'));
-    const a = await pair(1),
-      b = await pair(2),
-      hidden = await pair(3);
+    const a = await pair(1);
+      const b = await pair(2);
+      const hidden = await pair(3);
     for (const id of [a.agent, b.agent]) f.post(first.id, { text: 'Review complete' }, 'agent:' + id);
     f.post(first.id, { text: 'Checked' }, 'discord:' + bob);
     f.post(other.id, { text: 'Private review' }, 'agent:' + hidden.agent);
@@ -213,8 +213,8 @@ test('has:replies ignores a reply recorded under an earlier adoption of the same
 test('relevance orders visible messages by their own matches, whatever a hidden post contains', async () => {
   const f = fixture();
   try {
-    const visible = f.root('Visible', '81'),
-      secret = f.root('Hidden', '82');
+    const visible = f.root('Visible', '81');
+      const secret = f.root('Hidden', '82');
     const filler = Array.from({ length: 60 }, (_, i) => 'padding' + i).join(' ');
     const thrice = f.post(visible.id, { text: 'quartz ' + filler + ' quartz ' + filler + ' quartz' });
     const once = f.post(visible.id, { text: 'quartz' });
@@ -255,8 +255,8 @@ test('reconnect recovers a missed native edit through normal evidence ingestion 
   const source = { message: '113', channel: '96' };
   const seq = f.post(task.id, { text: 'Old draft', source });
   const editedAt = Date.now();
-  let deleted = false,
-    reads = 0;
+  let deleted = false;
+    let reads = 0;
   const rest = {
     get: async () => {
       if (deleted) throw Object.assign(new Error('Unknown Message'), { code: 10008, status: 404 });
@@ -338,8 +338,8 @@ test('an interrupted index rebuild resumes across non-message events and stops a
     const db = f.store.db;
     const insert = db.query("INSERT INTO board_events(forum,root,actor,at,fact) VALUES (?,?,?,0,?)");
     db.transaction(() => {
-      for (let i = 0; i < 600; i++) insert.run(forum, task.id, task.owner,
-        JSON.stringify(i % 100 === 0 ? { type: 'message.replied', text: 'item ' + i } : { type: 'task.ready' }));
+      for (let i = 0; i < 600; i++) {insert.run(forum, task.id, task.owner,
+        JSON.stringify(i % 100 === 0 ? { type: 'message.replied', text: 'item ' + i } : { type: 'task.ready' }));}
     })();
     const checkpoint = () => Number(f.store.getMeta('board-search-v1:' + forum));
     const head = db.query<{ seq: number }, [string]>('SELECT MAX(seq) AS seq FROM board_events WHERE forum=?').get(forum)!.seq;

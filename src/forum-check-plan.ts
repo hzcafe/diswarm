@@ -21,16 +21,16 @@ async function program(file:string, hash:string) {
   const handle=await open(file,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
   try {
     const stat=await handle.stat();
-    if (!stat.isFile() || !stat.size || stat.size>1048576) throw Error('Choose a local check script up to 1 MiB.');
+    if (!stat.isFile() || !stat.size || stat.size>1048576) throw new Error('Choose a local check script up to 1 MiB.');
     const data=await handle.readFile();
-    if (sha256Hex(data)!==hash) throw Error('Check script SHA-256 mismatch.');
+    if (sha256Hex(data)!==hash) throw new Error('Check script SHA-256 mismatch.');
     return data;
   } finally { await handle.close(); }
 }
 
 async function run(cwd:string, commit:string, script:Buffer, signal:AbortSignal) {
   const runtime=Bun.which('bun');
-  if (!runtime) throw Error('Install Bun to run local plan checks.');
+  if (!runtime) throw new Error('Install Bun to run local plan checks.');
   const dir=dirname(cwd);
   const path=join(dir,'check.ts');
   await writeFile(path,script,{flag:'wx',mode:0o600});
@@ -40,24 +40,24 @@ async function run(cwd:string, commit:string, script:Buffer, signal:AbortSignal)
   });
   const code=await child.exited;
   signal.throwIfAborted();
-  if (child.signalCode || code<0 || code>255) throw Error('Local check interrupted.');
+  if (child.signalCode || code<0 || code>255) throw new Error('Local check interrupted.');
   const head=await gitBytes(cwd,['--no-replace-objects','rev-parse','HEAD']);
-  if (head.toString().trim()!==commit) throw Error('The check moved the reviewed commit.');
+  if (head.toString().trim()!==commit) throw new Error('The check moved the reviewed commit.');
   await gitBytes(cwd,['--no-replace-objects','diff-index','--quiet','HEAD','--']);
   return code;
 }
 
 function binding(values:Options) {
   const {join:url,check,sha256,version}=values;
-  if (values['on-report'] ? version!==undefined : !version || !gitCommit.test(version)) throw Error(agentUsage);
+  if (values['on-report'] ? version!==undefined : !version || !gitCommit.test(version)) throw new Error(agentUsage);
   if (!url || !check || !sha256 || !/^[a-f0-9]{64}$/.test(sha256))
-    throw Error(agentUsage);
+    {throw new Error(agentUsage);}
   return {url,check,sha256,version,source:localSource(values)};
 }
 
 function previous(checks:PlanCheck[]|undefined, reviewer:string, hash:string) {
   const prior=checks?.find(c=>c.reviewer===reviewer);
-  if (prior && (prior.status==='unverified' || prior.sha256!==hash)) throw Error('Check the existing reviewer receipt.');
+  if (prior && (prior.status==='unverified' || prior.sha256!==hash)) throw new Error('Check the existing reviewer receipt.');
   return prior;
 }
 
@@ -71,13 +71,13 @@ async function waitForReport(agent:ForumAgent, scope:Scope, input:Check, signal:
   for (;;) {
     const joined=await retryRead(read,'check-plan',signal);
     signal.throwIfAborted();
-    if (!matchesProposal(joined.request,input.source)) throw Error('Check the proposal’s project and base commit.');
+    if (!matchesProposal(joined.request,input.source)) throw new Error('Check the proposal’s project and base commit.');
     if (joined.report) {
       const {combined,message}=joined.report;
-      if (!combined) throw Error('The publisher did not report a combined commit.');
+      if (!combined) throw new Error('The publisher did not report a combined commit.');
       return {version:combined,message};
     }
-    if (!canWaitForReport(reader,joined)) throw Error('Choose an active code plan and an independent reviewer.');
+    if (!canWaitForReport(reader,joined)) throw new Error('Choose an active code plan and an independent reviewer.');
     if (!checked) {
       await verifyLocalBase(input.source);
       await program(input.check,input.sha256);
@@ -101,8 +101,8 @@ type Bound = Check & {scope:Scope; version:string; message?:string};
 
 function boundReport(target:Bound, {request,report}:Awaited<ReturnType<typeof readJoined>>) {
   if (!report || report.combined!==target.version || !matchesProposal(request,target.source))
-    throw Error('Check the original combined report, project, base and commit.');
-  if (target.message && target.message!==report.message) throw Error('The publisher report changed.');
+    {throw new Error('Check the original combined report, project, base and commit.');}
+  if (target.message && target.message!==report.message) throw new Error('The publisher report changed.');
   return report;
 }
 
@@ -114,12 +114,12 @@ async function checkCommit(agent:ForumAgent, target:Bound, signal:AbortSignal) {
     const joined=await readJoined(agent,scope);
     const {result,source:proposal}=joined;
     const report=boundReport(target,joined);
-    if (!reviewers(result.views).has(reviewer)) throw Error('Use an independent approving reviewer for this plan.');
+    if (!reviewers(result.views).has(reviewer)) throw new Error('Use an independent approving reviewer for this plan.');
     const prior=previous(report.checks,reviewer,sha256);
     if (!prior && target.message && (result.stopped || elapsed(result.gate.task,agent.now())))
-      throw Error('The plan stopped or its time limit elapsed.');
+      {throw new Error('The plan stopped or its time limit elapsed.');}
     if (!prior && proposal.messages.some(m=>m.author.id===reviewer && !m.webhook_id && references(m,proposal.thread,report.message)))
-      throw Error('This reviewer already replied to the report. Check that reply before running a check.');
+      {throw new Error('This reviewer already replied to the report. Check that reply before running a check.');}
     signal.throwIfAborted();
     return {result,message:report.message,prior};
   };
@@ -129,16 +129,16 @@ async function checkCommit(agent:ForumAgent, target:Bound, signal:AbortSignal) {
   if (prior) return receipt(prior);
   const current=async()=>{
     const fresh=await inspect();
-    if (fresh.message!==message) throw Error('The publisher report changed.');
+    if (fresh.message!==message) throw new Error('The publisher report changed.');
     return fresh.prior;
   };
   const unanswered=async()=>{
-    if (await current()) throw Error('This reviewer already checked the report.');
+    if (await current()) throw new Error('This reviewer already checked the report.');
   };
   const script=await program(check,sha256);
   const exit=await scratch(async cwd=>{
     const {combined}=await assemble(cwd,result,source);
-    if (combined!==version) throw Error('Combined commit differs from the reported version.');
+    if (combined!==version) throw new Error('Combined commit differs from the reported version.');
     await unanswered();
     const stop=AbortSignal.any([signal,AbortSignal.timeout(300000)]);
     const execute=(active:AbortSignal)=>whileCurrent(active,unanswered,child=>run(cwd,combined,script,child));
@@ -148,6 +148,6 @@ async function checkCommit(agent:ForumAgent, target:Bound, signal:AbortSignal) {
   const sent=await agent.answer(scope.post,message,content,async()=>{await current();});
   const saved=await inspect();
   if (saved.message!==message || saved.prior?.message!==sent.id || saved.prior.exit!==exit)
-    throw Error('Could not verify the check receipt in the proposal.');
+    {throw new Error('Could not verify the check receipt in the proposal.');}
   return receipt(saved.prior);
 }

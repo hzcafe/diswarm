@@ -24,7 +24,7 @@ function scoped(rest: Transport, trial: Trial, site: { forum: string; guild: str
       if (!archive && path !== Routes.guildActiveThreads(site.guild)) return trial.transport.get(path, options);
       const threads = [];
       for await (const thread of forumThreads(rest, site, archive))
-        if (thread.id === trial.post && !!thread.thread_metadata?.archived === archive) threads.push(thread);
+        {if (thread.id === trial.post && !!thread.thread_metadata?.archived === archive) threads.push(thread);}
       return { threads, has_more: false };
     }
   };

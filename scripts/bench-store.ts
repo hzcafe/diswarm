@@ -15,7 +15,7 @@ function medianMicros(repeats: number, read: () => unknown) {
   return samples.toSorted((a, b) => a - b)[3]!;
 }
 
-const unexpected = async () => { throw Error('Unexpected Discord operation'); };
+const unexpected = async () => { throw new Error('Unexpected Discord operation'); };
 
 async function flushMicros(store: Store, rows: number, edits: number, repeats: number) {
   const config = { stateDir: ':memory:', guildId: 'guild', channelId: 'parent', sessionForumId: 'forum', projectRoots: [],
@@ -50,10 +50,10 @@ const store = new Store(':memory:');
 const { db } = store;
 try {
   db.transaction(() => {
-    for (let i = 0; i < 40; i++) store.saveBinding({
+    for (let i = 0; i < 40; i++) {store.saveBinding({
       threadId: 't' + i, channelId: String(i % 12), parentThreadId: i < 12 ? null : 't' + (i % 12),
       label: 'Project', cwd: '/work', initialTurnId: null, checkpoint: null
-    });
+    });}
     const add = db.query('INSERT INTO outbox (key, channel, payload, pending, message) VALUES (?, ?, ?, 0, ?)');
     const payload = JSON.stringify({ content: 'x'.repeat(800) });
     for (let i = 0; i < count; i++) add.run('k' + i, String(i % 12), payload, 'm' + i);

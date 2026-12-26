@@ -166,7 +166,7 @@ test('review and Board pages keep astral characters intact at their Discord limi
 
 test('task reply footers identify the original receipt when writer and audience metadata overlap', () => {
   const root = { forum: '7', id: 'task', state: 'ready', entry: 42, scopedNonce: true } as const;
-  const scope = { task: 'task', channel: '20', recordAfter: '30' }, marker = 'same-receipt';
+  const scope = { task: 'task', channel: '20', recordAfter: '30' }; const marker = 'same-receipt';
   const assigned = { actor: 'agent:worker', scope, recordAfter: '30', marker };
   const managedReply = { origin: 'stage', native: '5', recordAfter: '30', marker };
   const contributor = { member: '8', recordAfter: '30', marker };

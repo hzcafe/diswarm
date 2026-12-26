@@ -22,7 +22,7 @@ const args = ['serve','work','codex','--text','--pool','--direct','--tag',tag,'-
 let turns = 0;
 async function worker(bot:string) {
   const api = d.api(bot);
-  const get = api.get, send = api.post;
+  const get = api.get; const send = api.post;
   api.get = async (path,options)=>{
     const value = await get(path,options);
     await Bun.sleep(wait);

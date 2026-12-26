@@ -22,13 +22,13 @@ export async function verifyForumReferences(
   agent: string,
   patch: Buffer
 ) {
-  const spaces = board.spaces!,
-    reader = { member: owner },
-    target = 'agent:' + agent;
-  const source = 'notes/start-' + task.slice(0, 8),
-    destination = 'notes/review-' + task.slice(0, 8);
-  const marker = 'Private channel reference ' + task,
-    sha256 = createHash('sha256').update(patch).digest('hex');
+  const spaces = board.spaces!;
+    const reader = { member: owner };
+    const target = 'agent:' + agent;
+  const source = 'notes/start-' + task.slice(0, 8);
+    const destination = 'notes/review-' + task.slice(0, 8);
+  const marker = 'Private channel reference ' + task;
+    const sha256 = createHash('sha256').update(patch).digest('hex');
   const key = join(config.stateDir, 'replacement-agent.key');
   const cli = credentialCommands(boardCommands(config.stateDir), key, 'space');
   for (const p of [source, destination]) await spaces.channel(reader, name, p, true, 'ref-' + p);
@@ -36,7 +36,7 @@ export async function verifyForumReferences(
   const destGrant = await spaces.grant(reader, name, destination, target, 'writer', 'ref-dest');
   const { id: root } = await spaces.post(reader, name, destination, marker + ' reviewed file', 'ref-root');
   const c = await openBoardConnection(config.stateDir, name, destination, key);
-  let file: string, message: string;
+  let file: string; let message: string;
   try {
     const headers = { authorization: 'Bearer ' + c.token };
     const upload = await fetch(c.url + '/attachments', {

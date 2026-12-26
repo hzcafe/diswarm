@@ -1,7 +1,7 @@
 export function pageBounds(count: number, size: number, requested: number) {
   const pages = Math.max(1, Math.ceil(count / size));
   const index = Math.max(0, Math.min(requested, pages - 1));
-  const start = index * size, end = (index + 1) * size;
+  const start = index * size; const end = (index + 1) * size;
   return { index, pages, start, end, more: end < count };
 }
 

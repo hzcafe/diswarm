@@ -18,7 +18,7 @@ async function exercise(harness: Harness) {
   const preload = join(import.meta.dir, '../../test/fixtures/forum-restart.ts');
   const invoke = workerProcess(dir.path, { forum, bot: alice, file, preload });
   const remote = join(dir.path, 'discord.json');
-  let selected = '', processes = 0;
+  let selected = ''; let processes = 0;
   const trial = await restartTrial(site, alice, harness, async args => {
     const current = d.posts.get(selected || neighbor)!;
     const files = Object.fromEntries([...d.files].map(([id, bytes]) => [id, bytes.toString('base64')]));

@@ -14,7 +14,7 @@ const example = [
   { key:'pick',title:'Choose',text:'Ask for the frame and report the answer.',kind:'text' }
 ];
 const answer = JSON.stringify(example);
-const unexpected = async () => { throw Error('Unexpected inference'); };
+const unexpected = async () => { throw new Error('Unexpected inference'); };
 
 function setup(scope = ' in sample', body = goal) {
   const d = discord();
@@ -103,7 +103,7 @@ test('a lost bridge response and a lost draft receipt recover from Discord after
   await using t = setup('');
   const drop = (rest: ReturnType<typeof t.api>) => {
     const post = rest.post;
-    rest.post = async (...input) => { await post(...input); throw Error('Lost response'); };
+    rest.post = async (...input) => { await post(...input); throw new Error('Lost response'); };
   };
   drop(t.ui.rest);
   expect((await t.request()).content).toContain('Waiting');
@@ -246,7 +246,7 @@ test('only publish can enable planning and only the native harnesses are selecta
   await using t = setup();
   await t.request();
   for (const [cmd,...args] of [['publish','--planner','other'],['report','--planner','claude'],['publish','--planner','']])
-    await expect(forumCommand(await t.open(publisher),[cmd!,'--ready',...route,...args],unexpected)).rejects.toThrow('diswarm agent');
+    {await expect(forumCommand(await t.open(publisher),[cmd!,'--ready',...route,...args],unexpected)).rejects.toThrow('diswarm agent');}
   const listener = await forumCommand(await t.open(alice),['listen','codex','--post',t.source,'--from',owner],unexpected);
   expect(listener).toMatchObject({receipts:[]});
   expect(t.messages).toHaveLength(2);

@@ -11,13 +11,13 @@ export function dependencyOrder<K extends string | number, T>(
     if (!node.remaining) ready.push(node);
     for (const id of needs) {
       const parent = nodes.get(id);
-      if (!parent) throw Error('Missing source prerequisite for ' + node.id);
+      if (!parent) throw new Error('Missing source prerequisite for ' + node.id);
       parent.children.push(node);
     }
   }
   for (const node of ready) {
     for (const child of node.children) if (--child.remaining === 0) ready.push(child);
   }
-  if (ready.length !== nodes.size) throw Error(cycle);
+  if (ready.length !== nodes.size) throw new Error(cycle);
   return ready.map(node => node.id);
 }

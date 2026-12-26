@@ -23,7 +23,7 @@ async function setup(team=named) {
   const route = ['--from',owner,'--via',inboxBot,'--post',source];
   await forumCommand(await d.open(publisher),['publish',...route]);
   const [gate,post,child] = [...d.posts.keys()].slice(1);
-  if (!gate || !post || !child) throw Error();
+  if (!gate || !post || !child) throw new Error();
   const menu = async ()=>ui.interact((await ui.interact('plan')).press('Manage 1'));
   const picker = async ()=>ui.interact((await menu()).press(change));
   const preview = async ()=>ui.interact((await picker()).press(choices(1)));
@@ -33,7 +33,7 @@ async function setup(team=named) {
     await d.run(alice,'claim',post);
     const {cwd} = await d.checkout(alice,post);
     const sent = await d.submit(post,d.patch(cwd,'receipt.txt','Aqua\n'));
-    if (!sent.review) throw Error();
+    if (!sent.review) throw new Error();
     return sent.review;
   };
   return {...d,ui,options,gate,post,child,source,proposal,menu,picker,preview,show,snapshot,submit,
@@ -125,7 +125,7 @@ test('an in-flight verdict loses authority, including a fresh reply against the 
   expect(current.messages.some(m=>m.text.startsWith('!accept'))).toBe(false);
   const revision = current.revision;
   for (const cmd of ['!ask Late?','!accept '+revision+' '+patch.hash,'!reject '+revision+' Late'])
-    t.send(t.post,bob,cmd,{message_reference:{message_id:revision}});
+    {t.send(t.post,bob,cmd,{message_reference:{message_id:revision}});}
   expect((await t.show()).revision).toBe(revision);
   await t.run(carol,'reject',t.post,revision,'Not quite');
   expect(await t.show()).toMatchObject({state:'claimed',holder:alice});
@@ -151,9 +151,9 @@ test('a reviewer change is bound to the confirmed team, bridge, candidate and cu
   const patch = await t.submit();
   const {thread,task} = await (await t.open(bob)).snapshot()(t.post);
   for (const id of [owner,publisher,inboxBot,other,alice,bob])
-    expect(managementReceipt(task,thread,next(id))).toBeUndefined();
+    {expect(managementReceipt(task,thread,next(id))).toBeUndefined();}
   const command = managementReceipt(task,thread,next(carol));
-  if (!command) throw Error();
+  if (!command) throw new Error();
   const message_reference = {message_id:patch.message};
   t.send(t.post,publisher,next(carol),{message_reference});
   t.send(t.post,owner,command,{message_reference});
@@ -162,7 +162,7 @@ test('a reviewer change is bound to the confirmed team, bridge, candidate and cu
   t.send(t.post,inboxBot,command,{message_reference:{message_id:thread.id}});
   t.send(t.post,inboxBot,command.replace(carol,other),{message_reference});
   const forged = managementReceipt({...task,review:{...patch,hash:'a'.repeat(64)}},thread,next(carol));
-  if (!forged) throw Error();
+  if (!forged) throw new Error();
   t.send(t.post,inboxBot,forged,{message_reference});
   expect((await t.show()).revision).toBe(patch.message);
   const token = (await t.preview()).press('Confirm change');
@@ -179,7 +179,7 @@ test('without a team the operator names a distinct bot, and can switch back with
   await using t = await setup('');
   const patch = await t.submit();
   const screen = await t.picker();
-  if (!screen.modal) throw Error();
+  if (!screen.modal) throw new Error();
   for (const target of [alice,owner,publisher,inboxBot,bob,'typo']) {
     const error = await t.ui.interact(screen.modal,owner,true,target);
     expect(error.buttons.map(b=>b.label)).not.toContain('Confirm change');
@@ -241,7 +241,7 @@ test('a new bridge process with the same private store can retry a lost reviewer
     const preview = await ui.interact(picker.press(choices(1)));
     token = preview.press('Confirm change');
     const post = ui.rest.post;
-    ui.rest.post = async (...args)=>{await post(...args);throw Error('Lost confirmation');};
+    ui.rest.post = async (...args)=>{await post(...args);throw new Error('Lost confirmation');};
     expect((await ui.interact(token)).content).toContain('View receipt');
   }
   const before = t.snapshot();
@@ -287,7 +287,7 @@ test('the replacement checks the submitted bytes again before accepting',async()
   const patch = await t.submit();
   await t.ui.interact((await t.preview()).press('Confirm change'));
   const id = t.files.keys().next().value;
-  if (!id) throw Error();
+  if (!id) throw new Error();
   const bytes = t.files.get(id)!;
   const view = await t.show();
   const run = async ()=>t.run(carol,'accept',t.post,view.revision,...t.repo);

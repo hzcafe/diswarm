@@ -26,7 +26,7 @@ export function watchSpec(input: unknown) {
   const label = checked(watcherLabel, raw.label ?? '', 'Use one label such as stage=ready, or leave it empty.');
   if (label) {
     labelEdits([label]);
-    if (label.startsWith('discordex.wake=')) throw Error('The reminder receipt label is reserved.');
+    if (label.startsWith('discordex.wake=')) throw new Error('The reminder receipt label is reserved.');
   }
   const reply = checked(watcherReply, raw.reply, 'Supply a Board-only reply of 1–2000 characters.');
   return { id: raw.id, event, label, reply };
@@ -81,11 +81,11 @@ const watcherNames = z.array(z.string());
 const readChain = (json: string) => watcherNames.parse(JSON.parse(json));
 export class BoardWatchers {
   private readonly queue: DueQueue<ManagedWatcher & { due: number }>;
-  private retryDelay = new Map<string, number>();
+  private readonly retryDelay = new Map<string, number>();
   constructor(
-    private store: Store,
-    private forum: string,
-    private run: (w: ManagedWatcher) => Promise<number>
+    private readonly store: Store,
+    private readonly forum: string,
+    private readonly run: (w: ManagedWatcher) => Promise<number>
   ) {
     store.db.exec(`CREATE TABLE IF NOT EXISTS board_space_watchers(
       gen TEXT PRIMARY KEY,forum TEXT NOT NULL,space TEXT NOT NULL,channel TEXT NOT NULL,name TEXT NOT NULL,spec TEXT NOT NULL,
@@ -132,7 +132,7 @@ export class BoardWatchers {
           string[]
         >('SELECT rowid AS seq FROM board_space_watchers WHERE space=? AND channel=? AND gen=?')
         .get(space, channel, before)?.seq;
-    if (before && !position) throw Error('Reopen the watcher list.');
+    if (before && !position) throw new Error('Reopen the watcher list.');
     const rows = this.store.db
       .query<
         ManagedWatcher,
@@ -150,7 +150,7 @@ export class BoardWatchers {
           [string, string]
         >('SELECT rowid AS seq FROM board_space_watch_effects WHERE gen=? AND matchId=?')
         .get(gen, before)?.seq;
-    if (before && !position) throw Error('Reopen the watcher history.');
+    if (before && !position) throw new Error('Reopen the watcher history.');
     type Row = Pick<WatchEffect, 'cursor' | 'source' | 'sourceActor' | 'origin' | 'parent' | 'chain' | 'effect' | 'state' | 'reason' | 'acked'>
       & { match: string; event: string; message: string | null };
     const rows = this.store.db.query<Row, [string, number]>(
@@ -183,12 +183,12 @@ export class BoardWatchers {
           .get(space, approver, request);
         if (prior) {
           if (prior.spec !== encoded || prior.channel !== channel || prior.expected !== expected)
-            throw Error('This confirmation was used with different input.');
+            {throw new Error('This confirmation was used with different input.');}
           return prior;
         }
         const current = this.current(space, channel, spec.id);
         if ((current?.gen ?? '-') !== expected || (current && current.state !== 'stopped'))
-          throw Error('Watcher configuration changed. Stop the active version and open a fresh preview.');
+          {throw new Error('Watcher configuration changed. Stop the active version and open a fresh preview.');}
         const gen = randomUUID();
         this.store.db
           .query(
@@ -249,7 +249,7 @@ export class BoardWatchers {
   }
   async remind(w: ManagedWatcher, actor: string, request: string, text: string, when: string, api: Api) {
     if (!text.trim() || text.length > 2000 || !/^\d+(?:\.\d+)?[smhd]$/.test(when))
-      throw Error('Supply a message and a relative delay such as 30m.');
+      {throw new Error('Supply a message and a relative delay such as 30m.');}
     const signature = sha256Json([when, text]);
     const db = this.store.db;
     db.query(
@@ -261,9 +261,9 @@ export class BoardWatchers {
         string[]
       >('SELECT marker,id,digest FROM board_space_watch_reminders WHERE gen=? AND actor=? AND request=?')
       .get(w.gen, actor, request)!;
-    if (saved.digest !== signature) throw Error('This reminder confirmation was used with different input.');
+    if (saved.digest !== signature) throw new Error('This reminder confirmation was used with different input.');
     if (saved.id) return { id: saved.id };
-    const schedules = await api<{ schedules: { id: string; labels: Record<string, string>; by: { actor: string } }[] }>(
+    const schedules = await api<{ schedules: Array<{ id: string; labels: Record<string, string>; by: { actor: string } }> }>(
       '/schedules?all=1&channel=' + encodeURIComponent(w.channel)
     );
     let id = schedules.schedules.find(
@@ -306,14 +306,14 @@ export class BoardWatchers {
     if (!job) {
       const { matches } = await api<{ matches: MatchView[] }>('/watchers/matches?limit=1');
       if (!matches.length) return idle;
-      const match = matches[0]!,
-        m = match.event.message;
+      const match = matches[0]!;
+        const m = match.event.message;
       const spec: WatchSpec = JSON.parse(w.spec);
       let chain: string[] = [];
-      let state = 'prepared',
-        parent: WatchEffect | null = null;
+      let state = 'prepared';
+        let parent: WatchEffect | null = null;
       if (!m || m.deleted || m.channel !== w.channel || match.event.type !== spec.event || match.watcher !== w.name)
-        state = 'filtered';
+        {state = 'filtered';}
       else if (match.event.type === 'message.posted' && !m.schedule) {
         const found = await resolveParent(m);
         if (found === 'unknown') state = 'unknown-origin';
@@ -385,7 +385,7 @@ export class BoardWatchers {
           message.re !== job.root ||
           !message.noSync
         )
-          throw Error('Unexpected watcher receipt.');
+          {throw new Error('Unexpected watcher receipt.');}
         db.query("UPDATE board_space_watch_effects SET nativeId=?,state='sent' WHERE effect=?").run(
           message.id,
           job.effect
@@ -413,8 +413,8 @@ export class BoardWatchers {
   async parent(space: string, m: MessageView, lookup: (w: ManagedWatcher, key: string) => Promise<string | null>) {
     const plus = m.by.actor.indexOf('+');
     if (plus < 0) return null;
-    const base = m.by.actor.slice(0, plus),
-      gen = managedGeneration(base);
+    const base = m.by.actor.slice(0, plus);
+      const gen = managedGeneration(base);
     if (!gen) return null;
     const owner = this.get(gen);
     if (!owner || owner.space !== space || watcherProfile(owner) !== m.by.actor) return 'unknown' as const;

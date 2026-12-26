@@ -15,15 +15,15 @@ test('private controls keep mutes across participation, snapshot read state and 
   const mobile = (channel: string = forum, view = 'unread', token?: string, member = bob) =>
     f.mobile('', view, token, member, channel, 'activity');
   try {
-    const visible = f.root('Review', '81'),
-      hidden = f.root('Restricted', '82');
+    const visible = f.root('Review', '81');
+      const hidden = f.root('Restricted', '82');
     const follow = await mobile('81');
     expect(follow.flags).toBe(MessageFlags.Ephemeral);
     expect(follow.content).toContain('0 unread');
     const first = await mobile('81', 'unread', control(follow, 'Follow post'));
     expect(first.content).toContain('Following');
     for (let i = 0; i < 7; i++)
-      f.post(visible.id, { text: 'Reply ' + i, source: { channel: '81', message: String(110 + i) } });
+      {f.post(visible.id, { text: 'Reply ' + i, source: { channel: '81', message: String(110 + i) } });}
     f.post(hidden.id, { text: '<@' + bob + '> private' });
     let deny = true;
     f.access(async (_member, channel) => !(deny && channel === '82'));
@@ -32,9 +32,9 @@ test('private controls keep mutes across participation, snapshot read state and 
     expect(page.content).not.toContain('private');
     expect(page.content).toContain('/6/81/116');
     expect(page.content).not.toContain('Reply 1');
-    const next = control(page, 'Next page'),
-      readAll = control(page, 'Mark all read'),
-      readPage = control(page, 'Mark page read');
+    const next = control(page, 'Next page');
+      const readAll = control(page, 'Mark all read');
+      const readPage = control(page, 'Mark page read');
     f.post(visible.id, { text: 'Late reply' });
     expect((await mobile(forum, 'unread', next)).content).toContain('Reply 1');
     expect((await mobile('81', 'unread', next)).content).toContain('unavailable');
@@ -65,7 +65,7 @@ test('private controls keep mutes across participation, snapshot read state and 
     expect((await mobile('81', 'unread', control(again, 'Refresh'))).content).toContain('readable');
     expect((await mobile()).content).not.toContain('New reply');
     for (const table of ['inputs', 'approvals', 'bindings'])
-      expect(f.store.db.query('SELECT count(*) AS n FROM ' + table).get()).toEqual({ n: 0 });
+      {expect(f.store.db.query('SELECT count(*) AS n FROM ' + table).get()).toEqual({ n: 0 });}
   } finally {
     await f.close();
   }
@@ -74,10 +74,10 @@ test('private controls keep mutes across participation, snapshot read state and 
 test('agent Activity checkpoints outlive panels and wake only on eligible work under current assignment', async () => {
   const f = fixture();
   try {
-    const task = f.root('Work', '81'),
-      other = f.root('Other', '82'),
-      key = join(f.dir, 'a.key'),
-      second = join(f.dir, 'b.key');
+    const task = f.root('Work', '81');
+      const other = f.root('Other', '82');
+      const key = join(f.dir, 'a.key');
+      const second = join(f.dir, 'b.key');
     const { agent } = await f.run('pair', alice, 'Reviewer', '--credential-file', key);
     const twin = await f.run('pair', alice, 'Reviewer', '--credential-file', second);
     const call = credentialCommands(f.run, key);
@@ -195,11 +195,11 @@ test('edits retract and add mentions; native and Board reaction copies give one 
 test('filtered worker checkpoints page forward, ignore unrelated commits and reject a divergent restore', async () => {
   const f = fixture();
   try {
-    const root = f.root('Subscribed task', '81'),
-      other = f.root('Unrelated', '82');
-    const profile = '--profile',
-      worker = 'listener',
-      actor = 'local:' + process.getuid!() + '+' + worker;
+    const root = f.root('Subscribed task', '81');
+      const other = f.root('Unrelated', '82');
+    const profile = '--profile';
+      const worker = 'listener';
+      const actor = 'local:' + process.getuid!() + '+' + worker;
     const run = (...args: string[]) => f.run(...args, profile, worker);
     await run('activity-follow', root.id, 'follow');
     const base = await run('activity', root.id, 'mentions');
@@ -238,7 +238,7 @@ test('quiet upgrade remembers previous participation and keeps historic replies 
     f.post(task.id, { text: 'Historic mention <@' + bob + '>' });
     // Recreate the pre-Activity database while preserving its full task journal.
     for (const table of ['items', 'messages', 'subscriptions', 'seeds'])
-      f.store.db.exec('DROP TABLE board_activity_' + table);
+      {f.store.db.exec('DROP TABLE board_activity_' + table);}
     f.store.db.query('DELETE FROM meta WHERE key=?').run('board-activity-start:' + forum);
     await f.restart();
     const panel = (view: string) => f.mobile('here', view, undefined, bob, '85', 'activity');

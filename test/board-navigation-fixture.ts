@@ -9,15 +9,15 @@ import { Store } from '../src/store.js';
 import type { DecisionAccess } from '../src/board-decisions.js';
 import type { BoardEntry } from '../src/board.js';
 
-export const alice = '111111111111111111',
-  bob = '222222222222222222',
-  forum = '7';
+export const alice = '111111111111111111';
+  export const bob = '222222222222222222';
+  export const forum = '7';
 export const config = { guildId: '6', boardForumId: forum, allowedUserIds: [alice, bob] } as Config;
 export function fixture(lookup: (kind: 'actor' | 'post', id: string) => Promise<string[]> = async () => [], options?: Pick<Config, 'boardSpaces'|'boardDirectMessages'|'boardFileQuotaBytes'|'artifacts'|'boardRequireEnrollmentInvite'|'boardOperatorUserIds'> & Partial<Pick<Config,'allowedUserIds'>>) {
-  const dir = mkdtempSync(join(tmpdir(), 'dx-navigation-')),
-    db = join(dir, 'discordex.sqlite');
-  let store = new Store(db),
-    access: DecisionAccess = async () => true;
+  const dir = mkdtempSync(join(tmpdir(), 'dx-navigation-'));
+    const db = join(dir, 'discordex.sqlite');
+  let store = new Store(db);
+    let access: DecisionAccess = async () => true;
   const start = () => {
     const b = new BoardService(
       store,
@@ -58,7 +58,7 @@ export function fixture(lookup: (kind: 'actor' | 'post', id: string) => Promise<
       return board.post(actor, crypto.randomUUID(), entry, task, entry).seq;
     },
     async mobile(text: string, sort = 'newest', token?: string, member = alice, channel = forum, command = 'search') {
-      let reply: any, flags: number | undefined;
+      let reply: any; let flags: number | undefined;
       const interaction: any = {
         commandName: 'diswarm',
         guildId: '6',

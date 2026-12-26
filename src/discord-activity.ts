@@ -34,9 +34,9 @@ export async function interactActivity(
     if (!board || !location || !input.guildId) throw new Error('Open Activity in the configured task forum.');
     const { member, channel, actor } = location;
     const reader = { member, context: channel };
-    let target = 'all',
-      view = 'unread',
-      cursor: string | undefined;
+    let target = 'all';
+      let view = 'unread';
+      let cursor: string | undefined;
     if (input.isButton()) {
       await input.deferUpdate();
       const [, , action, token] = input.customId.split(':');
@@ -45,9 +45,9 @@ export async function interactActivity(
       view = saved.view;
       if (action === 'next') cursor = token;
       else if (action === 'page' || action === 'all')
-        await board.activity.command(reader, ['activity-read', target, action], input.id, token);
+        {await board.activity.command(reader, ['activity-read', target, action], input.id, token);}
       else if ((action === 'auto' || action === 'follow' || action === 'mute') && saved.subscription)
-        await board.activity.command(reader, ['activity-follow', saved.subscription.id, action], input.id, token);
+        {await board.activity.command(reader, ['activity-follow', saved.subscription.id, action], input.id, token);}
       else if (action !== 'refresh') throw new Error('This Activity control is unavailable.');
     } else {
       await input.deferReply({ flags: MessageFlags.Ephemeral });
@@ -66,8 +66,8 @@ export async function interactActivity(
     if (page.next) nav.addComponents(button('Next page', 'next'));
     if (page.items.some((i) => !i.seen)) nav.addComponents(button('Mark page read', 'page'));
     if (page.unread) nav.addComponents(button('Mark all read', 'all'));
-    const components = [nav],
-      sub = page.subscription;
+    const components = [nav];
+      const sub = page.subscription;
     if (sub) {
       const mode = actionRow(
         sub.following ? button('Mute post', 'mute') : button('Follow post', 'follow')
@@ -75,10 +75,10 @@ export async function interactActivity(
       if (sub.mode !== 'auto') mode.addComponents(button('Use automatic', 'auto'));
       components.push(mode);
     }
-    if(page.chatUnread!==undefined)components.push(actionRow(discordButton(
+    if(page.chatUnread!==undefined){components.push(actionRow(discordButton(
       'dx:chat:activity:'+(page.chatUnread?'unread':'all'),
       page.chatUnread?'Agent chats · '+page.chatUnread+' unread':'Agent chats'
-    )));
+    )));}
     if(page.dmUnread!==undefined) {
       const panel=board.browser.save('discord:'+member,channel,{kind:'dm'});
       const dm=discordButton('dx:dm:list:'+panel, page.dmUnread?'Board DMs · '+page.dmUnread+' unread':'Board DMs');

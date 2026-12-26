@@ -21,7 +21,7 @@ export function countLabel(count: number, singular: string, plural = singular + 
   return `${count} ${count === 1 ? singular : plural}`;
 }
 export function textPages(text: string, limit: number): string[] {
-  if (!Number.isInteger(limit) || limit < 2) throw RangeError('A text page must fit a UTF-16 surrogate pair.');
+  if (!Number.isInteger(limit) || limit < 2) throw new RangeError('A text page must fit a UTF-16 surrogate pair.');
   const pages: string[] = [];
   for (let start = 0; start < text.length;) {
     let end = Math.min(start + limit, text.length);
@@ -172,9 +172,9 @@ export function responseDelivery(binding: Binding, response: SessionResponse): D
   const delivery = card(content, { title: binding.label, hideHeader: true, tone,
     footer: [provider, model && compact(model.name, 70), model?.effort, status].filter(Boolean).join(' · ') });
   if (response.questionKey && !binding.parentThreadId && (!binding.harness || binding.harness.id === 'codex'))
-    delivery.buttons = [{ id: 'dx:chat-answer:' + response.questionKey, label: 'Reply to Codex', style: 'primary' }];
+    {delivery.buttons = [{ id: 'dx:chat-answer:' + response.questionKey, label: 'Reply to Codex', style: 'primary' }];}
   if (response.cancelContinuation)
-    delivery.buttons = [{ id: 'dx:cancel-continue:' + response.cancelContinuation, label: 'Cancel', style: 'secondary' }];
+    {delivery.buttons = [{ id: 'dx:cancel-continue:' + response.cancelContinuation, label: 'Cancel', style: 'secondary' }];}
   if (phase === 'ended') {
     const references = fileReferences(response.text);
     if (references.length) delivery.artifactRequest = { cwd: binding.cwd, references };
@@ -194,10 +194,10 @@ const resolvedApproval = {
 function promptButtons(token: string, {action,label}: ReviewOption, questions?: ApprovalQuestion[] | null): Button[] {
   const id = 'dx:' + token + ':' + action;
   if (action === 'answer') {
-    if (questions && hasMenu(questions)) return [
+    if (questions && hasMenu(questions)) {return [
       { id: 'dx:choose:' + token, label: 'Choose', style: 'primary' },
       { id, label: 'Type answer', style: 'secondary' }
-    ];
+    ];}
     return [{ id, label: 'Answer', style: 'primary' }];
   }
   const style = action === 'accept' ? 'success' : action === 'cancel' ? 'secondary' : action === 'decline' ? 'danger' : 'primary';
@@ -235,9 +235,9 @@ export function approvalDelivery(approval: Approval, binding?: Binding): Deliver
   const actions = closed ? [] : review.card;
   const buttons = actions.flatMap(o => promptButtons(approval.token, o, p.questions));
   if (closed) details.push(binding?.harness || !review.needsReceipt ? closed.harness : closed.codex);
-  else if (!actions.length) details.push(review.state === 'loading'
+  else if (!actions.length) {details.push(review.state === 'loading'
     ? 'Waiting for the review details from Codex. Controls will appear when the details are available.'
-    : 'Open the private review to respond.');
+    : 'Open the private review to respond.');}
   const title = closed?.title ?? (packet.method === 'item/tool/requestUserInput' ? 'Your input is needed'
     : packet.method === 'harness/plan' ? 'Plan ready for review' : 'Approval needed');
   const delivery = card(details.join('\n\n'), { title, subtitle: binding?.label ?? 'Codex',

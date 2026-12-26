@@ -54,7 +54,7 @@ async function check(harness:'claude'|'codex') {
   assert.equal(saved.state,'done');
   assert.equal(saved.result,secret);
   const before = JSON.stringify([...d.posts]);
-  const replay = await forumCommand(await d.open(alice),[...args,'--once'],async()=>{ throw Error('Duplicate model turn'); });
+  const replay = await forumCommand(await d.open(alice),[...args,'--once'],async()=>{ throw new Error('Duplicate model turn'); });
   assert.deepEqual(JSON.stringify([...d.posts]),before);
   assert.deepEqual(replay,{events:[{post:plan.post,action:'limit',plan:plan.plan,release:plan.release,count:0,used:1}],unavailable:[],suspended:[]});
   console.log(JSON.stringify({harness,discord:'simulated',coldReads:costs[0],idleReads:costs[1],assignmentReads:costs[2],

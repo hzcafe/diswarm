@@ -79,7 +79,7 @@ async function change(page: Page, action: Exclude<Action,{ op:'list' | 'shared' 
     case 'remove':
       await files.remove(who,version,request);
       return { content:'Deleted version ' + version + ' and closed its shares.',components };
-    default: throw Error('Open Files again.');
+    default: throw new Error('Open Files again.');
   }
 }
 
@@ -91,7 +91,7 @@ async function folderRemoval(page: Page, action: Extract<Action,{ op:'folder' }>
     return { content:'Deleted files · ' + count,components:buttonRows([back]) };
   }
   const current = await page.files.list(page.who,folder.path);
-  if (current.folder?.revision !== folder.revision) throw Error('The folder changed. Reopen Files.');
+  if (current.folder?.revision !== folder.revision) throw new Error('The folder changed. Reopen Files.');
   return {
     content:'Delete **' + escapeMarkdown(folder.path) + '/** and all its shares? Includes ' + folder.count + ' files · ' + size(folder.bytes),
     components:buttonRows([page.button('Delete folder',{ ...action,confirm:true },ButtonStyle.Danger),back])
@@ -109,20 +109,20 @@ async function render(page: Page, action: Action, request: string): Promise<Inte
         components:buttonRows([page.button('My files',{ op:'list' })]) };
     }
     case 'detail': case 'delete': case 'remove': case 'share': case 'withdraw': return change(page,action,request);
-    default: throw Error('Open Files again.');
+    default: throw new Error('Open Files again.');
   }
 }
 
 async function upload(page: Page, options: ChatInputCommandInteraction['options'], request: string) {
   const file = options.getAttachment('file');
-  const path = options.getString('path') ?? undefined, version = options.getInteger('replace');
+  const path = options.getString('path') ?? undefined; const version = options.getInteger('replace');
   if (!file) {
-    if (version !== null) throw Error('Choose a file to replace that version.');
+    if (version !== null) throw new Error('Choose a file to replace that version.');
     return mine(page,path);
   }
   const saved = await page.files.put(page.who,{ path:path ?? file.name,expected:version ?? 0,request },async limit => {
     const data = await downloadBoardAttachment(file,limit);
-    if (data.length !== file.size) throw Error('Incomplete upload.');
+    if (data.length !== file.size) throw new Error('Incomplete upload.');
     return data;
   });
   return detail(page,saved.version);

@@ -91,7 +91,7 @@ async function run() {
     sessionForumId: forum, boardForumId: forum, pickupSession: await openClaude(work), autoDiscover: false, socketPath: defaultSocket(),
     harnesses: { codex: { enabled: false }, claudeSdk: { ownerUserId: owner } }
   };
-  const store = new Store(join(scratch.path, 'bridge.sqlite')), adapter = new DiscordAdapter(config, store);
+  const store = new Store(join(scratch.path, 'bridge.sqlite')); const adapter = new DiscordAdapter(config, store);
   const codex = new CodexClient(config.socketPath);
   const bridge = new Bridge(config, codex, store, adapter);
   const emit = gateway(adapter, d);

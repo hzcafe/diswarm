@@ -34,11 +34,11 @@ test('an unavailable board socket leaves session approval routing usable', async
 });
 
 test('native evidence and older failed edits recover by message ID without recording an unadopted conversation', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'board-evidence-')), db = join(dir, 'db.sqlite');
+  const dir = mkdtempSync(join(tmpdir(), 'board-evidence-')); const db = join(dir, 'db.sqlite');
   const config = { guildId: 'guild', boardForumId: 'forum', allowedUserIds: ['alice'], projectRoots: [dir] } as Config;
-  const bytes = Buffer.from('native evidence'), url = 'https://cdn.discordapp.com/attachments/1/2/evidence.txt';
+  const bytes = Buffer.from('native evidence'); const url = 'https://cdn.discordapp.com/attachments/1/2/evidence.txt';
   const originalFetch = globalThis.fetch;
-  let available = true, downloads = 0;
+  let available = true; let downloads = 0;
   const mockFetch = spyOn(globalThis, 'fetch').mockImplementation(((input: any, init: any) => {
     if (input !== url) return originalFetch(input, init);
     downloads++;
@@ -90,7 +90,7 @@ test('native evidence and older failed edits recover by message ID without recor
 
 test('an adopted Discord conversation survives a restart and hands verified evidence to another worker', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'board-handoff-'));
-  const db = join(dir, 'db.sqlite'), source = join(dir, 'review.md'), output = join(dir, 'received.md');
+  const db = join(dir, 'db.sqlite'); const source = join(dir, 'review.md'); const output = join(dir, 'received.md');
   const config = { guildId: 'guild', channelId: 'sessions', boardForumId: 'forum', allowedUserIds: ['alice'], stateDir: dir, projectRoots: [dir] } as Config;
   const messages = new Map<string, Message>();
   const thread = { id: '90', guildId: 'guild', parentId: 'forum', parent: { type: ChannelType.GuildForum, guildId: 'guild' }, isThread: () => true, name: 'Review approvals',
@@ -168,11 +168,11 @@ test('an adopted Discord conversation survives a restart and hands verified evid
   } finally { await discord.close(); store.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 test('a source worker control checks its caller before both a new claim and a replay', async () => {
-  const store = new Store(':memory:'), board = new BoardService(store, 'forum', () => {});
+  const store = new Store(':memory:'); const board = new BoardService(store, 'forum', () => {});
   const owner = 'local:1+owner';
   try {
     const task = board.act(owner, 'new', { action: 'create', text: 'Guarded claim', needs: [] });
-    const denied = async () => { throw Error('Caller revoked'); };
+    const denied = async () => { throw new Error('Caller revoked'); };
     const claim = (check: () => Promise<void>) => board.workerControl(owner, 'take', 'claim', task.id, 0, undefined, check);
     await expect(claim(denied)).rejects.toThrow('Caller revoked');
     expect(board.tasks.get(task.id).state).toBe('ready');
@@ -188,7 +188,7 @@ test('a source worker control checks its caller before both a new claim and a re
 test('workers claim ready tasks by trusted creator and replay the same lease after restart', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'board-ready-'));
   const db = join(dir, 'board.sqlite');
-  let store = new Store(db), board = new BoardService(store, 'forum', () => {});
+  let store = new Store(db); let board = new BoardService(store, 'forum', () => {});
   const run = boardCommands(dir);
   const claim = ['claim', '--ready', '--profile', 'reviewer', '--from', 'discord:42', '--request-id', 'take-next'];
   try {
@@ -216,8 +216,8 @@ test('workers claim ready tasks by trusted creator and replay the same lease aft
 });
 
 test('failure, cancellation and a reopened lease survive replay and only success releases dependent work', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'board-settlement-')), db = join(dir, 'board.sqlite');
-  let store = new Store(db), board = new BoardService(store, 'forum', () => {});
+  const dir = mkdtempSync(join(tmpdir(), 'board-settlement-')); const db = join(dir, 'board.sqlite');
+  let store = new Store(db); let board = new BoardService(store, 'forum', () => {});
   const run = (profile: string, ...args: string[]) => boardCli(dir, [...args, '--profile', profile]).then(JSON.parse);
   try {
     board.listen(dir);
@@ -259,14 +259,14 @@ test('Discord reason forms recheck the forum, creator and lease before updating 
   (discord as any).board = board;
   const channel = { id: 'post', isThread: () => true, parentId: 'forum' };
   const task = board.act('discord:alice', 'root', { action: 'create', text: 'Review', channel: channel.id, needs: [] });
-  let modal = '', error = '', seq = 0;
+  let modal = ''; let error = ''; let seq = 0;
   const click = (customId: string, user: string, form = false, channelId = 'post') => (discord as any).interact({
     id: String(++seq), customId, guildId: 'guild', channelId, channel, user: { id: user },
     isChatInputCommand: () => false, isButton: () => !form, isModalSubmit: () => form, isFromMessage: () => true,
     showModal: async (m: any) => { modal = m.toJSON().custom_id; }, fields: { getTextInputValue: () => 'Requested change' },
     deferUpdate: async () => {}, reply: async (m: any) => { error = m.content; }, followUp: async (m: any) => { error = m.content; }
   });
-  const buttons = () => JSON.parse(store.outgoing()[0]!.payload).buttons as { label: string; id: string }[];
+  const buttons = () => JSON.parse(store.outgoing()[0]!.payload).buttons as Array<{ label: string; id: string }>;
   const control = (label: string) => buttons().find(button => button.label === label)!.id;
   try {
     const initialCancel = control('Cancel');
@@ -298,7 +298,7 @@ test('Discord reason forms recheck the forum, creator and lease before updating 
 test('leases fence stale work, dependencies become ready atomically, and event replay recovers the same views', () => {
   const dir = mkdtempSync(join(tmpdir(), 'board-'));
   const path = join(dir, 'db.sqlite');
-  let store = new Store(path), now = 1000;
+  let store = new Store(path); let now = 1000;
   const open = () => new TaskBoard(store, 'forum', () => { }, () => now);
   try {
     let board = open();
@@ -398,7 +398,7 @@ test('a configured forum registers native task actions and mirrors status withou
   const config = { guildId: 'guild', channelId: 'sessions', sessionForumId: 'session-forum', boardForumId: 'forum', stateDir: dir, allowedUserIds: ['alice'] } as Config;
   const service = new BoardService(store, 'forum', () => {});
   const discord = new DiscordAdapter(config, store, service);
-  let registration: any, sent: any;
+  let registration: any; let sent: any;
   const forum = { type: ChannelType.GuildForum, guildId: 'guild', flags: { has: () => false }, availableTags: [{ id: 'open', name: 'Ready' }, { id: 'taken', name: 'Claimed' }] };
   const thread = { id: 'post', guildId: 'guild', parentId: 'forum', parent: forum, isThread: () => true,
     appliedTags: ['project', 'taken'], setAppliedTags: async (tags: string[]) => { thread.appliedTags = tags; },

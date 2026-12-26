@@ -51,7 +51,7 @@ export function channelReferences(text: string, originalURL?: string) {
           u.origin !== origin.origin ||
           u.pathname.replace(/\/$/, '') !== origin.pathname.replace(/\/$/, '')
         )
-          return;
+          {return;}
         hash = u.hash.slice(1);
       }
       try {
@@ -85,10 +85,10 @@ export function messageLinks(refs: Reference[], context: string[], source: strin
   let stamp: string | undefined;
   const key = (index: number, target?: Destination) =>
     index + '.' + digest([stamp ??= digest(context), index, target?.path, target?.message]);
-  const unavailable = () => Error('This reference is unavailable. Reopen the source message.');
+  const unavailable = () => new Error('This reference is unavailable. Reopen the source message.');
   const locate = (token: string) => {
     const match = /^(0|[1-9]\d{0,7})\.[\w-]{43}$/.exec(token);
-    const index = Number(match?.[1]), ref = refs[index];
+    const index = Number(match?.[1]); const ref = refs[index];
     if (!ref) throw unavailable();
     return { index, ref };
   };
@@ -102,14 +102,14 @@ export function messageLinks(refs: Reference[], context: string[], source: strin
   };
   return {
     async open(token: string): Promise<Destination> {
-      const { index, ref } = locate(token), target = await resolve(ref);
+      const { index, ref } = locate(token); const target = await resolve(ref);
       if (!target || key(index, target) !== token) throw unavailable();
       return target;
     },
     async page(after?: string) {
       const start = after ? locate(after).index : 0;
       if (after && key(start) !== after) throw unavailable();
-      const items: Entry[] = [], seen = new Set<string>();
+      const items: Entry[] = []; const seen = new Set<string>();
       for (const [index, ref] of refs.entries()) {
         if (index < start && ref.kind === 'message') continue;
         const target = await resolve(ref);

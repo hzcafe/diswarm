@@ -16,7 +16,7 @@ export async function publishedPatch(value:string,timed=false) {
     const route = ['--from',owner,'--via',inboxBot,'--post',source];
     await forumCommand(await d.open(publisher),['publish',...route]);
     const [,gate,post] = d.posts.keys();
-    if (!gate || !post) throw Error('Missing plan');
+    if (!gate || !post) throw new Error('Missing plan');
     const before = await ui.interact('plan');
     await d.run(alice,'claim',post);
     const sent = await d.submit(post,d.patch((await d.checkout(alice,post)).cwd,'receipt.txt',value+'\n'));
@@ -27,7 +27,7 @@ export async function publishedPatch(value:string,timed=false) {
     const button = home.press('Discuss results');
     const panel = await ui.interact(button);
     const command = panel.content.split('\n').find(line=>line.startsWith('diswarm agent listen '));
-    if (!command) throw Error(panel.content);
+    if (!command) throw new Error(panel.content);
     const args = command.replace('HARNESS','codex').replace('--wait-seconds 300','--wait-seconds 0').split(' ').slice(2);
     const neighbor = d.create('Private post','Keep this isolated');
     d.reads.clear();

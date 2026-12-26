@@ -10,11 +10,11 @@ import type { Config } from '../src/config.js';
 import type { DecisionAccess } from '../src/board-decisions.js';
 import { runBoardWorker } from '../src/board-worker.js';
 
-const alice = '111111111111111111', bob = '222222222222222222';
+const alice = '111111111111111111'; const bob = '222222222222222222';
 const config = {guildId:'guild',boardForumId:'forum',allowedUserIds:[alice,bob]} as Config;
 function fixture() {
-  const dir = mkdtempSync(join(tmpdir(),'board-assign-')), db = join(dir,'board.sqlite');
-  let store = new Store(db), access: DecisionAccess = async () => true;
+  const dir = mkdtempSync(join(tmpdir(),'board-assign-')); const db = join(dir,'board.sqlite');
+  let store = new Store(db); let access: DecisionAccess = async () => true;
   const start = () => {
     const board = new BoardService(store,'forum',()=>{},{projectRoots:[dir]},(...args)=>access(...args));
     board.listen(dir); return board;
@@ -48,7 +48,7 @@ function fixture() {
 }
 const control = (reply:any) => reply.components[0].toJSON().components[0].custom_id;
 test('assigned profiles take priority over older trusted work, reassignment preserves a lease and wakes the next eligible worker',async()=>{
-  const f=fixture(), run=(profile:string,...args:string[])=>f.run(...args,'--profile',profile);
+  const f=fixture(); const run=(profile:string,...args:string[])=>f.run(...args,'--profile',profile);
   try {
     const pool=await run('lead','create','Older shared work');
     const pending=await run('lead','create','Reserved','--for','reviewer');
@@ -82,8 +82,8 @@ test('assigned profiles take priority over older trusted work, reassignment pres
 test('a Discord assignment is independent of an Inbox grant, binds the exact owner and agent, and survives restart and credential rotation',async()=>{
   const f=fixture();
   try {
-    const a=await f.enroll('reviewer'), sibling=await f.enroll('reviewer'), foreign=await f.enroll('reviewer',bob);
-    const task=f.adopt('1010'), hidden=f.adopt('1011');
+    const a=await f.enroll('reviewer'); const sibling=await f.enroll('reviewer'); const foreign=await f.enroll('reviewer',bob);
+    const task=f.adopt('1010'); const hidden=f.adopt('1011');
     await f.board.decisions.link(alice,a.agent,'1010','link');
     await expect(a.run('show',task.id)).rejects.toThrow('unavailable');
     const menu=await f.mobile('open','1010');
@@ -102,7 +102,7 @@ test('a Discord assignment is independent of an Inbox grant, binds the exact own
     const {epoch}=leases[0];
     await f.restart();
     expect(await a.run('claim','--ready','--request-id','receipt')).toEqual(leases[0]);
-    const replacement=join(f.dir,'new.key'), rotation=await f.run('prepare-rotation',a.agent,'--credential-file',replacement);
+    const replacement=join(f.dir,'new.key'); const rotation=await f.run('prepare-rotation',a.agent,'--credential-file',replacement);
     const agent = credentialCommands(f.run, replacement);
     const after=f.board.tasks.lastSequence();
     const listening=a.run('wait',String(after),task.id).then(()=>false,e=>String(e).includes('unavailable'));
@@ -131,14 +131,14 @@ test('a Discord assignment is independent of an Inbox grant, binds the exact own
 test('assigned workers recheck the original post and queued operations when membership, binding or the key changes',async()=>{
   const f=fixture();
   try {
-    const a=await f.enroll('reader'), first=f.adopt('2000'), second=f.adopt('2001');
+    const a=await f.enroll('reader'); const first=f.adopt('2000'); const second=f.adopt('2001');
     for(const t of [first,second]) f.board.act(t.owner,'assign-'+t.id,{action:'assign',id:t.id,assignee:a.actor});
     f.access(async(_owner,post)=>post==='2001');
     const picked=await a.run('claim','--ready');
     expect(picked.id).toBe(second.id);
     f.access(async()=>false);
     await expect(a.run('complete',second.id,String(picked.epoch))).rejects.toThrow('unavailable');
-    const checking=Promise.withResolvers<void>(), resume=Promise.withResolvers<void>();
+    const checking=Promise.withResolvers<void>(); const resume=Promise.withResolvers<void>();
     f.access(async()=>{checking.resolve();await resume.promise;return true;});
     const old=a.run('renew',second.id,String(picked.epoch)).then(()=>false,e=>String(e).includes('unavailable'));
     await checking.promise;
@@ -152,9 +152,9 @@ test('assigned workers recheck the original post and queued operations when memb
   } finally {await f.close();}
 });
 test('a reply tip loaded during reassignment stays private', async () => {
-  const f = fixture(), loaded = Promise.withResolvers<void>(), resume = Promise.withResolvers<void>();
+  const f = fixture(); const loaded = Promise.withResolvers<void>(); const resume = Promise.withResolvers<void>();
   try {
-    const worker = await f.enroll('reviewer'), task = f.adopt('2050');
+    const worker = await f.enroll('reviewer'); const task = f.adopt('2050');
     f.board.act(task.owner, 'assign-worker', { action: 'assign', id: task.id, assignee: worker.actor });
     const read = f.board.readReplyTip.bind(f.board);
     spyOn(f.board, 'readReplyTip').mockImplementation(async id => {
@@ -184,7 +184,7 @@ test('the Board socket validates option types and command scope before a mutatio
       [['post', 'task', 'body'], { after: '1' }, 'Use a positive --after entry with board post.'],
       [['claim-ready'], { waitSeconds: 2147484 }, 'Use a positive --wait-seconds'],
       [['dm', 'list'], { waitSeconds: 1 }, 'Use a positive --wait-seconds']
-    ] satisfies [string[], Record<string, unknown>, string][]) {
+    ] satisfies Array<[string[], Record<string, unknown>, string]>) {
       const response = await call(args, options);
       expect(response.status).toBe(400);
       expect((await response.json()).error).toContain(message);
@@ -217,7 +217,7 @@ test('a malformed worker credential cannot claim work from the local profile', a
 test('local and assigned commands reject trailing arguments before writing discussion entries', async () => {
   const f = fixture();
   try {
-    const worker = await f.enroll('writer'), task = f.adopt('2051');
+    const worker = await f.enroll('writer'); const task = f.adopt('2051');
     f.board.act(task.owner, 'assign-worker', { action: 'assign', id: task.id, assignee: worker.actor });
     const initial = await f.run('history', task.id);
     for (const args of [['post', task.id, 'body', 'extra'], ['react', task.id, '👍', 'extra']]) {
@@ -253,7 +253,7 @@ test('workers create and claim atomically, import assigned plans and stop bounde
   } finally {await f.close();}
 });
 test('two phones cannot lift each other’s holds with stale controls and completion records the claimant’s result',async()=>{
-  const f=fixture(), adapter=new DiscordAdapter(config,f.store,f.board);
+  const f=fixture(); const adapter=new DiscordAdapter(config,f.store,f.board);
   let seq=200;
   const thread={id:'1000',parentId:'forum',guildId:'guild',isThread:()=>true};
   const click=async (customId:string,user=alice,fields?:Record<string,string>)=>{
@@ -300,7 +300,7 @@ test('two phones cannot lift each other’s holds with stale controls and comple
 test('waiting credentialed agents wake on assignment, and queued posts retain their author and original audience',async()=>{
   const f=fixture();
   try {
-    const worker=await f.enroll('review'), task=f.adopt('811');
+    const worker=await f.enroll('review'); const task=f.adopt('811');
     const waiting=worker.run('claim','--ready','--wait-seconds','3');
     await Bun.sleep(25);
     const picker=await f.mobile('open','811');
@@ -331,7 +331,7 @@ test('lease expiry returns a reserved task only to the current assignee',async()
   const store=new Store(':memory:');
   let now=100;
   const board=new TaskBoard(store,'forum',()=>{},()=>now);
-  const owner='local:42+owner', first='local:42+one', next='local:42+two';
+  const owner='local:42+owner'; const first='local:42+one'; const next='local:42+two';
   const key='a'.repeat(43);
   try {
     const created=board.execute(owner,'create',{action:'create',text:'Assigned work',needs:[],assignee:'one'});
@@ -370,7 +370,7 @@ test('socket label edits, plan filters and ready claims survive replay and a reb
     expect(f.board.tasks.lastSequence()).toBe(observed);
     await expect(run('lead','label',ready.id,'lane=other','role=changed','--if-unset','lane')).rejects.toThrow('changed');
     for (const invalid of ['board.task=completed','constructor=x','forged=a\nb'])
-      await expect(run('lead','label',ready.id,invalid)).rejects.toThrow();
+      {await expect(run('lead','label',ready.id,invalid)).rejects.toThrow();}
     await f.restart();
     expect(await run('lead','labels',ready.id)).toEqual({role:'review',lane:'media','board.task':'ready'});
     expect(await run('worker','labels',ready.id,'--entry',String(reply.seq))).toEqual({result:'pass'});
@@ -385,13 +385,13 @@ test('socket label edits, plan filters and ready claims survive replay and a reb
 });
 
 test('private Discord queue binds the candidate, owner and origin across restart, simultaneous clicks and revocation',async()=>{
-  const f=fixture(),actor='discord:'+alice;
+  const f=fixture(); const actor='discord:'+alice;
   const open=(member=alice)=>f.board.browser.page(member,'1110',{ready:true,owners:[actor],filter:{labels:{lane:['qa']}},after:0,rank:0});
   const make=(post:string)=>f.board.act(actor,post,{action:'create',text:'Check '+post,needs:[],channel:post,recordAfter:post,labels:{lane:'qa'}});
   try {
-    const hidden=make('1109'), task=make('1110'), later=make('1111');
+    const hidden=make('1109'); const task=make('1110'); const later=make('1111');
     f.access(async(_user,post)=>post!==hidden.channel);
-    const first=await open(), rival=await open(bob);
+    const first=await open(); const rival=await open(bob);
     expect(first.tasks.map(t=>t.id)).toEqual([task.id,later.id]);
     await f.restart();
     await expect(f.board.browser.take(bob,'1110',first.token)).rejects.toThrow('unavailable');
@@ -413,13 +413,13 @@ test('private Discord queue binds the candidate, owner and origin across restart
 });
 
 test('message labels follow source edits and refuse deleted messages, stale forms and detached plan origins',async()=>{
-  const f=fixture(),actor='discord:'+alice;
+  const f=fixture(); const actor='discord:'+alice;
   try {
-    const task=f.adopt('1200'), channel=task.channel!;
+    const task=f.adopt('1200'); const channel=task.channel!;
     const input={channel,message:'5000'};
     const reply=f.board.post('discord:'+bob,'one',input,task.id,{text:'choose one',source:input});
     const edited=f.board.post('discord:'+bob,'two',{...input,editedAt:1},task.id,{text:'choose two',source:{...input,editedAt:1}});
-    const edit1=await f.board.browser.editor(bob,channel,edited.seq), edit2=await f.board.browser.editor(bob,channel,reply.seq);
+    const edit1=await f.board.browser.editor(bob,channel,edited.seq); const edit2=await f.board.browser.editor(bob,channel,reply.seq);
     await f.board.browser.edit(bob,channel,edit1.token,'set','item','one');
     await expect(f.board.browser.edit(bob,channel,edit2.token,'stale','item','two')).rejects.toThrow('changed');
     await f.board.browser.edit(bob,channel,edit2.token,'different','format','image');
@@ -448,7 +448,7 @@ test('message labels follow source edits and refuse deleted messages, stale form
 });
 
 test('filtered ready pages keep assigned priority and FIFO across private posts and both cursor ranks',async()=>{
-  const f=fixture(), actor='discord:'+alice;
+  const f=fixture(); const actor='discord:'+alice;
   try {
     f.access(async(_user,channel)=>channel!=='hidden');
     const make=(text:string,assignee?:string,channel?:string)=>f.board.act(actor,text,{action:'create',text,needs:[],channel,recordAfter:channel ? '100' : undefined,assignee,labels:{role:'review'}});

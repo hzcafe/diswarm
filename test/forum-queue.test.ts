@@ -31,7 +31,7 @@ test('eligibility follows prerequisites, assignment, claim renewal, expiry and p
   const d=discord();
   const {post,plan,release} = await proposal(d,[{key:'a',text:'Parent'},{text:'Child',needs:['a']},{text:'Elsewhere'}],' with pause');
   const [a,b,c] = (await d.run(bob,'plan',plan)).tasks.map(task=>task.id);
-  if (!a || !b || !c) throw Error();
+  if (!a || !b || !c) throw new Error();
   const status = async ()=>(await d.run(bob,'plan',plan)).queue;
   const start = postedAt(release);
   expect((await status()).items).toMatchObject([

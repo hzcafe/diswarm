@@ -53,7 +53,7 @@ export { decisionCommands } from './discord-commands.js';
 
 type View = Awaited<ReturnType<BoardDecisions['open']>>;
 const answerLetters = new Map(Array.from('abcdefghijklmnopqrst', (letter, index) => [String(index), letter]));
-const menu = (id: string, label: string, options: { label: string; value: string }[], max = 1) =>
+const menu = (id: string, label: string, options: Array<{ label: string; value: string }>, max = 1) =>
   selectRow(id, label, options, max);
 
 function locationKey(location: InboxLocation) {
@@ -87,8 +87,8 @@ function evidencePages(item: View, guild: string) {
         ('text' in source ? escapeMarkdown(String(source.text)) || '(attachment only)' : 'Source unavailable'));
     }
   }
-  for (const source of item.sources) if (!quoted.has(source))
-    sections.push(sourceLabel(source,guild) + ('removed' in source ? ' · unavailable' : ''));
+  for (const source of item.sources) {if (!quoted.has(source))
+    {sections.push(sourceLabel(source,guild) + ('removed' in source ? ' · unavailable' : ''));}}
   const pages: string[] = [];
   let page = '';
   for (const section of sections.filter(Boolean)) {
@@ -135,7 +135,7 @@ function detail(prefix: string, item: View, guild: string, location: InboxLocati
     else text.push(item.projected?.blocked ? 'Forum delivery is blocked.' : 'Waiting for forum delivery.');
   }
   const tail = ':' + item.id + ':' + item.version;
-  const controls: NonNullable<InteractionEditReplyOptions['components']>[number][] = [];
+  const controls: Array<NonNullable<InteractionEditReplyOptions['components']>[number]> = [];
   if (item.state === 'open') {
     if (item.choices.length) controls.push(menu(prefix + (chat ? 'chooseChat' : 'choose') + tail, item.multiple ? 'Choose one or more answers' : 'Choose an answer', item.choices.map((label, i) => ({ label, value: String(i) })), item.multiple ? item.choices.length : 1));
     controls.push(row(button(prefix + (chat ? 'writeChat' : 'write') + tail, 'Write answer'), button(prefix + 'done' + tail, 'Mark done'), button(prefix + 'dismissed' + tail, 'Dismiss')));
@@ -163,10 +163,10 @@ async function listing(decisions: BoardDecisions, owner: string, prefix: string,
   const { items, pages, location, count } = await decisions.page(owner, requested);
   decisions.remember(owner, location, null);
   const key = locationKey(location);
-  const controls: NonNullable<InteractionEditReplyOptions['components']>[number][] = [];
-  if (items.length) controls.push(menu(prefix + 'open:' + key, 'Open a question', items.map(i => ({
+  const controls: Array<NonNullable<InteractionEditReplyOptions['components']>[number]> = [];
+  if (items.length) {controls.push(menu(prefix + 'open:' + key, 'Open a question', items.map(i => ({
     label: compact((i.seen ? '' : '• ') + i.title.replace(/\s+/g, ' '), 100), value: String(i.id)
-  }))));
+  }))));}
   controls.push(menu(prefix + 'sort:' + key, 'Sort questions', inboxSorts.flatMap(sort => (['asc', 'desc'] as const).map((direction, i) =>
     ({ label: sortNames[sort][i]!, value: locationKey({ ...location, sort, direction, page: 0, afterId: 0 }) })))));
   const filters = inboxFilters.filter(f => f !== location.filter).map(filter => button(prefix + 'browse:' + locationKey({ ...location, filter, page: 0, afterId: 0 }), filter[0]!.toUpperCase() + filter.slice(1)));
@@ -189,7 +189,7 @@ async function movePicker(decisions: BoardDecisions, owner: string, prefix: stri
   if (expected !== undefined && result.orderVersion !== expected) throw new Error('Your Inbox order changed. Open Move again.');
   const position = [item.id.toString(36), result.orderVersion.toString(36)].join(':') + ':';
   const key = position + (side === 'before' ? 'b' : 'a');
-  const controls: NonNullable<InteractionEditReplyOptions['components']>[number][] = [];
+  const controls: Array<NonNullable<InteractionEditReplyOptions['components']>[number]> = [];
   const options = result.items.map(i => ({ label: compact(i.title.replace(/\s+/g, ' '), 100), value: i.id.toString(36) }));
   if (options.length) controls.push(menu(prefix + 'place:' + key, 'Place ' + side + ' this question', options));
   const other = side === 'before' ? 'after' : 'before';
@@ -204,8 +204,8 @@ async function movePicker(decisions: BoardDecisions, owner: string, prefix: stri
 }
 async function inboxResponse(interaction: PanelInput, decisions: BoardDecisions, prefix: string,
   [action, param, ver, selected, cursor]: string[]): Promise<InteractionEditReplyOptions> {
-  const owner = interaction.user.id, guild = interaction.guildId!;
-  const id = Number(param), version = Number(ver);
+  const owner = interaction.user.id; const guild = interaction.guildId!;
+  const id = Number(param); const version = Number(ver);
   const list = (location: InboxLocation) => listing(decisions, owner, prefix, location);
   const show = (item: View, location = decisions.saved(owner).location) => detail(prefix, item, guild, location);
   const rotate = (request: string, activate: boolean) => {
@@ -245,13 +245,13 @@ async function inboxResponse(interaction: PanelInput, decisions: BoardDecisions,
     if (action === 'notices') {
       let p = decisions.notices.preferences(owner);
       const minutes = options.getInteger('minutes');
-      const start = options.getInteger('quiet-start'), end = options.getInteger('quiet-end');
+      const start = options.getInteger('quiet-start'); const end = options.getInteger('quiet-end');
       const clear = options.getBoolean('clear-quiet');
       const hours = start !== null || end !== null;
       if (clear && hours) throw new Error('Choose quiet hours or clear the existing window.');
       const editHours = hours || clear;
       if (editHours || minutes !== null)
-        p = decisions.notices.configure(owner, minutes ?? p.minutes, editHours ? start : p.quietStart, editHours ? end : p.quietEnd);
+        {p = decisions.notices.configure(owner, minutes ?? p.minutes, editHours ? start : p.quietStart, editHours ? end : p.quietEnd);}
       return {
         content: p.minutes ? 'Private Inbox DM digest · ' + p.minutes + ' min.' +
           (p.quietStart === null ? '' : ' Quiet hours ' + String(p.quietStart).padStart(2, '0') + ':00–' + String(p.quietEnd).padStart(2, '0') + ':00 UTC.') +
@@ -287,7 +287,7 @@ async function inboxResponse(interaction: PanelInput, decisions: BoardDecisions,
       const item = await decisions.inspect(owner,id);
       if (item.version !== version) throw new Error('This question changed. Reopen it to review the current evidence.');
       const pages = evidencePages(item,guild);
-      const page = Number(selected), key = prefix + 'evidence:' + id + ':' + version + ':';
+      const page = Number(selected); const key = prefix + 'evidence:' + id + ':' + version + ':';
       if (!pages[page]) throw new Error('This evidence page is unavailable.');
       const buttons = [button(prefix + 'question:' + id, 'Question')];
       buttons.push(...pageButtons(page, page + 1 < pages.length, (label, n) => button(key + n, label + ' evidence')));
@@ -304,12 +304,12 @@ async function inboxResponse(interaction: PanelInput, decisions: BoardDecisions,
       return list(parseLocation(param!));
     }
     if (action === 'arrange') return movePicker(decisions, owner, prefix, await decisions.inspect(owner, id), 'before', 0);
-    if (action === 'neighbors') return movePicker(decisions, owner, prefix, await decisions.inspect(owner, parseInt(param!, 36)),
-      selected === 'a' ? 'after' : 'before', parseInt(cursor!, 36), parseInt(ver!, 36));
+    if (action === 'neighbors') {return movePicker(decisions, owner, prefix, await decisions.inspect(owner, parseInt(param!, 36)),
+      selected === 'a' ? 'after' : 'before', parseInt(cursor!, 36), parseInt(ver!, 36));}
     if (action === 'question') return show(await decisions.open(owner, id));
     if (action === 'retry') return show(await decisions.retryDelivery(owner, id));
     if (action === 'dismissed' || action === 'done' || action === 'restore')
-      return show(await decisions.change(owner, id, version, action, interaction.id));
+      {return show(await decisions.change(owner, id, version, action, interaction.id));}
   } else if (interaction.isStringSelectMenu()) {
     const [choice] = interaction.values;
     if (action === 'place') return place(parseInt(choice!, 36));

@@ -11,7 +11,7 @@ type Board = ReturnType<typeof discord>;
 const empty = {events:[],unavailable:[],suspended:[]};
 const start = ['serve','listen','codex','--direct','--from',owner,'--once'];
 const mention = '<@'+alice+'> ';
-const never = async ()=>{throw Error('Unexpected inference');};
+const never = async ()=>{throw new Error('Unexpected inference');};
 const pin = (id:string)=>[...start,'--post',id,'--limit','2'];
 const ask = async (d:Board, post:string, respond:Respond=never, ...extra:string[])=>
   forumCommand(await d.open(alice),[...pin(post),...extra],respond);
@@ -47,8 +47,8 @@ test('a worker follows only its own completed tasks and gives every post one ans
   const chat=d.create('Chat',mention+'Private discussion');
   const unfinished=d.create('Open','!task <@'+alice+'>');
   d.send(unfinished,owner,mention+'Ignore until finished');
-  for (const post of [chat,plan]) d.beforeRead.set(post,()=>{throw Error('Unrelated history');});
-  const a=await complete(d,'Alpha'), b=await complete(d,'Beta');
+  for (const post of [chat,plan]) d.beforeRead.set(post,()=>{throw new Error('Unrelated history');});
+  const a=await complete(d,'Alpha'); const b=await complete(d,'Beta');
   d.send(a.post,owner,'Ignore chatter');
   d.send(a.post,other,mention+'Ignore this person');
   d.send(a.post,bob,mention+'Ignore bot');
@@ -117,8 +117,8 @@ test('loss of the Discord acknowledgement preserves one verified long reply and 
   using d={...board,[Symbol.dispose]:board.cleanup};
   const {post,done,messages}=await complete(d,'Text');
   const question=d.send(post,other,'First?',reply(done));
-  const api=d.api(alice), send=api.post;
-  api.post=async(...args)=>{await send(...args);throw Error('Lost reply');};
+  const api=d.api(alice); const send=api.post;
+  api.post=async(...args)=>{await send(...args);throw new Error('Lost reply');};
   const agent=await ForumAgent.connect(api,forum,d.now);
   const result=await forumCommand(agent,[...pin(post),'--by',other],async()=>'Aqua '.repeat(600));
   expect(result).toMatchObject({events:[{used:1,count:1,answer:{input:question.id}}]});
@@ -158,7 +158,7 @@ test('mixed routes, a missing limit and invalid audience fail before Discord dis
   const agent=await d.open(alice);
   for (const args of [['--publisher',publisher],['--via',inboxBot],['--by',alice],['--join','url'],['--after',post],
     ['--from',owner],['--limit','3'],['--text'],['--reviewer',bob],['--result',post]])
-    await expect(forumCommand(agent,[...pin(post),...args],never)).rejects.toThrow();
+    {await expect(forumCommand(agent,[...pin(post),...args],never)).rejects.toThrow();}
   await expect(forumCommand(agent,[...start,'--post',post],never)).rejects.toThrow();
   expect(d.reads.size).toBe(0);
 });

@@ -12,7 +12,7 @@ import { fixture, alice, bob, config, forum } from './board-navigation-fixture.j
 
 type Fixture = ReturnType<typeof fixture>;
 async function mobile(f: Fixture, channel: string, user = alice, customId?: string, body?: string) {
-  let result: any, flags: number | undefined;
+  let result: any; let flags: number | undefined;
   const interaction: any = {
     id: crypto.randomUUID(),
     guildId: '6',
@@ -51,13 +51,13 @@ async function mobile(f: Fixture, channel: string, user = alice, customId?: stri
 const compose = (v: any) => v.components[0].components[0].data.custom_id as string;
 
 for (const native of [false, true])
-  test(
+  {test(
     (native ? 'native' : 'source') +
       ' guarded replies preserve a mobile draft, enforce task scope, and reconcile the winning request',
     async () => {
       const f = fixture();
       const scratch = await mkdtemp(join(tmpdir(), 'dx-guarded-reply-'));
-      let recovered: BoardService | undefined, registry: Store | undefined;
+      let recovered: BoardService | undefined; let registry: Store | undefined;
       try {
         const key = join(scratch, 'agent.key');
         const { agent } = await f.run('pair', alice, 'reader', '--credential-file', key);
@@ -330,4 +330,4 @@ for (const native of [false, true])
       }
     },
     30000
-  );
+  );}

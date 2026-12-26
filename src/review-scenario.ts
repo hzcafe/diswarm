@@ -43,8 +43,8 @@ const invalid = () => new InvalidReview('The Review run lost its original task, 
 
 export class ReviewScenario {
   constructor(
-    private db: Database,
-    private board: BoardService
+    private readonly db: Database,
+    private readonly board: BoardService
   ) {
     db.exec(`CREATE TABLE IF NOT EXISTS board_review_runs(run TEXT PRIMARY KEY,root TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS board_review_areas(run TEXT NOT NULL,area INTEGER NOT NULL,focus TEXT NOT NULL,files TEXT NOT NULL,
@@ -99,7 +99,7 @@ export class ReviewScenario {
     path = path.replace(/\/$/, '');
     focus = focus.trim();
     if (!path || !focus || focus.length > 500 || !request)
-      throw new InvalidReview('Choose a tracked file or directory and a review question of up to 500 characters.');
+      {throw new InvalidReview('Choose a tracked file or directory and a review question of up to 500 characters.');}
     const old = this.db
       .query<
         { selection: string; focus: string },
@@ -108,7 +108,7 @@ export class ReviewScenario {
       .get(run.id, request);
     if (old) {
       if (old.selection !== path || old.focus !== focus)
-        throw new InvalidReview('This interaction already added another review area.');
+        {throw new InvalidReview('This interaction already added another review area.');}
       return;
     }
     if (
@@ -118,7 +118,7 @@ export class ReviewScenario {
         .query('SELECT 1 FROM board_workers w JOIN board_run_workers l ON l.worker=w.id WHERE l.run=? AND w.task=?')
         .get(run.id, run.task)
     )
-      throw new InvalidReview('Review areas can be added until the reporter starts.');
+      {throw new InvalidReview('Review areas can be added until the reporter starts.');}
     const areas = this.areas(run.id);
     if (areas.length >= 24) throw new InvalidReview('This run has reached its 24-area limit.');
     const selected = this.db
@@ -168,7 +168,7 @@ export class ReviewScenario {
     const root = this.board.boundTask(run.task, run.channel, run.boundary);
     if (!root) return 'lost';
     if (root.state === 'completed' && !this.completed(run, root)) return 'lost';
-    let dependencies: (Step | undefined)[] = steps;
+    let dependencies: Array<Step | undefined> = steps;
     if (role.role !== 'report') {
       if (['failed', 'canceled'].includes(root.state)) return 'lost';
       if (root.state === 'waiting') return 'waiting';
@@ -189,7 +189,7 @@ export class ReviewScenario {
         ['failed', 'canceled'].includes(t.state) ||
         (t.state === 'completed' && !this.completed(run, t))
       )
-        return 'lost';
+        {return 'lost';}
       if (t.state !== 'completed') pending = true;
     }
     return pending ? 'waiting' : 'ready';
@@ -200,8 +200,8 @@ export class ReviewScenario {
     const all = this.steps(run.id);
     const sources = role.role === 'report' ? all : role.role === 'verify' ? [all[(role.area - 1) * 2]] : [];
     for (const s of sources)
-      if (!s?.task || !this.bound(s) || !(await this.board.postAccess(member, s.post, 'read')) || !this.bound(s))
-        return false;
+      {if (!s?.task || !this.bound(s) || !(await this.board.postAccess(member, s.post, 'read')) || !this.bound(s))
+        {return false;}}
     return true;
   }
   private area(run: string, n: number) {
@@ -277,7 +277,7 @@ export class ReviewScenario {
     if (!role || !job.thread) throw invalid();
     let document: unknown[] | ReviewReport;
     if (role.role === 'find')
-      document = await checkedFindings(output.findings, this.area(run.id, role.area).files, spec);
+      {document = await checkedFindings(output.findings, this.area(run.id, role.area).files, spec);}
     else if (role.role === 'verify') {
       const finder = this.evidenceSource(run, this.steps(run.id)[(role.area - 1) * 2], acceptedFindings);
       if (finder.source.thread === job.thread) throw invalid();
@@ -304,14 +304,14 @@ export class ReviewScenario {
         )
         .get(run.id, Date.now(), job.id, job.task, job.epoch, job.thread, turn, role.role)
     )
-      throw invalid();
+      {throw invalid();}
     this.db
       .query('INSERT OR IGNORE INTO board_review_results VALUES(?,?,?,?,?,?,?)')
       .run(run.id, job.task, job.id, job.thread, turn, job.epoch, json);
     const saved = this.result(run, job.task);
     if (!saved || saved.worker !== job.id || saved.document !== json || saved.turn !== turn) throw invalid();
     if (!Array.isArray(document))
-      return 'Review complete. ' + document.issues.length + ' confirmed issues. Open Read report on the run card.';
+      {return 'Review complete. ' + document.issues.length + ' confirmed issues. Open Read report on the run card.';}
     return role.role === 'find'
       ? document.length + ' findings submitted for independent verification.'
       : role.role === 'verify'
@@ -326,7 +326,7 @@ export class ReviewScenario {
       this.gate(run, root) !== 'ready' ||
       !this.completed(run, root)
     )
-      throw invalid();
+      {throw invalid();}
     const reporter = this.result(run, root.id)!;
     const document = acceptedReport.parse(JSON.parse(reporter.document));
     const grouped = Array.isArray(document) ? undefined : document;
@@ -341,8 +341,8 @@ export class ReviewScenario {
       ])
     );
     const areas = this.verified(run);
-    const entries = areas.flatMap((a) => a.entries),
-      byId = new Map(entries.map((e) => [e.id, e]));
+    const entries = areas.flatMap((a) => a.entries);
+      const byId = new Map(entries.map((e) => [e.id, e]));
     const ordered = [...priority.map((id) => byId.get(id)!), ...entries.filter((e) => e.disposition !== 'confirmed')];
     const lines = [
       'Review report',
@@ -355,7 +355,7 @@ export class ReviewScenario {
       priority.length ? priority.length + ' confirmed findings' : 'No confirmed findings'
     ];
     for (const e of ordered)
-      lines.push(
+      {lines.push(
         '',
         ...(headings.get(e.id) ?? []),
         '[' + e.disposition + '] ' + e.id + ' · ' + e.severity + ' · ' + JSON.stringify(e.path) + ':' + e.line,
@@ -363,15 +363,15 @@ export class ReviewScenario {
         e.observation,
         e.evidence,
         'Verification · ' + e.reason
-      );
+      );}
     for (const a of areas)
-      lines.push(
+      {lines.push(
         '',
         'Area ' + a.area + ' · ' + a.files + ' tracked entries · ' + a.entries.length + ' findings',
         'Manifest SHA-256 ' + a.manifestSha256,
         ...(a.focus ? ['Focus · ' + a.focus] : []),
         ...[a.finder, a.verifier].map(s => `Task ${s.task} · post ${s.post} · worker ${s.worker} · session ${s.thread} · turn ${s.turn}`)
-      );
+      );}
     return lines.join('\n') + '\n';
   }
 }

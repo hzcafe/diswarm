@@ -17,7 +17,7 @@ export function isSessionStarter(message: { author: { bot?: boolean }; component
   return cardText.includes(instructions) || cardText.includes(prefix);
 }
 
-export function chatTagIds(tags: readonly { id: string; name: string }[] = []) {
+export function chatTagIds(tags: ReadonlyArray<{ id: string; name: string }> = []) {
   return tags.filter(tag => tag.name.trim().toLowerCase() === 'diswarm chat').map(tag => tag.id);
 }
 

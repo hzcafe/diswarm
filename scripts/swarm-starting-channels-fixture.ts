@@ -67,15 +67,15 @@ export async function verifyStartingChannels(
   const phone = invitationPhone(() => board, config.guildId, board.tasks.forum, post, member);
   const cli = boardCommands(config.stateDir);
   const file = (name: string) => join(config.stateDir, name);
-  const invite = file('starting-invite.key'),
-    key = file('starting-worker.key'),
-    next = file('starting-second.key');
-  const spaces = board.spaces!,
-    secondBoard = 'studio',
-    notes = 'work/notes',
-    hidden = 'work/private';
-  const founder = { member: manager },
-    target = 'discord:' + member;
+  const invite = file('starting-invite.key');
+    const key = file('starting-worker.key');
+    const next = file('starting-second.key');
+  const spaces = board.spaces!;
+    const secondBoard = 'studio';
+    const notes = 'work/notes';
+    const hidden = 'work/private';
+  const founder = { member: manager };
+    const target = 'discord:' + member;
   await spaces.create(founder, secondBoard);
   await spaces.channel(founder, secondBoard, notes, false, 'notes');
   await spaces.channel(founder, secondBoard, hidden, true, 'private');

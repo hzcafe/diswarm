@@ -25,8 +25,8 @@ type Receipt = {
 
 export class RunSteerHistory {
   constructor(
-    private store: Store,
-    private board: BoardService
+    private readonly store: Store,
+    private readonly board: BoardService
   ) {
     store.db.exec(`CREATE TABLE IF NOT EXISTS board_run_steers(
       id TEXT PRIMARY KEY,forum TEXT NOT NULL,interaction TEXT NOT NULL,run TEXT NOT NULL,worker TEXT NOT NULL,actor TEXT NOT NULL,
@@ -42,7 +42,7 @@ export class RunSteerHistory {
     if (!row) return;
     const { run, worker, thread, turn } = target;
     if (!matchesFields(row, { run, worker, thread, turn, actor: member, digest }))
-      throw new Error('This form already submitted a different steer.');
+      {throw new Error('This form already submitted a different steer.');}
     return row.outcome;
   }
   // One transaction writes the run receipt and the daemon correlation.
@@ -63,7 +63,7 @@ export class RunSteerHistory {
             .query('SELECT 1 FROM board_run_steers WHERE forum=? AND interaction=?')
             .get(this.board.tasks.forum, interaction)
         )
-          throw new Error('This Discord interaction already submitted a different steer.');
+          {throw new Error('This Discord interaction already submitted a different steer.');}
         const { binding, post, boundary } = checkTarget();
         this.store.db
           .query(
@@ -87,7 +87,7 @@ export class RunSteerHistory {
             Date.now() + 5000
           );
         if (!this.store.beginSteer(id, binding, target.turn, { runSteer: true }))
-          throw new Error('This steer already has a daemon correlation.');
+          {throw new Error('This steer already has a daemon correlation.');}
         return { binding } as const;
       })
       .immediate();
@@ -134,14 +134,14 @@ export class RunSteerHistory {
           !(await this.board.postAccess(row.actor, row.origin, 'write')) ||
           !(await this.board.postAccess(row.actor, row.post, 'write'))
         )
-          throw new Error('The steering receipt audience is unavailable.');
+          {throw new Error('The steering receipt audience is unavailable.');}
         if (
           closed() ||
           !allowed(row.actor) ||
           !this.board.boundTask(row.originTask, row.origin, row.originBoundary) ||
           !this.board.boundTask(row.task, row.post, row.boundary)
         )
-          throw new Error('The steering receipt post changed.');
+          {throw new Error('The steering receipt post changed.');}
         return work();
       };
       try {

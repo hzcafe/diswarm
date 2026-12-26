@@ -61,7 +61,7 @@ test('a large plan can be reviewed privately and released once from the Inbox',a
   expect(messages).toHaveLength(2);
   expect(d.reads.has(neighbor)).toBe(false);
   const launch=async()=>await forumCommand(await d.open(publisher),['serve','publish','--once','--from',owner,'--via',inboxBot,
-    '--post',post,'--project','sample','--base',d.base,...d.repo]) as {events:{plan:string}[];unavailable:string[]};
+    '--post',post,'--project','sample','--base',d.base,...d.repo]) as {events:Array<{plan:string}>;unavailable:string[]};
   const firstRun=await launch();
   expect(firstRun.events).toMatchObject([{post,action:'published'}]);
   expect(d.posts.size).toBe(35);

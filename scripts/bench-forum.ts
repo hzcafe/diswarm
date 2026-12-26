@@ -10,7 +10,7 @@ import { KeyedQueue } from '../src/keyed-queue.js';
 type Source = { forum: string; get: REST['get'] };
 
 function simulated(): Source {
-  const guild = '100000000000000001', forum = '100000000000000002', user = '100000000000000003';
+  const guild = '100000000000000001'; const forum = '100000000000000002'; const user = '100000000000000003';
   const threads = Array.from({ length: 243 }, (_, i) => {
     const id = String(200000000000000000n + BigInt(i));
     return { id, name: 'Task ' + i, owner_id: user, guild_id: guild, parent_id: forum, type: ChannelType.PublicThread, last_message_id: id };
@@ -44,7 +44,7 @@ async function pilot(before?: string): Promise<Source> {
     if (channel && channel !== forum) assert(compareIds(channel, limit) < 0, 'Outside benchmark window');
     const result = await rest.get(route, options);
     if (route !== Routes.guildActiveThreads(config.guildId)) return result;
-    const { threads } = result as { threads: { id: string }[] };
+    const { threads } = result as { threads: Array<{ id: string }> };
     return { threads: threads.filter(t => compareIds(t.id, limit) < 0) };
   } };
 }
@@ -52,7 +52,7 @@ async function pilot(before?: string): Promise<Source> {
 // The same scan on both sides keeps pagination, permissions and replay identical.
 async function measure(source: Source, serial: boolean) {
   const queue = new KeyedQueue();
-  let reads = 0, active = 0, peak = 0;
+  let reads = 0; let active = 0; let peak = 0;
   const agent = await ForumAgent.connect({
     get(route, options) {
       const request = async () => {
@@ -63,7 +63,7 @@ async function measure(source: Source, serial: boolean) {
       };
       return serial ? queue.run('discord', request) : request();
     },
-    async post() { throw Error('Read-only benchmark'); }
+    async post() { throw new Error('Read-only benchmark'); }
   }, source.forum);
   const start = performance.now();
   const result = await agent.scan();

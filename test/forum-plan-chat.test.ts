@@ -13,7 +13,7 @@ import { phone } from './fixtures/forum-phone.js';
 
 const settings={bot:inboxBot,forumPlanPublishers:[publisher],forumQuestionOwners:{[publisher]:owner},allowAnswers:true};
 const address='<@'+alice+'> ';
-const never:Respond=async()=>{throw Error('Unexpected model turn');};
+const never:Respond=async()=>{throw new Error('Unexpected model turn');};
 type Join=Awaited<ReturnType<typeof inspectJoin>>;
 type Delivery=Awaited<ReturnType<typeof listenResults>>;
 
@@ -170,18 +170,18 @@ test('losing Discord’s send response recovers the exact reply without scanning
   const outside=await proposal(t,[{text:'Unrelated'}]);
   t.send(outside.post,owner,address+'Secret');
   t.send(t.post,owner,address+'Update?');
-  const api=t.api(alice), get=api.get, post=api.post;
+  const api=t.api(alice); const get=api.get; const post=api.post;
   t.reads.clear();
   let sends=0;
   api.get=async(path,opts)=>{
-    if(path===Routes.guildActiveThreads(guild)||path.includes('/archived')) throw Error('Unexpected directory scan');
+    if(path===Routes.guildActiveThreads(guild)||path.includes('/archived')) throw new Error('Unexpected directory scan');
     return get(path,opts);
   };
   api.post=async(path,opts)=>{
     expect(path).toBe(Routes.channelMessages(t.post));
     await post(path,opts);
     sends++;
-    throw Error('Lost response');
+    throw new Error('Lost response');
   };
   const worker=await ForumAgent.connect(api,forum,t.now);
   const run=await forumCommand(worker,t.args,async()=> 'Recovered') as Delivery;

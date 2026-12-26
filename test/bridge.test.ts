@@ -27,11 +27,11 @@ const binding: Binding = { threadId: 't1', channelId: 'c1', parentThreadId: null
 
 class FakeCodex extends EventEmitter implements CodexPort {
   connected = true; epoch = 'connection-1';
-  calls: { method: string; params: any }[] = [];
-  responses: { id: string | number; result: any }[] = [];
+  calls: Array<{ method: string; params: any }> = [];
+  responses: Array<{ id: string | number; result: any }> = [];
   thread: Thread = { id: 't1', cwd: '/work/project', status: { type: 'idle' }, canAcceptDirectInput: true };
   turns: Turn[] = [];
-  queue: { id: string; clientUserMessageId: string }[] = [];
+  queue: Array<{ id: string; clientUserMessageId: string }> = [];
   failAdd = false;
   rateLimits: AccountRateLimits = { rateLimits: { limitId: 'codex', primary: { usedPercent: 35, windowDurationMins: 10080, resetsAt: null } } };
   /** What `account/usage/read` reports for a thread. Null is an account without a billing route. */
@@ -46,7 +46,7 @@ class FakeCodex extends EventEmitter implements CodexPort {
     else if (method === 'thread/resume') result = { thread: this.thread };
     else if (method === 'thread/loaded/list') result = { data: [this.thread.id] };
     else if (method === 'thread/turns/list') {
-      const start = Number(params.cursor ?? 0), end = start + Number(params.limit ?? 50);
+      const start = Number(params.cursor ?? 0); const end = start + Number(params.limit ?? 50);
       result = { data: this.turns.toReversed().slice(start, end), nextCursor: end < this.turns.length ? String(end) : null };
     }
     else if (method === 'thread/queue/list') result = { data: [...this.queue] };
@@ -64,11 +64,11 @@ class FakeCodex extends EventEmitter implements CodexPort {
   async respond(id: string | number, result: any): Promise<void> { this.responses.push({ id, result }); }
 }
 class FakeChat implements ChatPort {
-  sent: { channel: string; delivery: Delivery; nonce: string; id: string }[] = [];
-  edits: { channel: string; id: string; delivery: Delivery }[] = [];
+  sent: Array<{ channel: string; delivery: Delivery; nonce: string; id: string }> = [];
+  edits: Array<{ channel: string; id: string; delivery: Delivery }> = [];
   fail = false;
   missing = new Set<string>();
-  created: { thread: ThreadDescriptor; replacing?: string }[] = [];
+  created: Array<{ thread: ThreadDescriptor; replacing?: string }> = [];
   async checkThread(channel: string): Promise<void> { if (this.missing.has(channel)) throw new MissingThreadError(channel); }
   async createThread(thread: ThreadDescriptor, replacing?: string): Promise<string> {
     this.created.push({ thread, replacing }); return `created-${this.created.length}`;
@@ -82,7 +82,7 @@ class FakeChat implements ChatPort {
     await this.checkThread(channel); this.edits.push({ channel, id, delivery });
   }
 }
-const cleanup: (() => void | Promise<void>)[] = [];
+const cleanup: Array<() => void | Promise<void>> = [];
 afterEach(async () => { for (const fn of cleanup.splice(0).reverse()) await fn(); });
 function fixture(store = new Store(':memory:'), settings = config) {
   store.saveBinding({ ...binding });
@@ -97,12 +97,12 @@ function approval(id: string | number = 9): ApprovalRequest {
 
 test('discovery stops when the daemon cycles through previously visited pages', async () => {
   const { bridge, codex } = fixture();
-  const cursors: (string | null)[] = [];
+  const cursors: Array<string | null> = [];
   const request = codex.request.bind(codex);
   codex.request = async <T>(method: string, params: Record<string, string | null> = {}) => {
     if (method !== 'thread/loaded/list') return request<T>(method, params);
     cursors.push(params.cursor ?? null);
-    if (cursors.length > 3) throw Error('Requested a fourth page');
+    if (cursors.length > 3) throw new Error('Requested a fourth page');
     return { data: [], nextCursor: params.cursor === 'a' ? 'b' : 'a' } as T;
   };
   await expect(bridge.codexSessions.sessions()).rejects.toThrow('repeated a page');
@@ -591,7 +591,7 @@ test('usage reads fresh account limits and remembers separate parent/subagent co
   codex.threadUsage = { threadId: 't1', estimatedUsageCreditsMicros: 1, estimatedUsageUsdMicros: 1_250_000, nativeUsageUsdMicros: 3_000_000, groups: [] };
   expect((await bridge.usage('c1', 'alice')).content).toContain('**Session cost · $3.00**');
   // A daemon without the request still shows the rest of the card.
-  codex.threadUsage = Error('Method not found');
+  codex.threadUsage = new Error('Method not found');
   const older = await bridge.usage('c1', 'alice');
   expect(older.content).toContain('60% left');
   expect(older.content).not.toContain('Session cost');
@@ -1201,9 +1201,9 @@ test('progress updates preserve delivery backoff and coalesce before the retry',
   await bridge.codexSessions.notification({ method: 'turn/started', params: { threadId: 't1', turn: { id: 'live', status: 'inProgress' } } });
   chat.fail = true; await bridge.flush();
   const before = store.db.query<{ nextAttempt: number }, []>('SELECT nextAttempt FROM outbox').get()!.nextAttempt;
-  for (const command of ['first', 'second', 'latest']) await bridge.codexSessions.notification({ method: 'item/started', params: {
+  for (const command of ['first', 'second', 'latest']) {await bridge.codexSessions.notification({ method: 'item/started', params: {
     threadId: 't1', turnId: 'live', item: { id: command, type: 'commandExecution', command },
-  } });
+  } });}
   expect(store.db.query<{ nextAttempt: number }, []>('SELECT nextAttempt FROM outbox').get()!.nextAttempt).toBe(before);
   chat.fail = false; await bridge.flush();
   expect(chat.sent).toHaveLength(0);
@@ -1251,9 +1251,9 @@ test('progress edits leave pending approval controls on their separate card', as
 test('subagents have independent turn cards and terminal failure states survive late events', async () => {
   const { bridge, chat, store } = fixture();
   store.saveBinding({ ...binding, threadId: 'child', parentThreadId: 't1', label: 'Reviewer' });
-  for (const threadId of ['t1', 'child']) await bridge.codexSessions.notification({ method: 'turn/started', params: {
+  for (const threadId of ['t1', 'child']) {await bridge.codexSessions.notification({ method: 'turn/started', params: {
     threadId, turn: { id: 'same-id', status: 'inProgress' },
-  } });
+  } });}
   await bridge.flush();
   expect(chat.sent).toHaveLength(2);
   await bridge.codexSessions.notification({ method: 'turn/completed', params: { threadId: 'child', turn: { id: 'same-id', status: 'failed', error: { message: 'Connection lost' } } } });
@@ -1290,7 +1290,7 @@ test('Claude permissions keep both decisions with a rejected card, an oversized 
   await bridge.flush();
   const send = chat.send.bind(chat);
   chat.send = async (channel, delivery, nonce) => {
-    if (delivery.approvalReview && delivery.card) throw Object.assign(Error('Invalid card'), { code:50035 });
+    if (delivery.approvalReview && delivery.card) throw Object.assign(new Error('Invalid card'), { code:50035 });
     return send(channel, delivery, nonce);
   };
   const verdict = (sdk.queries[0]!.options.canUseTool as CanUseTool)('Write', { content: '[REDACTED]' + 'x'.repeat(4500) },

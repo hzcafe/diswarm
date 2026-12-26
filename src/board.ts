@@ -130,7 +130,7 @@ export function currentQuestion(task: Task, command: Extract<BoardCommand, { act
 
 export function checkReviewCandidate(task: Task, review?: ReviewCandidate) {
   if (task.review && !isDeepStrictEqual(task.review, review))
-    throw new Error('Complete the pending independent review with its original candidate.');
+    {throw new Error('Complete the pending independent review with its original candidate.');}
 }
 
 export function taskResult(value?: string | null) {
@@ -143,7 +143,7 @@ export function checkCancelOrReopen(task: Task, actor: string, command: Extract<
   if (actor !== task.owner) throw new Error('Only the task creator can ' + command.action + ' it');
   if ((command.expectedEpoch !== undefined && command.expectedEpoch !== task.epoch) ||
       (command.expectedState !== undefined && command.expectedState !== task.state))
-    throw new Error('This task control is out of date');
+    {throw new Error('This task control is out of date');}
   if (command.action === 'reopen' && task.state !== 'failed') throw new Error('Only a failed task can be reopened');
   if (task.state === 'completed' || task.state === 'canceled') throw new Error('Task is ' + task.state);
 }
@@ -166,7 +166,7 @@ export function taskText(text: string) {
 
 export function prerequisitesReady(prerequisites: readonly Task[], existing: readonly string[] = []) {
   if (prerequisites.some(task => task.state === 'canceled' && !existing.includes(task.id)))
-    throw new Error('A canceled task cannot be a new prerequisite');
+    {throw new Error('A canceled task cannot be a new prerequisite');}
   return prerequisites.every(task => task.state === 'completed');
 }
 export type BoardEventRow = { seq: number; root: string; actor: string; at: number; fact: string };
@@ -175,10 +175,10 @@ type View = Task & { proof: string | null };
 const leaseMs = taskLeaseSeconds * 1000;
 
 export function foldBoardTask(task: View | undefined, row: Omit<Row, 'fact'>, fact: BoardFact): View {
-  if (fact.type === 'message.posted') return {
+  if (fact.type === 'message.posted') {return {
     id: row.root, cursor: row.seq, text: fact.text, owner: row.actor, needs: [],
     channel: null, state: 'waiting', holder: null, epoch: 0, proof: null, until: null, result: null
-  };
+  };}
   if (!task) throw new Error('Board task has no root event');
   switch (fact.type) {
     case 'task.created': return { ...task, owner: row.actor, needs: fact.needs, channel: fact.channel, recordAfter: fact.recordAfter };
@@ -231,7 +231,7 @@ const managedTasks = `(SELECT forum,id,view,
 
 export class TaskViews {
   private readonly projection;
-  constructor(private db: Store['db'], readonly forum: string, ticket?: string) {
+  constructor(private readonly db: Store['db'], readonly forum: string, ticket?: string) {
     this.projection = ticket === undefined ? {
       from: 'board_tasks', keys: [forum], recording: sourceRecording,
       labels: "board_labels l WHERE l.forum=t.forum AND l.root=t.id AND l.entry=json_extract(t.view,'$.cursor') AND l.key=?"
@@ -241,7 +241,7 @@ export class TaskViews {
     };
   }
   private query(condition: string) {
-    return this.db.query<TaskRow, (number | string)[]>(`SELECT t.view FROM ${this.projection.from} t WHERE t.forum=? AND ${condition}`);
+    return this.db.query<TaskRow, Array<number | string>>(`SELECT t.view FROM ${this.projection.from} t WHERE t.forum=? AND ${condition}`);
   }
   protected stored(id: string) {
     const row = this.query('t.id=?').get(...this.projection.keys, id);
@@ -275,9 +275,9 @@ export class TaskViews {
     id?: string
   ): Task[] {
     if (!Number.isSafeInteger(after) || after < 0 || !Number.isSafeInteger(limit) || limit < 1)
-      throw new Error('Invalid task list cursor');
-    const clauses: string[] = [], args: (string | number)[] = [];
-    const add = (clause: string, ...values: (string | number)[]) => {
+      {throw new Error('Invalid task list cursor');}
+    const clauses: string[] = []; const args: Array<string | number> = [];
+    const add = (clause: string, ...values: Array<string | number>) => {
       clauses.push(clause);
       args.push(...values);
     };
@@ -315,11 +315,11 @@ export class TaskBoard extends TaskViews {
   readonly reactions: BoardReactions;
   readonly activity: BoardActivity;
   constructor(
-    private store: Store,
+    private readonly store: Store,
     forum: string,
-    private publish: (task: Task, detachedPost?: string) => void,
-    private now = Date.now,
-    private ownsAgent: (owner: string, id: string) => boolean = () => false
+    private readonly publish: (task: Task, detachedPost?: string) => void,
+    private readonly now = Date.now,
+    private readonly ownsAgent: (owner: string, id: string) => boolean = () => false
   ) {
     super(store.db, forum);
     store.db.exec(`
@@ -365,7 +365,7 @@ export class TaskBoard extends TaskViews {
   }
   recoveredRecord(kind: keyof typeof recoveryRecords, origin: string, id: string) {
     if (!/^[a-f0-9]{64}$/.test(origin) || !id || id.length > 512)
-      throw new Error('Supply the recovered native origin and native ID.');
+      {throw new Error('Supply the recovered native origin and native ID.');}
     const { table, fields, key } = recoveryRecords[kind];
     if (!hasTable(this.store.db, table)) throw new Error('No recovered task history for this forum.');
     const row = this.store.db
@@ -396,12 +396,12 @@ export class TaskBoard extends TaskViews {
   }
   lastSequence(root?: string): number {
     if (root !== undefined)
-      return this.store.db
+      {return this.store.db
         .query<
           { seq: number },
           [string, string]
         >('SELECT COALESCE(MAX(seq),0) AS seq FROM board_events WHERE forum=? AND root=?')
-        .get(this.forum, root)!.seq;
+        .get(this.forum, root)!.seq;}
     return this.store.db
       .query<{ seq: number }, [string]>('SELECT COALESCE(MAX(seq),0) AS seq FROM board_events WHERE forum=?')
       .get(this.forum)!.seq;
@@ -441,7 +441,7 @@ export class TaskBoard extends TaskViews {
     partition = this.forum,
     guidance?: ReadonlyMap<number, string>
   ): Generator<string> {
-    const page = this.store.db.query<Row, (string | number)[]>(`SELECT seq,actor,fact FROM board_events e
+    const page = this.store.db.query<Row, Array<string | number>>(`SELECT seq,actor,fact FROM board_events e
       WHERE forum IN (?,?) AND root=? AND seq>? AND seq<=?
         AND json_extract(fact,'$.type') IN ('message.replied','message.edited','task.blocked','task.unblocked','task.failed','task.reopened')
         AND COALESCE(json_extract(e.fact,'$.hostOnly'),0)=0
@@ -538,9 +538,9 @@ export class TaskBoard extends TaskViews {
   }
   discussionBoundary(task: Task, partition = this.forum) {
     if (!task.channel || !task.recordAfter)
-      return this.store.db.query<{ seq: number }, [string, string]>(
+      {return this.store.db.query<{ seq: number }, [string, string]>(
         "SELECT COALESCE(MAX(seq),0) AS seq FROM board_events WHERE forum=? AND root=? AND json_extract(fact,'$.type')='thread.unlinked'"
-      ).get(this.forum, task.id)!.seq;
+      ).get(this.forum, task.id)!.seq;}
     const row = this.store.db
       .query<{ seq: number }, [string, string, string, string, string]>(
         `SELECT seq FROM board_events
@@ -554,7 +554,7 @@ export class TaskBoard extends TaskViews {
   checkDiscussionEntry(task: Task, entry: number | undefined) {
     const target = this.messageTarget(task, entry);
     if (target.hostOnly || (target.seq !== task.cursor && target.seq <= this.discussionBoundary(task)))
-      throw new Error('This entry is outside the recorded discussion.');
+      {throw new Error('This entry is outside the recorded discussion.');}
     return target;
   }
   events(
@@ -567,7 +567,7 @@ export class TaskBoard extends TaskViews {
   ): BoardHistoryEntry[] {
     if (!Number.isSafeInteger(after) || after < 0) throw new Error('Invalid history cursor');
     if (before !== undefined && (!Number.isSafeInteger(before) || before <= 0))
-      throw new Error('Invalid history cursor');
+      {throw new Error('Invalid history cursor');}
     const slice: HistorySlice = before === undefined ? ['after', after] : ['before', after, before];
     return this.readHistory(slice, id, { currentDiscussion, partition: nativePartition, task: managedTask });
   }
@@ -576,7 +576,7 @@ export class TaskBoard extends TaskViews {
   }
   private readHistory([range, ...bounds]: HistorySlice, id: string | undefined,
     { currentDiscussion, partition = this.forum, task }: HistoryScope = {}): BoardHistoryEntry[] {
-    const params: (string | number)[] = [...new Set([this.forum, partition])];
+    const params: Array<string | number> = [...new Set([this.forum, partition])];
     let sql = `SELECT seq,root,actor,at,fact FROM board_events WHERE forum IN (${params.map(() => '?').join(',')})`;
     if (id) {
       task ??= this.get(id);
@@ -584,18 +584,18 @@ export class TaskBoard extends TaskViews {
       params.push(id, task.cursor, currentDiscussion ? this.discussionBoundary(task, partition) : 0);
       if (currentDiscussion) sql += " AND COALESCE(json_extract(fact,'$.hostOnly'),0)=0";
     }
-    const rows = this.store.db.query<BoardEventRow, (string | number)[]>(sql + ' AND ' + historyRanges[range]).all(...params, ...bounds);
+    const rows = this.store.db.query<BoardEventRow, Array<string | number>>(sql + ' AND ' + historyRanges[range]).all(...params, ...bounds);
     return rows.map(({ seq, root, actor, at, fact }) => {
       const event = readHistoryFact(fact);
       if (currentDiscussion && isBoardReply(event) && !event.source &&
           this.withdrawn(root,event.revises ?? seq,partition))
-        return { seq, root, actor, at, type: 'message.deleted' as const, revises: event.revises ?? seq };
+        {return { seq, root, actor, at, type: 'message.deleted' as const, revises: event.revises ?? seq };}
       return { seq, root, actor, at, ...event };
     });
   }
   checkEvidence(id: string, seq: number, hash: string, scoped: boolean, partition?: string, task?: Task) {
     if (!Number.isSafeInteger(seq) || seq < 1 || !/^[a-f0-9]{64}$/.test(hash))
-      throw new Error('Invalid evidence entry.');
+      {throw new Error('Invalid evidence entry.');}
     if (scoped && !partition) this.checkDiscussionEntry(task ?? this.get(id), seq);
     const entry = this.historyEntry(id, seq, { currentDiscussion: scoped, partition, task });
     if (
@@ -603,7 +603,7 @@ export class TaskBoard extends TaskViews {
       !isBoardReply(entry) ||
       !entry.files?.some(file => file.hash === hash)
     )
-      throw new Error('No such file on this task entry');
+      {throw new Error('No such file on this task entry');}
     if (scoped && entry.source) {
       const latest = this.source(entry.source.channel, entry.source.message, partition);
       const { attachmentIds } = entry.source;
@@ -618,7 +618,7 @@ export class TaskBoard extends TaskViews {
             file.hash === hash && original.includes(discordFileId(file, i, files, latest.attachmentIds))
         )
       )
-        throw new Error('This file was removed from the task discussion.');
+        {throw new Error('This file was removed from the task discussion.');}
     }
   }
   private project(row: Row, previous?: View): View {
@@ -626,21 +626,21 @@ export class TaskBoard extends TaskViews {
     const view = foldBoardTask(previous, row, fact);
     if (fact.type === 'message.reacted') this.reactions.project(row.root, fact.entry, fact.change, row.seq);
     if (fact.type === 'message.labeled')
-      for (const [key, value] of Object.entries(fact.changes)) {
+      {for (const [key, value] of Object.entries(fact.changes)) {
         if (value === null)
-          this.store.db
+          {this.store.db
             .query('DELETE FROM board_labels WHERE forum=? AND root=? AND entry=? AND key=?')
-            .run(this.forum, row.root, fact.entry, key);
+            .run(this.forum, row.root, fact.entry, key);}
         else
-          this.store.db
+          {this.store.db
             .query(
               'INSERT INTO board_labels VALUES (?,?,?,?,?) ON CONFLICT(forum,root,entry,key) DO UPDATE SET value=excluded.value'
             )
-            .run(this.forum, row.root, fact.entry, key, value);
-      }
+            .run(this.forum, row.root, fact.entry, key, value);}
+      }}
     if (fact.type === 'task.created' || fact.type === 'task.needs_changed') {
       if (fact.type === 'task.needs_changed')
-        this.store.db.query('DELETE FROM board_needs WHERE forum=? AND dependent=?').run(this.forum, row.root);
+        {this.store.db.query('DELETE FROM board_needs WHERE forum=? AND dependent=?').run(this.forum, row.root);}
       const insert = this.store.db.query('INSERT INTO board_needs VALUES (?,?,?)');
       for (const prerequisite of fact.needs) insert.run(this.forum, prerequisite, row.root);
     }
@@ -672,7 +672,7 @@ export class TaskBoard extends TaskViews {
       fact.type === 'message.posted' &&
       this.store.db.query('SELECT 1 FROM board_tasks WHERE forum=? AND id=?').get(this.forum, id)
     )
-      throw new Error('Recovered task ID already exists');
+      {throw new Error('Recovered task ID already exists');}
     const previous = fact.type === 'message.posted' ? undefined : this.view(id);
     const row = promoted ?? this.insert(id, actor, fact, at);
     this.project(row, previous);
@@ -686,7 +686,7 @@ export class TaskBoard extends TaskViews {
         .query("SELECT 1 FROM board_events WHERE seq=? AND forum=? AND root=? AND json_extract(fact,'$.hostOnly')=1")
         .get(fact.entry, this.forum, id)
     )
-      fact = { ...fact, hostOnly: true };
+      {fact = { ...fact, hostOnly: true };}
     const data = JSON.stringify(fact);
     const row = this.store.db
       .query('INSERT INTO board_events(forum,root,actor,at,fact) VALUES (?,?,?,?,?)')
@@ -748,7 +748,7 @@ export class TaskBoard extends TaskViews {
       prior.digest !== sha256Json(input) &&
       (legacyInput === undefined || prior.digest !== sha256Json(legacyInput))
     )
-      throw new Error('Request ID already used for another action');
+      {throw new Error('Request ID already used for another action');}
     return JSON.parse(prior.response);
   }
   write<T>(actor: string, request: string, input: unknown, apply: () => T, legacyInput?: unknown): T {
@@ -782,15 +782,15 @@ export class TaskBoard extends TaskViews {
           !task.recordAfter ||
           BigInt(entry.source.message) <= BigInt(task.recordAfter))
       )
-        throw new Error('This message is outside the recorded task conversation');
+        {throw new Error('This message is outside the recorded task conversation');}
       const previous = entry.source && this.source(entry.source.channel, entry.source.message);
       if (
         entry.text.length > 4000 ||
         (!previous && !entry.text.trim() && !entry.files?.length && !entry.notices?.length)
       )
-        throw new Error('Supply a message or file (up to 4000 characters)');
+        {throw new Error('Supply a message or file (up to 4000 characters)');}
       if (previous && (previous.type === 'message.deleted' || previous.editedAt >= (entry.source?.editedAt ?? 0)))
-        return { seq: previous.seq };
+        {return { seq: previous.seq };}
       const { seq } = this.insert(id, actor, { type: previous ? 'message.edited' : 'message.replied', ...entry });
       const target = previous ? this.messageTarget(task, seq) : { seq, author: actor };
       this.activity.posted(task, target.seq, seq, target.author, entry.text, Boolean(previous));
@@ -801,8 +801,8 @@ export class TaskBoard extends TaskViews {
   revisePublishedEntry(task: Task, actor: string, original: number,
     edit: (Pick<BoardEntry, 'text' | 'files' | 'replyTo'> & { at: number; selected: boolean }) | null) {
     if (!this.store.db.inTransaction || !task.channel || this.messageTarget(task, original).author !== actor)
-      throw new Error(edit ? 'A published correction needs the original author and a recorded task.'
-        : 'Withdrawal needs the original author and a recorded task.');
+      {throw new Error(edit ? 'A published correction needs the original author and a recorded task.'
+        : 'Withdrawal needs the original author and a recorded task.');}
     if (!edit) {
       this.activity.removed(task.id, original);
       return this.insert(task.id, actor, { type: 'message.deleted', revises: original }).seq;
@@ -830,7 +830,7 @@ export class TaskBoard extends TaskViews {
       .get(seq, this.forum, task.id);
     const event: BoardFact | undefined = row && JSON.parse(row.fact);
     if (event?.type !== 'message.replied' && event?.type !== 'message.edited')
-      throw new Error('No such message on this task');
+      {throw new Error('No such message on this task');}
     if (!event.source) {
       if (this.withdrawn(task.id,event.revises ?? seq)) throw new Error('This message was removed');
       return { seq: event.revises ?? seq, author: row!.actor, ...(event.hostOnly ? { hostOnly: true as const } : {}) };
@@ -854,7 +854,7 @@ export class TaskBoard extends TaskViews {
         ? { channel: task.channel, boundary: task.recordAfter, after: this.snapshotDiscussion(task).after }
         : undefined;
     if (currentPost && seq !== task.cursor && seq <= currentPost.after)
-      throw new Error('This entry is outside the recorded discussion.');
+      {throw new Error('This entry is outside the recorded discussion.');}
     return { seq, currentPost };
   }
   reactionGroups(actor: string, id: string, entry?: number, postScoped = false) {
@@ -928,7 +928,7 @@ export class TaskBoard extends TaskViews {
           target.author !== actor &&
           !holdsTaskLease(task, actor, this.now())
         )
-          throw new Error('Only the creator, message author or current holder can change these labels');
+          {throw new Error('Only the creator, message author or current holder can change these labels');}
         return this.write(actor, request, { action: 'label', id, entry: target.seq, changes, expected }, () => {
           const previous = this.labels(id, target.seq);
           if (!Object.keys(changes).length) throw new Error('Supply a label to set or unset');
@@ -1024,7 +1024,7 @@ export class TaskBoard extends TaskViews {
     if (task.owner !== actor) throw new Error('Only the task creator can assign it');
     if (taskEnded(task.state)) throw new Error(`Task is ${task.state}`);
     if (command.expectedRevision !== undefined && command.expectedRevision !== (task.assignmentRevision ?? 0))
-      throw new Error('The assignment changed. Reopen the task to review it.');
+      {throw new Error('The assignment changed. Reopen the task to review it.');}
   }
   assignment(task: Task, target: string | null, origin?: TaskScope) {
     return assignmentFact(target === null ? null : this.resolveAssignee(task.owner, target), task, origin);
@@ -1035,7 +1035,7 @@ export class TaskBoard extends TaskViews {
       fact.assignee === (task.assignee ?? null) &&
       JSON.stringify(fact.scope) === JSON.stringify(task.assignmentScope)
     )
-      return task;
+      {return task;}
     return this.append(task.id, actor, fact, task);
   }
   private change(actor: string, command: BoardCommand, origin?: TaskScope, pairedHandoff = false): View {
@@ -1049,7 +1049,7 @@ export class TaskBoard extends TaskViews {
       if (command.labels !== undefined) {
         const changes = planLabels(command.labels);
         if (Object.keys(changes).length)
-          task = this.append(task.id, actor, { type: 'message.labeled', entry: task.cursor, changes }, task);
+          {task = this.append(task.id, actor, { type: 'message.labeled', entry: task.cursor, changes }, task);}
       }
       if (command.assignee !== undefined) task = this.assign(task, actor, command.assignee, origin);
       this.activity.posted(task, task.cursor, task.cursor, actor, task.text);
@@ -1062,7 +1062,7 @@ export class TaskBoard extends TaskViews {
     if (command.action === 'link') {
       if (task.channel === command.channel && (task.recordAfter || !command.recordAfter)) return task;
       if (task.channel !== command.channel && (task.channel || this.inThread(command.channel)))
-        throw new Error('This task or post already has a link');
+        {throw new Error('This task or post already has a link');}
       return append({ type: 'thread.linked', channel: command.channel, recordAfter: command.recordAfter });
     }
     if (command.action === 'assign') {
@@ -1072,9 +1072,9 @@ export class TaskBoard extends TaskViews {
     if (command.action === 'needs') {
       if (task.owner !== actor) throw new Error('Only the task creator can change prerequisites');
       if (task.state !== 'ready' && task.state !== 'waiting' && task.state !== 'blocked')
-        throw new Error(`Cannot change prerequisites while the task is ${task.state}`);
+        {throw new Error(`Cannot change prerequisites while the task is ${task.state}`);}
       if (command.expectedRevision !== undefined && command.expectedRevision !== (task.needsRevision ?? 0))
-        throw new Error('Prerequisites changed. Reopen the task and review its current needs.');
+        {throw new Error('Prerequisites changed. Reopen the task and review its current needs.');}
       const needs = [...new Set(command.needs)];
       if (needs.length === task.needs.length && needs.every((id) => task.needs.includes(id))) return task;
       const ready = prerequisitesReady(needs.map(id => this.get(id)), task.needs);
@@ -1094,16 +1094,16 @@ export class TaskBoard extends TaskViews {
     if (command.action === 'hold') {
       if (task.owner !== actor) throw new Error('Only the task creator can hold it');
       if (task.state !== 'ready' && task.state !== 'waiting')
-        throw new Error(`Cannot hold a task that is ${task.state}`);
+        {throw new Error(`Cannot hold a task that is ${task.state}`);}
       if (
         (command.expectedEpoch !== undefined && task.epoch !== command.expectedEpoch) ||
         (command.expectedState !== undefined && task.state !== command.expectedState) ||
         (command.expectedRevision !== undefined && (task.holdRevision ?? 0) !== command.expectedRevision)
       )
-        throw new Error('This hold form is out of date');
+        {throw new Error('This hold form is out of date');}
       const question = taskReason(command.reason);
       if (command.kind !== undefined && !/^[a-zA-Z0-9._-]{1,64}$/.test(command.kind))
-        throw new Error('Use a hold kind of 1–64 letters, digits, dots, underscores or hyphens');
+        {throw new Error('Use a hold kind of 1–64 letters, digits, dots, underscores or hyphens');}
       return append({ type: 'task.blocked', question, kind: command.kind, ownerHold: true });
     }
     if (command.action === 'unblock') {
@@ -1123,7 +1123,7 @@ export class TaskBoard extends TaskViews {
       return append({ type: 'task.claimed', until: this.now() + leaseMs, epoch: task.epoch + 1, proof: sha256Hex(command.token) });
     }
     if (!holdsLeaseAtEpoch(task, actor, command.epoch, this.now()) || task.proof !== sha256Hex(command.token))
-      throw new Error('This claim is no longer yours');
+      {throw new Error('This claim is no longer yours');}
     switch (command.action) {
       case 'renew': return append({ type: 'task.renewed', until: this.now() + leaseMs });
       case 'release': return append({ type: 'task.released' });
@@ -1136,7 +1136,7 @@ export class TaskBoard extends TaskViews {
     const result = taskResult(command.result);
     const completed = append({ type: 'task.completed', result, reviewedPatch: command.review });
     for (const dependent of this.readyDependents(task.id, id => this.view(id)))
-      this.publish(visible(this.append(dependent.id, 'board', { type: 'task.ready' }, dependent)));
+      {this.publish(visible(this.append(dependent.id, 'board', { type: 'task.ready' }, dependent)));}
     return completed;
   }
   *readyDependents<T extends Task>(completed: string, read: (id: string) => T, partition = this.forum) {
