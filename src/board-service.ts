@@ -555,7 +555,7 @@ export class BoardService {
   }
   private async workerCanPost(ticket: string, actor: string, id: string) {
     const task = this.scopedTask(id);
-    const member = workerLauncher(this.store.db, this.tasks.forum, ticket, actor, task);
+    const member = workerLauncher({ db: this.store.db, forum: this.tasks.forum, ticket }, actor, task);
     return !!(member && task.channel && this.config?.swarm?.launcherUserIds.includes(member) &&
       await this.postAccess(member, task.channel, 'write'));
   }
@@ -1116,7 +1116,7 @@ export class BoardService {
   });
   listen(dir: string): void {
     if (this.config?.boardSpaces)
-      {this.spaces = new BoardSpaces(this.store, this, dir, this.config.boardOperatorUserIds ?? [], this.config.allowedUserIds ?? []);}
+      {this.spaces = new BoardSpaces({ store: this.store, board: this, dir, operators: this.config.boardOperatorUserIds ?? [], allowedPeople: this.config.allowedUserIds ?? [] });}
     if (this.config?.boardNotes !== false) this.notes = new BoardNotes(this.store, this, dir);
     const unix = socketPath(dir);
     mkdirSync(dirname(unix), { recursive: true, mode: 0o700 });

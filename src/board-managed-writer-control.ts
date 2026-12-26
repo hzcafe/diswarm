@@ -52,7 +52,7 @@ async function assignBody(ctx: Access, call: Execution, command: Assign, task: T
   return { body: { for: fact.assignee ? nativeActor(profile(ctx.core, fact.assignee, task)) : null } };
 }
 function claimBody(ctx: Access, { actor, request }: Execution, command: Extract<Control, { action: 'claim' }>, task: Task) {
-  const reservation = reservedWorker(ctx.core.db, ctx.core.forum, ctx.ticket, task.id);
+  const reservation = reservedWorker({ db: ctx.core.db, forum: ctx.core.forum, ticket: ctx.ticket }, task.id);
   const admitted =
     reservation &&
     actor === 'swarm:' + reservation.id &&
@@ -87,7 +87,7 @@ function heldFields(command: HeldControl, task: Task): object {
 function heldBody(ctx: Access, actor: string, command: HeldControl, task: Task) {
   if (!holdsLeaseAtEpoch(task, actor, command.epoch)) throw new Error('This claim is no longer yours');
   const body = heldFields(command, task);
-  if (command.review) verifiedReview(ctx.core.db, ctx.core.forum, ctx.ticket, actor, task, command.review);
+  if (command.review) verifiedReview({ db: ctx.core.db, forum: ctx.core.forum, ticket: ctx.ticket }, actor, task, command.review);
   return { epoch: nativeLeaseEpoch(mappingOf(ctx, task.id), task.epoch), token: command.token, ...body };
 }
 function controller(ctx: Access, { actor, command }: Execution, task: Task) {
@@ -143,7 +143,7 @@ export function claimReady(core: WriterCore, park: NativeWriter, { actor, reques
     const selection = access ? { ...filter, assignee: actor } : filter;
     for (const candidate of ctx.tasks.scan(selection, 0, { actor, owners, rank: 0 })) {
       signal.throwIfAborted();
-      if (reservedWorker(core.db, core.forum, ctx.ticket, candidate.id) || (access && !(await access(candidate.id))))
+      if (reservedWorker({ db: core.db, forum: core.forum, ticket: ctx.ticket }, candidate.id) || (access && !(await access(candidate.id))))
         {continue;}
       const command = { action: 'claim' as const, id: candidate.id, token: claimCredential(core.secret, actor, candidate.id) };
       const task = await execute(ctx, { actor, request, command, input, authorize: () => guard(candidate.id) });

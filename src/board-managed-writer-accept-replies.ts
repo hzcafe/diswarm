@@ -121,7 +121,7 @@ export async function acceptPost(ctx: Access, pending: Pending, command: Managed
   const { core } = ctx;
   return acceptEvent(ctx, { pending, task, row: first, record: () => {
     const receipt = recordManagedReply(core.store, { forum: core.forum, ticket: ctx.ticket, origin: ctx.nativeOrigin }, { actor: pending.actor, command, task }, { row: first, message });
-    acceptWorkerCandidate(core.db, core.forum, ctx.ticket, pending.actor, pending.request, task, receipt.seq, command.files);
+    acceptWorkerCandidate({ db: core.db, forum: core.forum, ticket: ctx.ticket }, { actor: pending.actor, request: pending.request, task, entry: receipt.seq, files: command.files });
     core.db.query('DELETE FROM board_managed_reply_inputs WHERE forum=? AND ticket=? AND actor=? AND request=?')
       .run(core.forum, ctx.ticket, pending.actor, pending.request);
     return receipt;

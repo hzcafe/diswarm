@@ -326,7 +326,7 @@ export async function buildStageReport(dir: string, db: Database, source: Source
   const plan = operation.kind === 'recover'
     ? operation.parked && discussionPlan(db, source, operation.parked)
     : operation.plan;
-  const discussion = plan ? await stageDiscussion(db, plan, source, mappings, native, dir, operation.kind === 'import') : undefined;
+  const discussion = plan ? await stageDiscussion({ db, plan, source, mappings, authority: native, dir, write: operation.kind === 'import' }) : undefined;
   // On macOS the read-only checkpoint needs the SQLite files held open by the native Board.
   const nativeHistory = nativeCheckpoint(dir);
   const format: StageFormat = discussion ? { format: 3, discussion } : { format: 2 };

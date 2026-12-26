@@ -358,7 +358,7 @@ class ReverseProjection {
       this.store.db
         .query('SELECT 1 FROM board_workers WHERE ticket=? AND id=?')
         .get(replyTicket, actor.slice(6)) &&
-      !workerLauncher(this.store.db, this.source.forum, replyTicket, actor, local())
+      !workerLauncher({ db: this.store.db, forum: this.source.forum, ticket: replyTicket }, actor, local())
     )
       {throw incompatible('the supervised worker is outside its registered task post');}
     const reviewed = () => {
@@ -370,7 +370,7 @@ class ReverseProjection {
         >('SELECT command FROM board_managed_requests WHERE forum=? AND ticket=? AND actor=? AND event=?')
         .get(this.source.forum, replyTicket, actor, row.event_id);
       const review = request && workerRequest.parse(JSON.parse(request.command)).review;
-      if (review) return verifiedReview(this.store.db, this.source.forum, replyTicket, actor, local(), review);
+      if (review) return verifiedReview({ db: this.store.db, forum: this.source.forum, ticket: replyTicket }, actor, local(), review);
     };
     const copy = this.published(m.id);
     const publication = e.type === 'message.posted' ? this.publications.get(m.id) : undefined;

@@ -40,7 +40,7 @@ function decode(ctx: Access, id: string, base: Task) {
   for (const actor of [base.assignee, base.holder])
     {if (actor && id === nativeActor(profile(ctx.core, actor, base))) return actor;}
   const actor = canonicalBoardActor(id);
-  if (actor !== undefined && (workerLauncher(ctx.core.db, ctx.core.forum, ctx.ticket, actor, base) ||
+  if (actor !== undefined && (workerLauncher({ db: ctx.core.db, forum: ctx.core.forum, ticket: ctx.ticket }, actor, base) ||
       /^(?:discord:\d{1,20}|local:\d+\+[\w.-]{1,80})$/.test(actor))) return actor;
   throw new Error('Unknown native worker identity.');
 }

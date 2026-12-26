@@ -45,7 +45,7 @@ function checkAttribution(ctx: Access, { pending, command, events }: Lifecycle, 
 }
 function applyReview(ctx: Access, { pending, command }: Lifecycle, previous: Task, task: Task) {
   if ((command.action !== 'ask' && command.action !== 'complete') || !command.review) return;
-  const proof = verifiedReview(ctx.core.db, ctx.core.forum, ctx.ticket, pending.actor, previous, command.review);
+  const proof = verifiedReview({ db: ctx.core.db, forum: ctx.core.forum, ticket: ctx.ticket }, pending.actor, previous, command.review);
   if (command.action === 'complete') task.reviewedPatch = proof;
   else task.review = proof;
 }

@@ -50,7 +50,7 @@ function replyDestination(ctx: Access, { incoming }: PostRequest, task: Task, sc
 function checkWorker(ctx: Access, { actor, request }: PostRequest, task: Task) {
   if (!actor.startsWith('swarm:')) return;
   const { core } = ctx;
-  if (!workerLauncher(core.db, core.forum, ctx.ticket, actor, task))
+  if (!workerLauncher({ db: core.db, forum: core.forum, ticket: ctx.ticket }, actor, task))
     {throw new Error('The worker is outside its registered task post.');}
   if (
     request === actor.slice(6) + '-candidate' &&
