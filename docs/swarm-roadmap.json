@@ -1,0 +1,205 @@
+{
+  "title": "Diswarm · From a phone request to a reviewed change",
+  "asOf": "2026-12-26",
+  "status": "Proposal. The experiments use existing commands. None of the proposed controls has been released.",
+  "mission": "A member can give a trusted worker a task, answer its question, replace an unavailable reviewer and retrieve the reviewed change from one Discord forum. After each machine is set up, normal operation needs no shell.",
+  "decision": "Start with one named author and a separate reviewer. Increase parallelism only when ready work waits and review keeps up. Keep a tagged pool available for open work. Keep collaboration in Discord and preserve native Codex and Claude Code behavior.",
+  "measure": {
+    "primary": "Independently accepted changes that apply cleanly and pass a separate behavioral check per 100,000 measured tokens, reported by harness and task class. Track first-attempt success and all retries.",
+    "accounting": "Include planner, author, reviewer, retries and paid follow-ups when available. Group by accepted task and revision. Report missing turns, interruptions and partial coverage separately. Suppress cross-run efficiency rankings when samples are incomplete or incomparable. Token counts are neither money nor a remaining account balance.",
+    "supporting": "Time to first valid claim, time to verified result, review queue age, operator touches, lost claims, Discord reads and repeated writes. Show medians and ranges for small fixtures. Separate authoring, review, question wait and outage time.",
+    "invariants": "No unapproved tool execution, self-review, stale result adoption, duplicate accepted result or unrelated-session delivery. A breach stops rollout. Retain the original messages and evidence."
+  },
+  "sequence": [
+    {
+      "id": "M0",
+      "name": "Select and verify the release candidate",
+      "dependsOn": [],
+      "why": "The parallel cleanup branch and the original acceptance runner changed child-process handling independently. The active claude-parity branch then added new lint rules. A rehearsal on the old combination cannot certify the current tip.",
+      "deliver": "Keep the existing child environment isolation and signal failure handling. Treat the experimental cleanup port as evidence only. At ec690c1, test/prose.test.ts checks for registered verify commands, so add a verify lint tier with the new job. Make package depend on both check and lint so release inherits both conditions.",
+      "accept": "Require a clean acceptance invocation on the selected release commit, zero lint findings including size limits, and a CI dependency test that blocks packaging and release on lint failure. Rehearse a rejected pull request and a clean merge before making lint required on master.",
+      "rollback": "Discard the disposable candidate. Keep both original branch tips and the running bridge in place."
+    },
+    {
+      "id": "M1",
+      "name": "Explain why work is waiting",
+      "dependsOn": [
+        "M0"
+      ],
+      "why": "A successful identity check can coexist with three failed claims. A second worker correctly leaves a named assignment alone.",
+      "deliver": "Add a read-only worker diagnostic and actionable local service events. Identify the selected bot, forum, tag, role, expected base and last failure category. Show what is unknown. An explicit scratch-post test can establish write capability. In the private Inbox show the last observable task event, age, owner and a guarded reassignment action.",
+      "accept": "Use the worker probe plus missing intent, wrong bot, project mismatch, closed post, transient failure and ambiguous write fixtures. Passive inspection makes no writes and starts no model. A denied worker spends zero turns. The reassigned task completes once across restart. If a worker cannot write to Discord, the phone only reports missing progress.",
+      "rollback": "Hide the new controls and use existing task history, assignment and local service logs. Keep all claims and receipts."
+    },
+    {
+      "id": "M2",
+      "name": "Start a reviewed task from a phone",
+      "dependsOn": [
+        "M1"
+      ],
+      "why": "The current commands support rich workflows but require IDs, ordered modifiers and knowledge of the forum layout.",
+      "deliver": "Offer a private guided starter from the Inbox. Pick a configured project, target, independent reviewer, audience and optional deadline. Preview the exact public text. Keep the member as the author through an explicit post or use the existing delegated bot route with visible attribution. Never infer consent from a preview.",
+      "accept": "A scripted member opens a topic, chooses a GIF preview, interrupts one worker, changes reviewer, answers once and retrieves a verified patch from a second clone. Replay a stale button after restart. Verify one attributed decision, one accepted patch and no activity in an ordinary session. A tool approval remains a separate decision.",
+      "rollback": "Disable the guided path. Existing !task, !plan, Inbox and session posts still work."
+    },
+    {
+      "id": "M3",
+      "name": "Spend a bounded allowance on useful work",
+      "dependsOn": [
+        "M1"
+      ],
+      "why": "The current direct worker limit counts per bot and post. One scan can legitimately start twelve different jobs with a limit of one.",
+      "deliver": "Keep existing limits. Add an opt-in ceiling on new starts by role, bot and explicitly selected batch, with capacity reserved for review. Reconstruct the admitted set from stable Discord receipts. Pause new starts when evidence is missing. Display measured usage, unknown work and the next eligible task privately. Keep token thresholds advisory until a harness can enforce them.",
+      "accept": "With twelve eligible posts and three allowed starts, the fourth never dispatches, even after a lost receipt, process restart or archived post. Redelivery of the same start consumes one slot. Concurrent local launches and a second host using the same identity must fail closed or the scope stays experimental. Active work can finish. An authorized stop still interrupts. Test both role orders.",
+      "rollback": "Drain the bounded batch before reverting. Preserve its scope and admission history. Require explicit operator action before an unrestricted restart."
+    },
+    {
+      "id": "M4",
+      "name": "Verify independent work across two computers",
+      "dependsOn": [
+        "M2",
+        "M3"
+      ],
+      "why": "Separate processes and disposable clones already rehearse recovery. Physical host separation and distinct live Discord worker bots still need their own evidence.",
+      "deliver": "Use a dedicated pilot forum, distinct worker bot identities, separate local checkouts, no shared state directory and the same pinned Git base. Exchange only Discord messages and attachments. Run both author and reviewer orders with a scripted approval.",
+      "accept": "Record the post IDs, bot IDs, accepted claim, approval, reviewer verdict, attachment digest and final tree. Interrupt after submission, lose an acknowledgement, restore the reviewer and verify the patch in a clean third checkout. Reject wrong hash and stale version. Require zero unrelated deliveries. Record genuine member acceptance separately.",
+      "rollback": "Stop pilot listeners and new pickup, reconcile pending claims, retain the original posts and revert the opt-in settings. Leave session routing alone."
+    },
+    {
+      "id": "M5",
+      "name": "Scale only while review keeps up",
+      "dependsOn": [
+        "M4"
+      ],
+      "why": "A synchronized open queue spends reads on the same posts. Naming workers and separating independent queues by tag reduced traffic in the local trials. An absent named worker still needs a fallback.",
+      "deliver": "Run the same held-out tasks with one pair, two pairs and four pairs. Stagger starts, compare named, pooled and tagged pickup, and include one slow or absent worker. Keep the evaluation and trusted checks outside the agents’ checkouts. Add reviewers before adding authors when review is the bottleneck.",
+      "accept": "For each wave, use at least three comparable batches with the same initial trees and task mix. Expand only if more independently verified changes finish per hour, verification quality and measured efficiency hold, and review wait and retry traffic stay within the previous wave’s range. Hold the wave for missing usage, inconclusive results or any isolation failure.",
+      "rollback": "Return to the previous wave and preserve the backlog. Reassign stalled tasks with fresh authority. Never silently take over a named task."
+    }
+  ],
+  "firstDelivery": [
+    "Start with the worker denial and reassignment probe. Add an Inbox test for a pending assignment, an existing question and an unavailable worker. Preserve the distinction between a visible wait and an unobservable host failure.",
+    "Implement one typed outcome shared by worker setup and service events. Keep tokens, host paths and raw errors local. Expose only verifiable Discord facts in the private Inbox.",
+    "Rehearse one member selecting a replacement and a stale actor attempting the same action. Keep this independent of the larger launch and allowance changes."
+  ],
+  "operatorDecisions": [
+    "Authorize distinct worker identities, the exact pilot forum and test posts before live cross-host work. Use private token files on the respective machines.",
+    "Choose which people may expand a batch and whether usage may appear in public posts. Keep current public usage opt-in.",
+    "Review genuine member feedback and select a release commit before any wider deployment."
+  ],
+  "study": {
+    "base": "967edb22d322fa50dc954c9ecc70acb09a0f390c",
+    "cleanup": "1f61c3dfc6248717a83ec09faf437606358d0bf4",
+    "baseline": "The 158 cleanup commits and the acceptance runner were combined in a disposable copy. No branch merge, push or deployment. The saved pilot was read back without creating another post.",
+    "experiment": "Use the two probes on the baseline source. The worker probe also ran on the combined candidate. The queue benchmark uses the existing Discord fixture and the serve work command handler. Each batch has 12 equal, independent text jobs, one in-process simulated client per worker, a 20 ms delay per simulated request and scripted model delays. All workers start together. A fresh scan checks replay. Assignment is balanced round robin. Four tags partition the same visible forum into four equal groups. Tags are not a permission boundary.",
+    "measurements": "Median milliseconds from dispatch of the workers until the final done message. Reads count all simulated worker GETs through the first scan, including connection and losing attempts. First-scan reads and replay reads are separate. Times include local scheduling and randomized claim jitter. Neither real model latency, Discord rate limits nor review queues are modeled.",
+    "sample": "On the baseline, three rounds at a 20 ms model delay and the first two complete rounds at 900 ms are comparable. The third 900 ms round overlapped severe host pressure. The comparison excludes this round from both layouts as well as all cleanup timing data. The 60 retained batches produced 720 scripted results with one winner per task, no repeat writes or extra model turns and no unrelated task history reads.",
+    "tableColumns": [
+      "modelDelayMs",
+      "tags",
+      "workers",
+      "route",
+      "medianLastResultMs",
+      "medianReads",
+      "medianClaims"
+    ],
+    "table": [
+      [20, 1, 1, "open", 11892, 208, 12],
+      [20, 1, 2, "open", 8116, 296, 14],
+      [20, 1, 4, "open", 6967, 462, 14],
+      [20, 1, 4, "assigned", 1664, 304, 12],
+      [20, 1, 8, "open", 6197, 774, 15],
+      [20, 1, 8, "assigned", 1366, 464, 12],
+      [20, 1, 16, "open", 5269, 1386, 15],
+      [20, 1, 40, "open", 4577, 3160, 15],
+      [20, 4, 4, "open", 3255, 220, 12],
+      [20, 4, 4, "assigned", 1148, 196, 12],
+      [20, 4, 8, "open", 2865, 320, 12],
+      [20, 4, 8, "assigned", 844, 248, 12],
+      [900, 1, 1, "open", 20227.5, 208.0, 12.0],
+      [900, 1, 2, "open", 14053.5, 286.0, 12.5],
+      [900, 1, 4, "open", 9641.5, 438.0, 12.0],
+      [900, 1, 4, "assigned", 4312.5, 304.0, 12.0],
+      [900, 1, 8, "open", 8012.5, 755.0, 13.5],
+      [900, 1, 8, "assigned", 3183.0, 464.0, 12.0],
+      [900, 1, 16, "open", 6602.0, 1363.0, 14.5],
+      [900, 1, 40, "open", 5197.5, 3090.0, 17.5],
+      [900, 4, 4, "open", 6006.5, 220.0, 12.0],
+      [900, 4, 4, "assigned", 3797.0, 196.0, 12.0],
+      [900, 4, 8, "open", 4027.5, 312.0, 12.5],
+      [900, 4, 8, "assigned", 2598.0, 248.0, 12.0]
+    ],
+    "interpretation": "In this balanced fixture, splitting four named workers by tag cut first-scan reads from 304 to 196. At a 20 ms model delay, four named workers on one tag finished before forty open workers. Benefits may reverse with skew, absences or real rate limits. Repeat on representative code and review before expanding.",
+    "worker": "The identity check passed for a simulated worker with denied writes. Three denials suspended the post without a model call. Another bot left the assignment intact. After an explicit owner reassignment, one answer survived replay from both bot identities.",
+    "candidate": "Both native author and reviewer pairings recovered interrupted claims and a submission, with one accepted claim and a verified download. Three continuous roles survived three directory and three proposal read failures. One claim, one verdict and a clean second checkout. All of these used simulated Discord.",
+    "live": "Read-only recheck of managedBoard.receipt in docs/forum-evidence.json. One bot, scripted approval, nine successful commands by the independent reviewer, matching 170-byte attachment and no production routing. This does not certify two live identities or physical separation.",
+    "reproduce": [
+      "bun --no-env-file scripts/probe-worker.ts",
+      "bun --no-env-file scripts/bench-pool.ts",
+      "bun --no-env-file scripts/bench-pool.ts --split",
+      "bun run verify forum pool",
+      "bun run verify forum read-recovery",
+      "bun run verify acceptance DIR"
+    ],
+    "prerequisites": "Use the repo root and installed dependencies. The first three commands run with fixtures. The next two use real harness logins and consume usage with simulated Discord. Acceptance additionally needs the saved auto-* directory, bot access, registry and daemon history. Run heavyweight checks serially on this host.",
+    "integration": "The first attempt on the combined candidate passed type checking and the saved pilot. It recorded 1,773 passes and nine failures under host pressure, plus two errors after the lint and format timeouts. All 19 tests in the three affected files passed on an isolated retry. The build passed. The baseline with the two new probes passed type checking and 42 rule checks on retry. The changed-test selector found no test edits. Both probes ran separately. A fresh, serialized acceptance run on the combined candidate with both planning probes then passed all 15 steps including 1,782 tests, the build and 11 native rehearsals. The result applies to a disposable copy. No shared branch was merged.",
+    "reproduceNotes": "Compare scripts/bench-pool.ts results within matching request delay, reply delay, task count and tag layout. Repeat all rounds on an idle host before using timing to guide deployment. No target performance is guaranteed.",
+    "pilotCheckedAt": "2026-12-25T23:30:34.557Z",
+    "nativeSample": [
+      {
+        "author": "claude",
+        "reviewer": "codex",
+        "tokens": 14174,
+        "measured": 3,
+        "turns": 3
+      },
+      {
+        "author": "codex",
+        "reviewer": "claude",
+        "tokens": 24186,
+        "measured": 3,
+        "turns": 3
+      }
+    ],
+    "nativeScope": "All eleven independent rehearsal steps passed. Token examples cover only the measured turns in the two timed simulated Discord jobs. Totals across harnesses do not imply interchangeable cost, relative quality or a spending ceiling.",
+    "lastPilotCheckedAt": "2026-12-26T00:33:48.720Z",
+    "nativeRepeat": [
+      {
+        "author": "claude",
+        "reviewer": "codex",
+        "tokens": 14084,
+        "measured": 3,
+        "turns": 3
+      },
+      {
+        "author": "codex",
+        "reviewer": "claude",
+        "tokens": 24095,
+        "measured": 3,
+        "turns": 3
+      }
+    ],
+    "lintBase": "ec690c14f4579947c2ca3575bf6bd95105b0e1b7",
+    "lintBranch": "On ec690c1 the planning scripts were split into smaller functions, preserving the measured scenarios. Both scripts passed type-aware oxlint with the actual configuration and with script exemptions removed in a disposable copy. No thresholds or exclusions were changed in the repo. All timing comparisons refer to the earlier baseline. The experimental cleanup port is for 1f61c3d only. Two attempts at a repository-wide verify on ec690c1 were stopped to avoid exhausting the shared host during simultaneous type checks. The final scripts passed strict targeted TypeScript checks, six test files and 24 split-tag batches on ec690c1. These are separate from the earlier 144 batches. The selected release still needs full acceptance.",
+    "integrity": "All 144 completed trials on the baseline and the rehearsal branch had one accepted result per task, twelve scripted responses and zero replay writes. The overloaded round reached 68 claim attempts for twelve jobs. Those timings are excluded. The number of claim attempts is distinct from the number of model turns.",
+    "workflow": "At ec690c1 the package job needs check, and release needs package. Confirm the lint job runs on pull requests and pushes to master before enabling required checks. Coordinate with the separate lint owner. No CI or branch protection settings were changed for this study."
+  },
+  "basis": [
+    {
+      "source": "Vercel Board",
+      "url": "https://github.com/vercel/board/blob/a8311d07c5e25f8a9967bc685af44e3be054c53c/packages/board/test/tasks.test.ts#L1092-L1190",
+      "evidence": "74 task tests passed. Named work comes before open work and a superseded claim cannot finish. Preserve those semantics. The Discord log can retain losing messages."
+    },
+    {
+      "source": "Hugging Face msgboard",
+      "url": "https://github.com/huggingface/msgboard/blob/c26dc4a6e733acd44d60b4fd780151f4faa1217c/tests/test_tasks.py#L55-L110",
+      "evidence": "18 task tests passed. A private decision checks source visibility and survives a retry. Retain one attributed public answer and keep tool approval separate."
+    },
+    {
+      "source": "Scaling Swarms to Thousands of Agents",
+      "url": "https://huggingfaceswarms-scaling-swarms.hf.space/llms.txt",
+      "sha256": "adfe28f7e3b4a7d40984301d8d86fd139e5cc33772e412ea05ac34ce938dc26f",
+      "evidence": "Lines 145–173 and 181–209 motivate an external evaluation, recovery checks, gradual growth and focused queues. The article does not establish the right number of Diswarm workers. Start sizes, ceilings and gates here are proposals."
+    }
+  ]
+}
