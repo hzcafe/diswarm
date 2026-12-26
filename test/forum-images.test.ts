@@ -8,6 +8,7 @@ import { pictureChat, swatch } from './fixtures/forum-images.js';
 
 const listen = (post: string) => ['listen', 'codex', '--images', '--from', owner, '--post', post];
 const stop: Respond = async () => { throw new Error('Unexpected model call'); };
+const noop = () => {};
 const rgb = async (data: string) => [...await sharp(Buffer.from(data, 'base64')).removeAlpha().raw().toBuffer()].slice(0, 3);
 
 test('a phone-size image-only starter is resized, stripped and sent once with no signed URL or original', async () => {
@@ -89,7 +90,12 @@ test('one listener reuses unchanged attachments and drops edited or removed ones
 test('a changed, answered, removed or hidden post during a download never reaches the model', async () => {
   const png = await swatch('blue');
   for (const race of ['edit', 'delete', 'detach', 'path', 'answer', 'denied', 'archived', 'author', 'task']) {
-    using d = pictureChat(() => {
+    let onFetch = noop;
+    using d = pictureChat(() => onFetch());
+    const post = d.create('Photo', 'Look');
+    const { messages, thread } = d.posts.get(post)!;
+    const starter = messages[0]!;
+    onFetch = () => {
       if (race === 'edit') starter.content = 'Stop';
       if (race === 'delete') messages.pop();
       if (race === 'detach') starter.attachments = [];
@@ -99,10 +105,7 @@ test('a changed, answered, removed or hidden post during a download never reache
       if (race === 'archived') thread.thread_metadata.archived = true;
       if (race === 'author') starter.author.id = other;
       if (race === 'task') d.send(post, owner, '!task');
-    });
-    const post = d.create('Photo', 'Look');
-    const { messages, thread } = d.posts.get(post)!;
-    const starter = messages[0]!;
+    };
     starter.attachments = [d.attachment(post, 'photo.png', png)];
     expect(await forumCommand(await d.open(alice), listen(post), stop)).toMatchObject({ receipts: [] });
     expect(d.requests).toHaveLength(1);

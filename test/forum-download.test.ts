@@ -14,6 +14,7 @@ import { reviewFixture } from './fixtures/forum-review.js';
 
 const bytes = Buffer.from('approved bytes\n');
 const hash = sha256Hex(bytes);
+const noop = () => {};
 
 test('a replacement CLI downloads the accepted patch after history access returns', async () => {
   const d = reviewFixture();
@@ -104,7 +105,7 @@ test('a fresh worker pins a file to its activity version and digest, recovers fr
 
 test('a file component in the starter survives CDN signature rotation and an unrelated reply during download', async () => {
   await using dir = await temporaryDirectory(join(tmpdir(), 'file-starter-'));
-  let rotate: () => void;
+  let rotate = noop;
   using d = pictureChat(() => rotate());
   const post = d.create('Task', 'Read the file');
   const file = d.attachment(post, 'receipt.txt', bytes);

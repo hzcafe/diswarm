@@ -16,6 +16,7 @@ const ready = [...scope,'--ready','--request','text'];
 const limited = [...ready,'--limit','1'];
 const pin = 'a'.repeat(40);
 const spent = { reason:'limit', used:1, receipts:[] };
+const long = 'Before\n' + '🌊'.repeat(1400) + '\nUse aqua from the last line.';
 const options = { bot:inboxBot, allowAnswers:true, forumQuestionOwners:{ [publisher]:owner }, forumPlanPublishers:[publisher] };
 
 function fixture() {
@@ -130,8 +131,6 @@ test('text mode refuses code options, foreign and stale claims, and omitted scop
   d.advance(31000);
   await expect(write(d,forbidden,[...scope,post,'--claim',claim])).rejects.toThrow('stale');
 });
-
-const long = 'Before\n' + '🌊'.repeat(1400) + '\nUse aqua from the last line.';
 
 async function completed(d:ReturnType<typeof fixture>) {
   const post = d.create('Long','!task\nDescribe.');

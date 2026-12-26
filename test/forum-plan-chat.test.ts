@@ -14,6 +14,7 @@ import { phone } from './fixtures/forum-phone.js';
 const settings={bot:inboxBot,forumPlanPublishers:[publisher],forumQuestionOwners:{[publisher]:owner},allowAnswers:true};
 const address='<@'+alice+'> ';
 const never:Respond=async()=>{throw new Error('Unexpected model turn');};
+const pollIdle=async()=>{};
 type Join=Awaited<ReturnType<typeof inspectJoin>>;
 type Delivery=Awaited<ReturnType<typeof listenResults>>;
 
@@ -253,10 +254,10 @@ test.each([false,true])('idle polling checks only the two heads until an address
   const agent=await ForumAgent.connect(api,forum,t.now);
   const calls:string[]=[];
   const get=api.get;
-  let onPoll:(()=>Promise<void>)|undefined;
+  let onPoll=pollIdle;
   api.get=async(path,options)=>{
     calls.push(path);
-    await onPoll?.();
+    await onPoll();
     return get(path,options);
   };
   await forumCommand(agent,t.args,never);

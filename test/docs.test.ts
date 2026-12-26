@@ -27,7 +27,8 @@ const budget = { 'AGENTS.md': 1500, 'CLAUDE.md': 200, each: 12_000, guides: 32_0
 
 test('agent-facing text stays within its size budget, and each guide stays readable in one sitting', () => {
   const sizes = Object.fromEntries(markdown.map(path => [path, statSync(join(root, path)).size]));
-  const over = Object.entries(sizes).filter(([path, size]) => size > (budget[path as 'AGENTS.md'] ?? budget.each));
+  const limits: Partial<Record<string, number>> = budget;
+  const over = Object.entries(sizes).filter(([path, size]) => size > (limits[path] ?? budget.each));
   expect(over).toEqual([]);
   const guides = Object.entries(sizes).filter(([path]) => !(path in budget)).reduce((total, [, size]) => total + size, 0);
   expect(guides).toBeLessThanOrEqual(budget.guides);
@@ -48,37 +49,46 @@ test('every relative link and anchor in the docs resolves', () => {
   expect(broken).toEqual([]);
 });
 
+const missingCode = (path: string, token: string, missing: string[]) => {
+  // A repository path.
+  if (/^(src|test|scripts|deploy|docs)\/[\w./-]+$/.test(token) || /^[\w.-]+\.(json|example|md|service)$/.test(token)) {
+    // A file the operator creates, such as their own config, is named in the code that reads it.
+    if (!existsSync(join(root, token)) && !existsSync(join(root, 'deploy', token)) && !sources.includes(token)) missing.push(path + ': file ' + token);
+  // A dotted or camelCase identifier, or an environment variable: a config key, type or function.
+  } else if (/^[A-Za-z_][\w]*(\.[A-Za-z_]\w*)*$/.test(token) && (/[a-z][A-Z]/.test(token) || /^[A-Z][A-Z0-9]+_[A-Z0-9_]+$/.test(token))) {
+    for (const part of token.split('.')) if (!new RegExp('\\b' + part + '\\b').test(sources)) missing.push(path + ': identifier ' + token);
+  }
+};
+
+const missingSlashCommand = (options: { path: string; words: string; subcommands: Set<string>; missing: string[] }) => {
+  const { path, words, subcommands, missing } = options;
+  for (const word of words.trim().split(' ')) {
+    // A sentence may continue after the command, so stop at the first word that is not a subcommand.
+    if (subcommands.has(word)) continue;
+    if (word === words.trim().split(' ')[0]) missing.push(path + ': command /diswarm ' + word);
+    return;
+  }
+};
+
+const missingNames = (path: string, subcommands: Set<string>, missing: string[]) => {
+  const body = text(path);
+  for (const [, code] of body.matchAll(/`([^`\n]+)`/g)) missingCode(path, code!.trim(), missing);
+  for (const [, words] of body.matchAll(/(?<![.\w])\/diswarm((?: [a-z][a-z-]*){1,3})\b/g)) missingSlashCommand({ path, words: words!, subcommands, missing });
+  for (const [, command] of body.matchAll(/`(?:diswarm|bun src\/cli\.ts) ([a-z]+)\b[^`]*`/g)) {
+    if (!new RegExp("command === '" + command + "'").test(sources)) missing.push(path + ': CLI command ' + command);
+  }
+  for (const [, script, argument] of body.matchAll(/`bun run ([\w:-]+)(?: (\w+))?`/g)) {
+    const name = script!;
+    if (!(name in JSON.parse(text('package.json')).scripts)) missing.push(path + ': package script ' + script);
+    if (script === 'verify' && argument && !(argument in tiers)) missing.push(path + ': verify tier ' + argument);
+  }
+};
+
 test('every file, identifier, command and environment variable the docs name exists in the code', () => {
   const missing: string[] = [];
   // A command is declared by name on a builder, or as a key of a command table whose entry starts with its description.
   const subcommands = new Set([...sources.matchAll(/setName\('([a-z-]+)'\)/g), ...sources.matchAll(/^\s+'?([a-z-]+)'?: \['/gm)].map(m => m[1]!));
-  for (const path of markdown) {
-    const body = text(path);
-    for (const [, code] of body.matchAll(/`([^`\n]+)`/g)) {
-      const token = code!.trim();
-      // A repository path.
-      if (/^(src|test|scripts|deploy|docs)\/[\w./-]+$/.test(token) || /^[\w.-]+\.(json|example|md|service)$/.test(token)) {
-        // A file the operator creates, such as their own config, is named in the code that reads it.
-        if (!existsSync(join(root, token)) && !existsSync(join(root, 'deploy', token)) && !sources.includes(token)) missing.push(path + ': file ' + token);
-      // A dotted or camelCase identifier, or an environment variable: a config key, type or function.
-      } else if (/^[A-Za-z_][\w]*(\.[A-Za-z_]\w*)*$/.test(token) && (/[a-z][A-Z]/.test(token) || /^[A-Z][A-Z0-9]+_[A-Z0-9_]+$/.test(token))) {
-        for (const part of token.split('.')) if (!new RegExp('\\b' + part + '\\b').test(sources)) missing.push(path + ': identifier ' + token);
-      }
-    }
-    for (const [, words] of body.matchAll(/(?<![.\w])\/diswarm((?: [a-z][a-z-]*){1,3})\b/g)) {
-      for (const word of words!.trim().split(' ')) {
-        // A sentence may continue after the command, so stop at the first word that is not a subcommand.
-        if (!subcommands.has(word)) { if (word === words!.trim().split(' ')[0]) missing.push(path + ': command /diswarm ' + word); break; }
-      }
-    }
-    for (const [, command] of body.matchAll(/`(?:diswarm|bun src\/cli\.ts) ([a-z]+)\b[^`]*`/g)) {
-      if (!new RegExp("command === '" + command + "'").test(sources)) missing.push(path + ': CLI command ' + command);
-    }
-    for (const [, script, argument] of body.matchAll(/`bun run ([\w:-]+)(?: (\w+))?`/g)) {
-      if (!(script! in JSON.parse(text('package.json')).scripts)) missing.push(path + ': package script ' + script);
-      if (script === 'verify' && argument && !(argument in tiers)) missing.push(path + ': verify tier ' + argument);
-    }
-  }
+  for (const path of markdown) missingNames(path, subcommands, missing);
   expect([...new Set(missing)]).toEqual([]);
 });
 

@@ -24,6 +24,7 @@ async function setup(d=discord(),suffix=' with controls') {
   const work = async (respond=never,limit=2) => forumCommand(await d.open(alice),
     ['serve','work','codex','--text','--limit',String(limit),...joined],respond);
   const inspect = async (actor=alice) => await forumCommand(await d.open(actor),args,never) as Awaited<ReturnType<typeof inspectJoin>>;
+  const {thread,messages} = d.posts.get(task)!;
   const fail = async (actor=carol)=>{
     if (actor===carol) await d.run(actor,'claim',task);
     await d.run(actor,'fail',task,'Tests failed',...actor===carol ? [] : ['--claim',messages.at(-1)!.id]);
@@ -39,7 +40,6 @@ async function setup(d=discord(),suffix=' with controls') {
     await agent.change(task,'!claim 900 '+key);
   };
   const saved = ()=>JSON.stringify([...d.posts]);
-  const {thread,messages} = d.posts.get(task)!;
   return {post,plan,task,release,neighbor,invite,args,joined,work,inspect,fail,reopen,held,saved,messages,metadata:thread.thread_metadata,
     [Symbol.asyncDispose]:()=>ui[Symbol.asyncDispose]()};
 }
