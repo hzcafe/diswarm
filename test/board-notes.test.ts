@@ -3,7 +3,7 @@ import { expect, test } from 'bun:test';
 import { mkdtempSync, rmSync, writeFileSync, existsSync, copyFileSync, cpSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { MessageFlags } from 'discord.js';
+import { MessageFlags, type Interaction } from 'discord.js';
 import { BoardService } from '../src/board-service.js';
 import { Database } from 'bun:sqlite';
 import { verifyNotesBackup } from '../src/board-notes-backup.js';
@@ -12,6 +12,13 @@ import { DiscordAdapter } from '../src/discord.js';
 import type { Config } from '../src/config.js';
 import { Store } from '../src/store.js';
 
+type NotesReply = {
+  content: string;
+  files: Array<{ name: string; attachment: { toString(): string } }>;
+  components: Array<{ toJSON(): { components: Array<{ options: Array<{ value: string }> }> } }>;
+};
+type NotesModal = { custom_id: string; components: Array<{ component: { type: number } }> };
+type NotesAck = { flags?: number };
 const guild = '1020';
   const forum = '1021';
   const channel = '1022';
@@ -21,7 +28,8 @@ const guild = '1020';
 function fixture(enabled = true) {
   const dir = mkdtempSync(join(tmpdir(), 'discordex-notes-'));
     const path = join(dir, 'db.sqlite');
-  const config = { guildId: guild, allowedUserIds: [alice, bob], boardForumId: forum, boardNotes: enabled } as Config;
+  const partialConfig: Partial<Config> = { guildId: guild, allowedUserIds: [alice, bob], boardForumId: forum, boardNotes: enabled };
+  const config = partialConfig as Config;
   let store = new Store(path);
     let allow = true;
   const start = () => {
@@ -48,11 +56,10 @@ function fixture(enabled = true) {
     kind: 'command' | 'button' | 'modal' | 'select',
     customId = '',
     data = '',
-    member = alice,
-    post = channel
+    { member = alice, post = channel }: { member?: string; post?: string } = {}
   ) {
     const adapter = new DiscordAdapter(config, store, board);
-    let reply: any; let modal: any; let ack: any;
+    let reply: NotesReply | undefined; let modal: NotesModal | undefined; let ack: NotesAck | undefined;
     const input = {
       guildId: guild,
       user: { id: member },
@@ -70,26 +77,26 @@ function fixture(enabled = true) {
       values: [data],
       deferred: false,
       replied: false,
-      deferReply: async (options: any) => {
+      deferReply: async (options: NotesAck) => {
         ack = options;
         input.deferred = true;
       },
       deferUpdate: async () => {
         input.deferred = true;
       },
-      reply: async (payload: any) => {
+      reply: async (payload: NotesReply) => {
         reply = payload;
       },
-      editReply: async (payload: any) => {
+      editReply: async (payload: NotesReply) => {
         reply = payload;
       },
-      showModal: async (value: any) => {
+      showModal: async (value: { toJSON(): NotesModal }) => {
         modal = value.toJSON();
       }
     };
     try {
-      await (adapter as any).interact(input);
-      return { reply, modal, ack };
+      await adapter['interact'](input as unknown as Interaction);
+      return { reply: reply!, modal, ack: ack! };
     } finally {
       await adapter.client.destroy();
     }
@@ -143,31 +150,31 @@ test('Discord notes go to the upstream authority with separate authors, stale dr
     expect(opened.reply.content).toContain('v0');
     const edit = 'dx:notes:edit:' + boundary + ':0';
     const first = (await f.interaction('button', edit)).modal;
-      const other = (await f.interaction('button', edit, '', bob)).modal;
-    expect(first.custom_id).toBe(other.custom_id);
+      const other = (await f.interaction('button', edit, '', { member: bob })).modal;
+    expect(first!.custom_id).toBe(other!.custom_id);
     const [a, b] = await Promise.all([
-      f.interaction('modal', first.custom_id, 'First draft'),
-      f.interaction('modal', other.custom_id, 'Second draft', bob)
+      f.interaction('modal', first!.custom_id, 'First draft'),
+      f.interaction('modal', other!.custom_id, 'Second draft', { member: bob })
     ]);
     const winner = a.reply.content.includes('saved') ? alice : bob;
     const loser = winner === alice ? b : a;
     expect(loser.reply.content).toContain('now at version 1');
-    expect(loser.reply.files[0].attachment.toString()).toBe(winner === alice ? 'Second draft' : 'First draft');
+    expect(loser.reply.files[0]!.attachment.toString()).toBe(winner === alice ? 'Second draft' : 'First draft');
     expect((await f.run('notes', f.task.id)).author).toBe('discord:' + winner);
     const upload = (await f.interaction('button', 'dx:notes:upload:' + boundary + ':1')).modal;
-    expect(upload.components[0].component.type).toBe(19);
+    expect(upload!.components[0]!.component.type).toBe(19);
     await f.restart();
     const reopened = await f.interaction('command');
     expect(reopened.reply.content).toContain(winner === alice ? 'First draft' : 'Second draft');
     const versions = await f.interaction('button', 'dx:notes:history:' + boundary + ':');
-    expect(versions.reply.components[0].toJSON().components[0].options[0].value).toBe('1');
+    expect(versions.reply.components[0]!.toJSON().components[0]!.options[0]!.value).toBe('1');
     const download = 'dx:notes:download:' + boundary + ':1';
-    expect((await f.interaction('button', download)).reply.files[0].name).toBe('notes-v1.md');
+    expect((await f.interaction('button', download)).reply.files[0]!.name).toBe('notes-v1.md');
     f.access(false);
     expect((await f.interaction('button', download)).reply.files).toEqual([]);
     expect((await f.interaction('button', edit)).modal).toBeUndefined();
     f.access(true);
-    expect((await f.interaction('command', '', '', alice, 'unrelated')).reply.content).toContain('current task post');
+    expect((await f.interaction('command', '', '', { member: alice, post: 'unrelated' })).reply.content).toContain('current task post');
     f.board.unlink(channel);
     f.board.act('discord:' + bob, 'again', {
       action: 'create',
@@ -213,8 +220,8 @@ test('credentialed worker and host CLI preserve UTF-8, optimistic revisions, rec
       expect((await save(v, 'next-' + v)).version).toBe(v + 1);
     }
     const page = await worker('note-history', f.task.id);
-    expect(page.versions.map((v: any) => v.version)).toEqual([13, 12, 11, 10, 9, 8, 7, 6, 5, 4]);
-    expect((await worker('note-history', f.task.id, page.older)).versions.map((v: any) => v.version)).toEqual([
+    expect(page.versions.map((v: { version: number }) => v.version)).toEqual([13, 12, 11, 10, 9, 8, 7, 6, 5, 4]);
+    expect((await worker('note-history', f.task.id, page.older)).versions.map((v: { version: number }) => v.version)).toEqual([
       3, 2, 1
     ]);
     expect((await worker('notes', f.task.id, '1')).body).toBe(body);

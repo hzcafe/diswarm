@@ -6,6 +6,8 @@ import { chatDevice } from '../scripts/swarm-chat-fixture.js';
 import { verifyIntegration } from '../scripts/swarm-integration-fixture.js';
 import { alice, bob, config, fixture, forum } from './board-navigation-fixture.js';
 
+type PulledMatch = { event: { message: { text: string } } };
+
 async function setup() {
   const options = { boardSpaces: true, boardOperatorUserIds: [alice] };
   const f = fixture(undefined, options);
@@ -222,8 +224,8 @@ test('five rejected deliveries retire one watcher match and preserve delivery in
       {expect((await connection('/messages', { channel: lane, text, labels: { kind: 'review' } })).ok).toBe(true);}
     const pulled = (await (await connection('/watchers/matches?limit=10')).json()).matches;
     expect(pulled).toHaveLength(2);
-    let failing = pulled.find((m: any) => m.event.message.text === 'failing');
-    const good = pulled.find((m: any) => m.event.message.text === 'healthy');
+    let failing = pulled.find((m: PulledMatch) => m.event.message.text === 'failing');
+    const good = pulled.find((m: PulledMatch) => m.event.message.text === 'healthy');
     const ack = (item: { id: string; lease: string }, error?: string) =>
       connection('/watchers/matches/' + item.id + '/ack', { lease: item.lease, error });
     expect((await ack(good)).ok).toBe(true);
@@ -264,7 +266,7 @@ test('registered watcher profiles suppress their own ordinary writes, wake each 
         const res = await api('/watchers/matches?wait=' + (found.length < count ? '1' : '0'));
         expect(res.ok).toBe(true);
         const matches = (await res.json()).matches;
-        if (found.length >= count && !matches.length) return found.sort();
+        if (found.length >= count && !matches.length) return found.toSorted();
         for (const match of matches) {
           if (match.event.type === 'message.posted' && match.event.message?.id === id) found.push(match.watcher);
           const ack = await api('/watchers/matches/' + encodeURIComponent(match.id) + '/ack', { lease: match.lease });
@@ -298,7 +300,7 @@ test('registered watcher profiles suppress their own ordinary writes, wake each 
     const end = Date.now() + 6000;
     do {
       const r = await api('/schedules?all=1');
-      sent = (await r.json()).schedules.find((v: any) => v.id === schedule.id)?.last;
+      sent = (await r.json()).schedules.find((v: { id: string }) => v.id === schedule.id)?.last;
       if (!sent) await Bun.sleep(80);
     } while (!sent && Date.now() < end);
     expect(sent).toBeTruthy();

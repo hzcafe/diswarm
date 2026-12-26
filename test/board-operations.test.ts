@@ -68,7 +68,8 @@ test('the private operations panel checks the operator, destination, audience an
     undefined,
     async (_member, _forum, mode) => mode === 'read' || writable
   );
-  const config = { guildId: '6', boardForumId: '7', boardOperatorUserIds: ['10', '11'] } as Config;
+  const partialConfig: Partial<Config> = { guildId: '6', boardForumId: '7', boardOperatorUserIds: ['10', '11'] };
+  const config = partialConfig as Config;
   const click = async (member: string, customId: string, channelId = '7') => {
     let content = '';
     const reply = async (v: { content: string }) => {
@@ -86,7 +87,7 @@ test('the private operations panel checks the operator, destination, audience an
         reply,
         editReply: reply,
         deferUpdate: async () => {}
-      } as any,
+      } as unknown as Parameters<typeof interactOperations>[0],
       board,
       config
     );

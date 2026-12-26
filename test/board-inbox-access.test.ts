@@ -51,7 +51,7 @@ test('an evidence post outside the page controls visibility until the final data
   const { seq } = f.board.post('discord:' + owner, 'quote', entry, source.task, entry);
   await f.propose(dst.task, 'Which preview?', [{ task: source.task, seq }]);
   expect((await f.page()).count).toBe(1);
-  f.reset(async id => { if (id === source.channel) throw { status: 403 }; });
+  f.reset(async id => { if (id === source.channel) throw Object.assign(new Error('Missing Access'), { status: 403 }); });
   expect((await f.page()).items).toEqual([]);
   f.reset(async id => {
     if (id === 'roles') f.board.decisions.revoke(owner, source.grant);
@@ -75,7 +75,7 @@ test('a question switched to an unchecked evidence source mid-read disappears un
   const page = await f.page();
   expect(page.count).toBe(1);
   expect(page.items.map(item => item.title)).toEqual(['Question 0']);
-  f.reset(async id => { if (id === source.channel) throw { status: 403 }; });
+  f.reset(async id => { if (id === source.channel) throw Object.assign(new Error('Missing Access'), { status: 403 }); });
   expect(await f.page()).toEqual(page);
   f.reset();
   expect((await f.page()).items.map(item => item.title)).toContain('Private comparison');

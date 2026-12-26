@@ -38,12 +38,12 @@ test('worker pictures survive restart, original upload retries and concurrent ed
     expect(first.embeds[0].thumbnail.url).toBe('attachment://picture.png');
     const pattern = first.files[0].attachment;
     expect((await sharp(pattern).metadata()).width).toBe(56);
-    expect(first.controls.some((b: any) => b.label === 'Change picture')).toBe(false);
+    expect(first.controls.some((b: { label?: string }) => b.label === 'Change picture')).toBe(false);
     expect(
-      (await open(guest, 'discord:' + bob)).controls.some((b: any) => b.label === 'Change picture')
+      (await open(guest, 'discord:' + bob)).controls.some((b: { label?: string }) => b.label === 'Change picture')
     ).toBe(true);
     const admin = await open(operator);
-    expect(admin.controls.some((b: any) => b.label === 'Change picture')).toBe(true);
+    expect(admin.controls.some((b: { label?: string }) => b.label === 'Change picture')).toBe(true);
     const unused = await owner({ button: (await open(owner)).control('Change picture') });
     for (const format of ['jpeg', 'gif', 'webp', 'png'] as const) {
       const bytes = await image.clone().toFormat(format).toBuffer();
@@ -155,7 +155,7 @@ test('withdrawing the originating channel blocks a pending upload, cached pictur
     expect(attributed.participant.actor).toBe(actor);
     const original = await lane();
     expect(original.files).toHaveLength(1);
-    expect(original.embeds.map((e: any) => e.author?.name)).toContainEqual(
+    expect(original.embeds.map((e: { author?: { name?: string } }) => e.author?.name)).toContainEqual(
       expect.stringContaining('artist via ' + actor)
     );
     const file = join(f.dir, 'channel.png');

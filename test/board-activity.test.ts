@@ -15,7 +15,7 @@ function control(panel: Panel, label: string): string {
 test('private controls keep mutes across participation, snapshot read state and audience, and recheck every click', async () => {
   const f = fixture();
   const mobile = (channel: string = forum, view = 'unread', token?: string, member = bob) =>
-    f.mobile('', view, token, member, channel, 'activity');
+    f.mobile('', view, { token, member, channel, command: 'activity' });
   try {
     const visible = f.root('Review', '81');
       const hidden = f.root('Restricted', '82');
@@ -153,7 +153,7 @@ test('edits retract and add mentions; native and Board reaction copies give one 
   const f = fixture();
   try {
     const task = f.root('Design', '81');
-    const view = (member: string, filter: string) => f.mobile('here', filter, undefined, member, '81', 'activity');
+    const view = (member: string, filter: string) => f.mobile('here', filter, { member, channel: '81', command: 'activity' });
     const source = { channel: '81', message: '101' };
     const entry = f.post(task.id, { text: 'Initial text', source });
     const change = (on: boolean) =>
@@ -243,7 +243,7 @@ test('quiet upgrade remembers previous participation and keeps historic replies 
       {f.store.db.exec('DROP TABLE board_activity_' + table);}
     f.store.db.query('DELETE FROM meta WHERE key=?').run('board-activity-start:' + forum);
     await f.restart();
-    const panel = (view: string) => f.mobile('here', view, undefined, bob, '85', 'activity');
+    const panel = (view: string) => f.mobile('here', view, { member: bob, channel: '85', command: 'activity' });
     expect((await panel('all')).content).toContain('0 unread');
     f.post(task.id, { text: 'First reply after upgrade' });
     expect((await panel('replies')).content).toContain('First reply after upgrade');
@@ -255,7 +255,7 @@ test('quiet upgrade remembers previous participation and keeps historic replies 
     const controlBefore = control(await panel('all'), 'Mute post');
     f.board.unlink('85');
     f.board.act(task.owner, 'adopt-again', { action: 'link', id: task.id, channel: '85', recordAfter: '220' });
-    const stale = await f.mobile('here', 'all', controlBefore, bob, '85', 'activity');
+    const stale = await f.mobile('here', 'all', { token: controlBefore, member: bob, channel: '85', command: 'activity' });
     expect(stale.content).toContain('unavailable');
     expect((await panel('all')).content).toContain('0 unread');
   } finally {

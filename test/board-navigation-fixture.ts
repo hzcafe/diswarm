@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { BoardService } from '../src/board-service.js';
+import type { Interaction } from 'discord.js';
 import { DiscordAdapter } from '../src/discord.js';
 import type { Config } from '../src/config.js';
 import { Store } from '../src/store.js';
@@ -12,12 +13,23 @@ import type { BoardEntry } from '../src/board.js';
 export const alice = '111111111111111111';
   export const bob = '222222222222222222';
   export const forum = '7';
-export const config = { guildId: '6', boardForumId: forum, allowedUserIds: [alice, bob] } as Config;
+const partialConfig: Partial<Config> = { guildId: '6', boardForumId: forum, allowedUserIds: [alice, bob] };
+export const config = partialConfig as Config;
+const allowAll: DecisionAccess = async () => true;
+export type MobileButton = { label?: string; custom_id: string };
+export type MobileReply = {
+  content?: string;
+  flags?: number;
+  allowedMentions?: unknown;
+  components: Array<{ toJSON(): { components: MobileButton[] } }>;
+  files?: Array<{ attachment: { toString(): string } }>;
+};
+export type MobileOptions = { token?: string; member?: string; channel?: string; command?: string };
 export function fixture(lookup: (kind: 'actor' | 'post', id: string) => Promise<string[]> = async () => [], options?: Pick<Config, 'boardSpaces'|'boardDirectMessages'|'boardFileQuotaBytes'|'artifacts'|'boardRequireEnrollmentInvite'|'boardOperatorUserIds'> & Partial<Pick<Config,'allowedUserIds'>>) {
   const dir = mkdtempSync(join(tmpdir(), 'dx-navigation-'));
     const db = join(dir, 'discordex.sqlite');
   let store = new Store(db);
-    let access: DecisionAccess = async () => true;
+    let access = allowAll;
   const start = () => {
     const b = new BoardService(
       store,
@@ -57,9 +69,10 @@ export function fixture(lookup: (kind: 'actor' | 'post', id: string) => Promise<
     post(task: string, entry: BoardEntry, actor = 'discord:' + alice) {
       return board.post(actor, crypto.randomUUID(), entry, task, entry).seq;
     },
-    async mobile(text: string, sort = 'newest', token?: string, member = alice, channel = forum, command = 'search') {
-      let reply: any; let flags: number | undefined;
-      const interaction: any = {
+    async mobile(text: string, sort = 'newest', { token, member = alice, channel = forum, command = 'search' }: MobileOptions = {}): Promise<MobileReply> {
+      let reply: MobileReply | undefined; let flags: number | undefined;
+      const interaction = {
+        deferred: false,
         commandName: 'diswarm',
         guildId: '6',
         channelId: channel,
@@ -78,21 +91,22 @@ export function fixture(lookup: (kind: 'actor' | 'post', id: string) => Promise<
           getBoolean: (key: string) => key === 'here' && text === 'here',
           getString: (key: string) => (key === 'profile' ? null : key === 'query' ? text : sort)
         },
-        deferReply: async (v: any) => {
+        deferReply: async (v: { flags?: number }) => {
           flags = v.flags;
           interaction.deferred = true;
         },
         deferUpdate: async () => {
           interaction.deferred = true;
         },
-        reply: async (v: any) => {
+        reply: async (v: MobileReply) => {
           reply = v;
         },
-        editReply: async (v: any) => {
+        editReply: async (v: MobileReply) => {
           reply = v;
         }
       };
-      await (new DiscordAdapter(config, store, board) as any).interact(interaction);
+      await new DiscordAdapter(config, store, board)['interact'](interaction as unknown as Interaction);
+      if (!reply) throw new Error('The board sent no reply to the mobile ' + command);
       return { ...reply, flags };
     },
     async restart() {

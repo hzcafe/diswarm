@@ -1,11 +1,12 @@
 import { expect, test } from 'bun:test';
 import { join } from 'node:path';
-import { MessageType } from 'discord.js';
+import { MessageType, type Interaction, type Message, type ThreadChannel } from 'discord.js';
 import { fixture, alice, bob, forum, config } from './board-navigation-fixture.js';
 import { verifyMemberAccess } from '../scripts/swarm-member-access-fixture.js';
 import { BoardInbox } from '../src/board-inbox.js';
 import { DiscordBoardReactions } from '../src/discord-reactions.js';
 import { DiscordAdapter } from '../src/discord.js';
+import type { Bridge } from '../src/bridge.js';
 
 const operator = '333333333333333333';
   const cfg = {
@@ -15,6 +16,17 @@ const operator = '333333333333333333';
     allowedUserIds: [alice, bob, operator],
     boardOperatorUserIds: [operator, alice]
   };
+type InboxMessage = {
+  id: string;
+  author: { id: string };
+  guildId: string;
+  channelId: string;
+  channel: unknown;
+  attachments: Map<string, unknown>;
+  type: MessageType;
+  content: string;
+  editedTimestamp: number | null;
+};
 const snow = (ms: number, serial = 0) => String(((BigInt(ms) - 1420070400000n) << 22n) | BigInt(serial));
 
 test('a saved panel keeps its kind and audience across a restart', async () => {
@@ -82,8 +94,8 @@ test('forum recovery excludes suspended creations and edits, holds older work wi
   const f = fixture(undefined, cfg);
     const channel = '90';
     const task = f.root('Forum intake', channel);
-    const all = new Map<string, any>();
-  const thread: any = {
+    const all = new Map<string, InboxMessage>();
+  const thread = {
     id: channel,
     parentId: forum,
     isThread: () => true,
@@ -92,7 +104,7 @@ test('forum recovery excludes suspended creations and edits, holds older work wi
         message ? all.get(message) : new Map([...all].filter(([id]) => BigInt(id) > BigInt(after!)))
     }
   };
-  const msg = (id: string, owner: string, body: string) => ({
+  const msg = (id: string, owner: string, body: string): InboxMessage => ({
     id,
     author: { id: owner },
     guildId: cfg.guildId,
@@ -108,15 +120,21 @@ test('forum recovery excludes suspended creations and edits, holds older work wi
       f.board,
       f.store,
       cfg,
-      { channel: async () => thread, downloadSlot: async (work) => work() }
+      { channel: async () => thread as unknown as ThreadChannel, downloadSlot: async (work) => work() }
     );
   let inbox = make();
+  const deliver = (message: InboxMessage) => inbox.receive(message as unknown as Message);
+  const stored = (id: string) => {
+    const message = all.get(id);
+    if (!message) throw new Error('No fixture message ' + id);
+    return message;
+  };
   try {
     const before = snow(Date.now() - 2000);
       const existing = snow(Date.now() - 1500);
     const visible = msg(existing, alice, 'original');
     all.set(existing, visible);
-    await inbox.receive(visible as any);
+    await deliver(visible);
     const proposal = await f.board.memberAccess.preview(operator, alice, true);
     await f.board.memberAccess.confirm(operator, proposal.panel, 'suspend');
     const at = f.board.memberAccess.status(alice).at;
@@ -125,9 +143,9 @@ test('forum recovery excludes suspended creations and edits, holds older work wi
     all.set(before, msg(before, alice, 'late older contribution'));
     all.set(hidden, msg(hidden, alice, 'forbidden'));
     all.set(foreign, msg(foreign, bob, 'unrelated'));
-    await inbox.receive(all.get(before));
-    await inbox.receive(all.get(hidden));
-    await inbox.receive(all.get(foreign));
+    await deliver(stored(before));
+    await deliver(stored(hidden));
+    await deliver(stored(foreign));
     expect(f.board.tasks.source(channel, before)).toBeFalsy();
     expect(f.board.tasks.source(channel, foreign)).toBeTruthy();
     expect(f.store.db.query('SELECT count(*) n FROM board_pending_messages').get()).toEqual({ n: 1 });
@@ -143,21 +161,21 @@ test('forum recovery excludes suspended creations and edits, holds older work wi
     expect(f.board.tasks.source(channel, before)).toBeTruthy();
     const changed = { ...visible, editedTimestamp: at, content: 'edit made during suspension' };
     all.set(existing, changed);
-    await inbox.receive(changed as any);
+    await deliver(changed);
     await inbox.scan(task);
     expect(f.board.tasks.source(channel, hidden)).toBeFalsy();
     expect(f.board.tasks.events(0, task.id, true).map((e) => e.text)).not.toContain(changed.content);
     const later = snow(f.board.memberAccess.status(alice).at + 1, 7);
     const editedLate = {
-      ...all.get(hidden),
+      ...stored(hidden),
       content: 'created during suspension and edited later',
       editedTimestamp: f.board.memberAccess.status(alice).at + 1
     };
-    await inbox.receive(editedLate);
+    await deliver(editedLate);
     expect(f.board.tasks.source(channel, hidden)).toBeFalsy();
     const delivered = msg(later, alice, 'current contribution');
     all.set(later, delivered);
-    await inbox.receive(delivered as any);
+    await deliver(delivered);
     expect(f.board.tasks.source(channel, later)).toBeTruthy();
     const snapshot = new DiscordBoardReactions(f.store, f.board, cfg, async (_channel, id) => [
       { member: 'discord:' + alice, copy: id, emoji: 'thumbs_up', kind: 'normal' }
@@ -183,14 +201,16 @@ test('a suspended member can use an ordinary session command while Board buttons
       'suspend'
     );
     let calls = 0;
-    const adapter: any = new DiscordAdapter(cfg, f.store, f.board);
-    adapter.bridge = {
+    const adapter = new DiscordAdapter(cfg, f.store, f.board);
+    adapter['bridge'] = {
       usage: async () => {
         calls++;
         return { text: 'Account usage available' };
       }
-    };
-    let reply: any;
+    } as unknown as Bridge;
+    const interact = (input: object) => adapter['interact'](input as unknown as Interaction);
+    let reply: { content?: string } | undefined;
+    let choices: unknown;
     const interaction = (group: string | null) => ({
       user: { id: alice },
       channelId: cfg.channelId,
@@ -202,31 +222,31 @@ test('a suspended member can use an ordinary session command while Board buttons
       isModalSubmit: () => false,
       options: { getSubcommandGroup: () => group, getSubcommand: () => (group ? 'agent-access' : 'usage') },
       deferReply: async () => {},
-      editReply: async (r: any) => {
+      editReply: async (r: { content?: string }) => {
         reply = r;
       },
-      reply: async (r: any) => {
+      reply: async (r: { content?: string }) => {
         reply = r;
       }
     });
-    await adapter.interact(interaction('board'));
-    expect(reply.content).toContain('suspended');
-    await adapter.interact({
+    await interact(interaction('board'));
+    expect(reply?.content).toContain('suspended');
+    await interact({
       ...interaction(null),
       isChatInputCommand: () => false,
       isButton: () => true,
       customId: 'dx:ops:old'
     });
-    expect(reply.content).toContain('suspended');
-    await adapter.interact({
+    expect(reply?.content).toContain('suspended');
+    await interact({
       ...interaction('run'),
       isAutocomplete: () => true,
-      respond: async (v: any) => {
-        reply = v;
+      respond: async (v: unknown) => {
+        choices = v;
       }
     });
-    expect(reply).toEqual([]);
-    await adapter.interact(interaction(null));
+    expect(choices).toEqual([]);
+    await interact(interaction(null));
     expect(calls).toBe(1);
     const before = f.board.memberAccess.status(alice).at;
     await f.board.memberAccess.confirm(
@@ -234,14 +254,14 @@ test('a suspended member can use an ordinary session command while Board buttons
       (await f.board.memberAccess.preview(operator, alice, false)).panel,
       'resume'
     );
-    await adapter.interact({
+    await interact({
       ...interaction(null),
       isChatInputCommand: () => false,
       isButton: () => true,
       customId: 'dx:ops:old',
       message: { flags: { has: () => true }, createdTimestamp: before }
     });
-    expect(reply.content).toContain('Reopen');
+    expect(reply?.content).toContain('Reopen');
   } finally {
     await f.close();
   }

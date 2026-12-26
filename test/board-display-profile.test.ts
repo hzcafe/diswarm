@@ -7,6 +7,13 @@ import { profilePhone } from '../scripts/swarm-profile-fixture.js';
 import { alice, bob, config, fixture } from './board-navigation-fixture.js';
 
 const opts = { allowedUserIds: [alice, bob], boardOperatorUserIds: [alice], boardSpaces: true };
+type SenderOption = { value: string; default?: boolean };
+type ProfileForm = { components: Array<{ component?: { custom_id?: string; options?: SenderOption[] } }> };
+function senderOptions(modal: ProfileForm): SenderOption[] {
+  const options = modal.components.find((c) => c.component?.custom_id === 'as')?.component?.options;
+  if (!options) throw new Error('The form has no sender picker');
+  return options;
+}
 const firstURL = 'https://cdn.discordapp.com/embed/avatars/0.png';
   const secondURL = 'https://cdn.discordapp.com/embed/avatars/1.png';
 
@@ -28,9 +35,7 @@ test('the Discord picker binds a display name to the sender, including typed and
     await spaces.channel(founder, name, path, true, 'room');
     const g = await spaces.grant(founder, name, path, b, 'writer', 'allow-bob');
     const form = await open(owner);
-    const options = (modal: any) =>
-      modal.components.find((c: any) => c.component?.custom_id === 'as').component.options;
-    expect(options(form.modal)).toContainEqual(expect.objectContaining({ value: 'self', default: true }));
+    expect(senderOptions(form.modal)).toContainEqual(expect.objectContaining({ value: 'self', default: true }));
     const submit = await owner({
       submit: form.modal.custom_id,
       fields: { name: 'Editor', body: 'First post', avatar: firstURL },
@@ -42,9 +47,9 @@ test('the Discord picker binds a display name to the sender, including typed and
       icon_url: firstURL
     });
     const alias = await open(owner);
-    expect(options(alias.modal).map((o: any) => o.value)).toContain('profile:editor');
+    expect(senderOptions(alias.modal).map((o) => o.value)).toContain('profile:editor');
     const other = await open(guest);
-    expect(options(other.modal).map((o: any) => o.value)).not.toContain('profile:editor');
+    expect(senderOptions(other.modal).map((o) => o.value)).not.toContain('profile:editor');
     expect(
       (
         await guest({
@@ -167,7 +172,7 @@ test('a real SDK profile is available to its own CLI; lost acknowledgements surv
     expect(old.id).not.toBe(revised.id);
     const first = await run('message', name, path, old.id);
     expect(first.participant).toMatchObject({ actor, via: 'scribe', avatar: secondURL });
-    expect((await run('history', name, path)).items.filter((m: any) => m.text === 'First')).toHaveLength(1);
+    expect((await run('history', name, path)).items.filter((m: { text: string }) => m.text === 'First')).toHaveLength(1);
     await expect(send('First', 'original', firstURL)).rejects.toThrow('different input');
     const removed = await send('Cleared', 'clear', 'remove');
     expect((await run('message', name, path, removed.id)).participant.avatar).toBeUndefined();

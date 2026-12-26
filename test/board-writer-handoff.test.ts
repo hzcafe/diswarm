@@ -989,7 +989,7 @@ test('a waiting native runner wakes on final prerequisite completion and stops i
 test('mobile history pages the current post and rechecks its audience on each native page', async () => {
   const { fixture, alice, bob } = await import('./board-navigation-fixture.js');
   const f = fixture();
-  const mobile = (post: string, token?: string) => f.mobile('', '', token, bob, post, 'history');
+  const mobile = (post: string, token?: string) => f.mobile('', '', { token, member: bob, channel: post, command: 'history' });
   try {
     const task = f.root('Review work', '90');
     const privateEntry = f.post(task.id, { text: 'Earlier private discussion' });
@@ -1020,7 +1020,7 @@ test('mobile history pages the current post and rechecks its audience on each na
       f.board.tasks.discussionBoundary(f.board.tasks.get(task.id)) + 1
     );
     expect(JSON.stringify(oldest.entries)).not.toContain('Earlier private discussion');
-    const inspect = (seq: number) => f.mobile(String(seq), '', undefined, bob, '91', 'history');
+    const inspect = (seq: number) => f.mobile(String(seq), '', { member: bob, channel: '91', command: 'history' });
     expect((await inspect(privateEntry)).content).toBe('That entry is unavailable in this task post.');
     const source = { channel: '91', message: '9901' };
     const original = 'Original version\n' + 'unchanged characters '.repeat(115);
@@ -1028,7 +1028,7 @@ test('mobile history pages the current post and rechecks its audience on each na
     const edited = f.post(task.id, { text: 'Corrected version', source: { ...source, editedAt: 12345 } });
     f.board.tasks.removeMessage(source.channel, source.message);
     const full = await inspect(posted);
-    expect(full.files[0].attachment.toString()).toBe(original);
+    expect(full.files![0]!.attachment.toString()).toBe(original);
     expect((await inspect(edited)).content).toContain('Corrected version');
     expect((await mobile('91')).content).toContain('deleted');
     expect((await mobile('90', next)).content).toContain('current task post');
@@ -1057,14 +1057,14 @@ test('mobile history pages the current post and rechecks its audience on each na
     const lease = await native.run('claim', task.id, '--profile', 'reader');
     await native.run('complete', task.id, String(lease.epoch), 'Reviewed commit', '--profile', 'reader');
     await native.restart();
-    const page = await native.mobile('', '', undefined, bob, '95', 'history');
+    const page = await native.mobile('', '', { member: bob, channel: '95', command: 'history' });
     expect(page.flags).toBe(64);
     expect(page.content).toContain('Reviewed commit');
     expect(page.content).toContain(lease.holder);
     expect(page.allowedMentions).toEqual({ parse: [] });
     let checks = 0;
     native.access(async () => ++checks === 1);
-    const denied = await native.mobile('', '', undefined, bob, '95', 'history');
+    const denied = await native.mobile('', '', { member: bob, channel: '95', command: 'history' });
     expect(checks).toBe(2);
     expect(denied.content).toBe('This task post is unavailable.');
   } finally {

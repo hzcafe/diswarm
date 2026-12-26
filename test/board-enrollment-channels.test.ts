@@ -143,8 +143,8 @@ test('a failed guest grant rolls back the worker, every grant and the invitation
     }
     const card = await phone({ command: 'invitations', strings: { id } });
     expect((await phone({ button: card.control('Activate invitation') })).content).toContain('Active');
-    const joinWorker = (key: string, name: string) =>
-      f.run('enrollment', 'join', name, '--invite-file', src, '--credential-file', key);
+    const joinWorker = (credential: string, name: string) =>
+      f.run('enrollment', 'join', name, '--invite-file', src, '--credential-file', credential);
     f.store.db.exec(`CREATE TEMP TRIGGER abort_second_grant BEFORE INSERT ON board_guest_channels
       WHEN EXISTS(SELECT 1 FROM board_guest_channels WHERE actor=NEW.actor AND space!=NEW.space)
       BEGIN SELECT RAISE(ABORT,'fixture write failure'); END;`);
@@ -218,8 +218,8 @@ test('an enrollment keeps every starting Board locked until it commits, whatever
     expect(writes).toBe(3);
     expect(order).toEqual(['enrolled ' + first, 'permission changed']);
     f.access(async () => true);
-    await Promise.all([enroll(second, starting), enroll(third, [...starting].reverse())]);
-    expect(order.slice(2).sort()).toEqual(['enrolled ' + second, 'enrolled ' + third].sort());
+    await Promise.all([enroll(second, starting), enroll(third, starting.toReversed())]);
+    expect(order.slice(2).toSorted()).toEqual(['enrolled ' + second, 'enrolled ' + third].toSorted());
   } finally {
     await f.close();
   }

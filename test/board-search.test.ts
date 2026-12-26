@@ -2,7 +2,7 @@ import { credentialCommands } from '../scripts/board-cli-fixture.js';
 import { expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { join } from 'node:path';
-import { MessageFlags } from 'discord.js';
+import { MessageFlags, type REST, type ThreadChannel } from 'discord.js';
 import { fixture, alice, bob, config, forum } from './board-navigation-fixture.js';
 
 test('current text, stable entries, attachments, actors, UTC dates, exact replies and tombstones survive a search restart', async () => {
@@ -35,17 +35,17 @@ test('current text, stable entries, attachments, actors, UTC dates, exact replie
     expect(single.hits).toMatchObject([
       { entry: parent, revision, message: '101', actor: 'discord:' + alice, files: ['design.png'] }
     ]);
-    expect((await search('sch')).hits.map((h: any) => h.entry)).toEqual([child, parent]);
-    expect((await search('sch', 'oldest')).hits.map((h: any) => h.entry)).toEqual([parent, child]);
-    expect((await search('has:replies', 'oldest')).hits.map((h: any) => h.entry)).toEqual([root.cursor, parent]);
-    expect((await search('is:root')).hits.map((h: any) => h.entry)).toEqual([root.cursor]);
+    expect((await search('sch')).hits.map((h: { entry: number }) => h.entry)).toEqual([child, parent]);
+    expect((await search('sch', 'oldest')).hits.map((h: { entry: number }) => h.entry)).toEqual([parent, child]);
+    expect((await search('has:replies', 'oldest')).hits.map((h: { entry: number }) => h.entry)).toEqual([root.cursor, parent]);
+    expect((await search('is:root')).hits.map((h: { entry: number }) => h.entry)).toEqual([root.cursor]);
     expect((await search('"schematic turquoise"')).hits).toEqual([]);
     expect((await search('old schematic')).hits).toEqual([]);
     await expect(search('after:2026-02-31')).rejects.toThrow('UTC date');
     await expect(search('has:unknown')).rejects.toThrow('has:file');
     f.board.removeMessage('80', '101');
     await f.restart();
-    expect((await search('schematic')).hits.map((h: any) => h.entry)).toEqual([child]);
+    expect((await search('schematic')).hits.map((h: { entry: number }) => h.entry)).toEqual([child]);
     expect((await search(combined)).hits).toEqual([]);
     for (const name of ['inputs', 'approvals', 'bindings'])
       {expect(f.store.db.query('SELECT COUNT(*) AS n FROM ' + name).get()).toEqual({ n: 0 });}
@@ -73,13 +73,13 @@ test('private pages hide inaccessible posts before limiting results and recheck 
     expect(page.content).not.toContain('confidential');
     expect(page.content).toContain('https://discord.com/channels/6/81/108');
     expect(page.content).not.toContain('report 2');
-    const button = page.components[0].toJSON().components[0].custom_id;
-    expect((await f.mobile('', '', button, bob)).content).toContain('unavailable');
-    expect((await f.mobile('', '', button, alice, '81')).content).toContain('unavailable');
+    const button = page.components[0]!.toJSON().components[0]!.custom_id;
+    expect((await f.mobile('', '', { token: button, member: bob })).content).toContain('unavailable');
+    expect((await f.mobile('', '', { token: button, member: alice, channel: '81' })).content).toContain('unavailable');
     await f.restart();
     f.board.removeMessage('81', '101');
     f.post(visible.id, { text: 'verified new arrival' });
-    const next = await f.mobile('', '', button);
+    const next = await f.mobile('', '', { token: button });
     expect(next.components).toHaveLength(0);
     expect(next.content).toContain('7 matches');
     expect(next.content).toContain('report 2');
@@ -87,7 +87,7 @@ test('private pages hide inaccessible posts before limiting results and recheck 
     expect(next.content).not.toContain('report 0');
     expect(next.content).not.toContain('new arrival');
     f.access(async (_member, id) => id === forum);
-    expect((await f.mobile('', '', button)).content).toContain('No matching messages');
+    expect((await f.mobile('', '', { token: button })).content).toContain('No matching messages');
     expect((await f.mobile('verified')).components).toHaveLength(0);
     const permission = Promise.withResolvers<void>();
       const resume = Promise.withResolvers<void>();
@@ -132,9 +132,9 @@ test('assigned search and evidence are bound to the current adoption, including 
     f.board.act(task.owner, 'move', { action: 'link', id: task.id, channel: '84', recordAfter: '300' });
     assign('agent:' + agent);
     const fresh = f.post(task.id, { text: 'Current material', source: { channel: '84', message: '301' } });
-    expect((await worker('search', task.id, 'material')).hits.map((h: any) => h.entry)).toEqual([fresh]);
-    expect((await worker('history', task.id)).some((e: any) => e.seq === old)).toBe(false);
-    expect((await worker('wait', '0', task.id)).some((e: any) => e.seq === old)).toBe(false);
+    expect((await worker('search', task.id, 'material')).hits.map((h: { entry: number }) => h.entry)).toEqual([fresh]);
+    expect((await worker('history', task.id)).some((e: { seq: number }) => e.seq === old)).toBe(false);
+    expect((await worker('wait', '0', task.id)).some((e: { seq: number }) => e.seq === old)).toBe(false);
     await expect(worker('labels', task.id, '--entry', String(old))).rejects.toThrow('outside');
     await expect(
       worker('file', task.id, String(old), 'a'.repeat(64), '--output', join(f.dir, 'missing'))
@@ -146,9 +146,11 @@ test('assigned search and evidence are bound to the current adoption, including 
   }
 });
 
+const noop = () => {};
+
 test('directory finds visible post titles and distinct participants with the same name, then drops a revoked result', async () => {
   const seen: string[] = [];
-  let onAliasLookup = () => {};
+  let onAliasLookup = noop;
   const f = fixture(async (kind, id) => {
     seen.push(kind + '/' + id);
     if (id === bob) onAliasLookup();
@@ -168,7 +170,7 @@ test('directory finds visible post titles and distinct participants with the sam
     f.access(async (_member: string, channel: string) =>
       channel === '92' ? false : { name: channel === '91' ? 'Project Lumen' : 'Tasks' }
     );
-    const find = (text: string) => f.mobile(text, 'newest', undefined, alice, forum, 'directory');
+    const find = (text: string) => f.mobile(text, 'newest', { member: alice, channel: forum, command: 'directory' });
     const found = await find('twin-reviewer');
     expect(found.content).toContain(a.agent);
     expect(found.content).toContain(b.agent);
@@ -198,7 +200,7 @@ test('has:replies ignores a reply recorded under an earlier adoption of the same
   try {
     const task = f.root('Entry point', '83');
     f.post(task.id, { text: 'Retired answer' });
-    const withReplies = () => f.run('search', 'all', 'has:replies').then((r) => r.hits.map((h: any) => h.task));
+    const withReplies = () => f.run('search', 'all', 'has:replies').then((r) => r.hits.map((h: { task: string }) => h.task));
     expect(await withReplies()).toEqual([task.id]);
     f.board.unlink('83');
     f.board.act(task.owner, 'move', { action: 'link', id: task.id, channel: '84', recordAfter: '300' });
@@ -240,8 +242,8 @@ test('a native message recovered late keeps its original creation date in filter
     const id = ((BigInt(at) - 1420070400000n) << 22n).toString();
     const older = f.post(root.id, { text: 'Restored earlier update', source: { channel: '95', message: id } });
     const old = await f.run('search', 'all', 'restored on:2020-02-29');
-    expect(old.hits.map((hit: any) => [hit.entry, hit.at])).toEqual([[older, at]]);
-    expect((await f.run('search', 'all', 'restored')).hits.map((hit: any) => hit.entry)).toEqual([recent, older]);
+    expect(old.hits.map((hit: { entry: number; at: number }) => [hit.entry, hit.at])).toEqual([[older, at]]);
+    expect((await f.run('search', 'all', 'restored')).hits.map((hit: { entry: number }) => hit.entry)).toEqual([recent, older]);
   } finally {
     await f.close();
   }
@@ -267,14 +269,14 @@ test('reconnect recovers a missed native edit through normal evidence ingestion 
     f.store,
     f.board,
     config,
-    discordReactionSnapshot(rest as any, new Set(config.allowedUserIds))
+    discordReactionSnapshot(rest as unknown as REST, new Set(config.allowedUserIds))
   );
-  const channel: any = {
+  const channel = {
     id: '96',
     parentId: forum,
     isThread: () => true,
     messages: {
-      fetch: async (input: any) => {
+      fetch: async (input: { message?: string }) => {
         if (!input.message) return new Map();
         reads++;
         return {
@@ -295,7 +297,7 @@ test('reconnect recovers a missed native edit through normal evidence ingestion 
     f.board,
     f.store,
     config,
-    { channel: async () => channel, downloadSlot: (fn) => fn(), reactions: mirror }
+    { channel: async () => channel as unknown as ThreadChannel, downloadSlot: (fn) => fn(), reactions: mirror }
   );
   try {
     expect((await f.run('search', 'all', 'draft')).hits).toHaveLength(1);

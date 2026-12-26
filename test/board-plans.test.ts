@@ -3,11 +3,19 @@ import { expect, test, spyOn } from 'bun:test';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { ChannelType } from 'discord.js';
+import { ChannelType, type Interaction } from 'discord.js';
 import { Store } from '../src/store.js';
 import { BoardService } from '../src/board-service.js';
 import { DiscordAdapter } from '../src/discord.js';
 import type { Config } from '../src/config.js';
+
+type PlanReply = {
+  content: string;
+  custom_id: string;
+  files: Array<{ attachment: { toString(): string } }>;
+  components: Array<{ toJSON(): { components: Array<{ custom_id: string }> } }>;
+};
+const button = (r: PlanReply): string => r.components[0]!.toJSON().components[0]!.custom_id;
 
 function fixture() {
   let writable = true;
@@ -37,7 +45,7 @@ test('forward references and existing prerequisites import atomically and a lost
     f.save([{ key:'verify',text:'Verify',needs:['implement',{id:existing.id}] },{ key:'implement',text:'Implement' }]);
     const [first, second] = await Promise.all([f.apply('release'),f.apply('release')]);
     expect(second).toEqual(first);
-    expect(first.tasks.map((t: any) => t.key)).toEqual(['verify','implement']);
+    expect(first.tasks.map((t: { key: string }) => t.key)).toEqual(['verify','implement']);
     const [verify,implement] = first.tasks;
     expect(await f.run('show',verify.id)).toMatchObject({ state:'waiting',needs:[implement.id,existing.id] });
     const sequence = f.service.tasks.lastSequence();
@@ -141,33 +149,33 @@ test('changing prerequisites validates owner, revision, graph and lease, preserv
 });
 test('two Discord devices preview, correct, apply and inspect a plan through the task command with one shared receipt', async () => {
   const f = fixture();
-  const config = {guildId:'guild',boardForumId:'forum',allowedUserIds:['alice','bob']} as Config;
+  const partialConfig: Partial<Config> = {guildId:'guild',boardForumId:'forum',allowedUserIds:['alice','bob']};
+  const config = partialConfig as Config;
+  const url = 'https://cdn.discordapp.com/attachments/12/34/plan.json';
   let discord = new DiscordAdapter(config,f.store,f.service);
   const channel = {id:'89',guildId:'guild',isThread:() => true,parentId:'forum',parent:{type:ChannelType.GuildForum,guildId:'guild'}};
   let next = 100;
   const act = async (cmd: string, opt: { user?:string; custom?:string; fields?:string; key?:string; position?:number; channel?:typeof channel } = {}) => {
     const current = opt.channel ?? channel;
-    let response: any;
-    const data: any = {commandName:'diswarm',channelId:current.id,channel:current,guildId:'guild',id:String(++next),user:{id:opt.user ?? 'alice'},
+    let response: PlanReply | undefined;
+    const data = {deferred:false,commandName:'diswarm',channelId:current.id,channel:current,guildId:'guild',id:String(++next),user:{id:opt.user ?? 'alice'},
       isChatInputCommand:()=>!opt.custom,isButton:()=>Boolean(opt.custom && opt.fields === undefined),isModalSubmit:()=>opt.fields !== undefined,
       customId:opt.custom,options:{getSubcommandGroup:()=>'task',getSubcommand:()=>cmd,getString:()=>opt.key??null,getInteger:()=>opt.position??null,
         getAttachment:()=>({name:'plan.json',size:100,url,contentType:'application/json'})},fields:{getTextInputValue:()=>opt.fields},
       deferReply:async()=>{data.deferred=true;},deferUpdate:async()=>{data.deferred=true;},
-      editReply:async(v:any)=>{response=v;},reply:async(v:any)=>{response=v;},followUp:async(v:any)=>{response=v;},showModal:async(v:any)=>{response=v.toJSON();}};
-    await (discord as any).interact(data);
-    return response;
+      editReply:async(v:PlanReply)=>{response=v;},reply:async(v:PlanReply)=>{response=v;},followUp:async(v:PlanReply)=>{response=v;},showModal:async(v:{toJSON():PlanReply})=>{response=v.toJSON();}};
+    await discord['interact'](data as unknown as Interaction);
+    return response!;
   };
-  const url = 'https://cdn.discordapp.com/attachments/12/34/plan.json';
   const document = [{key:'review',text:'First preview',needs:['build']},{key:'build',text:'Build',needs:[]}];
   const realFetch = globalThis.fetch;
-  const fetcher = spyOn(globalThis,'fetch').mockImplementation(((input:any,init:any) => input === url ?
+  const fetcher = spyOn(globalThis,'fetch').mockImplementation(((input:string|URL|Request,init?:RequestInit) => input === url ?
     Promise.resolve(new Response(JSON.stringify(document))) : realFetch(input,init)) as typeof fetch);
   try {
     const origin = f.service.act('discord:alice','open',{action:'create',text:'Planning',needs:[],recordAfter:'90',channel:channel.id});
     const first = await act('plan');
     expect(first.content).toContain('2 tasks owned by discord:alice');
     expect(first.content).toContain('needs build');
-    const button = (r:any):string => r.components[0].toJSON().components[0].custom_id;
     const key = button(first).split(':')[3]!;
     expect((await f.run('list')).length).toBe(1);
     expect((await act('',{custom:button(first),user:'bob'})).content).toContain('unavailable');
@@ -182,7 +190,7 @@ test('two Discord devices preview, correct, apply and inspect a plan through the
     const replies = await Promise.all([act('',{custom:button(second)}),act('',{custom:button(second)})]);
     expect(replies[0].content).toBe(replies[1].content);
     const history = await f.run('history',origin.id);
-    const summary = history.filter((e:any)=>e.type==='message.replied');
+    const summary = history.filter((e:{type:string})=>e.type==='message.replied');
     expect(summary).toHaveLength(1);
     expect(summary[0]).toMatchObject({actor:'discord:alice'});
     expect(f.store.outgoing().filter(m=>JSON.parse(m.payload).boardTask?.entry===summary[0].seq)).toHaveLength(1);
@@ -190,7 +198,7 @@ test('two Discord devices preview, correct, apply and inspect a plan through the
     expect(out.boardTask.plan).toMatchObject({owner:'alice',recordAfter:'90'});
     expect(out.boardTask.plan.marker).toBeTruthy();
     const receipt = await act('plan-status',{key,user:'bob'});
-    const manifest = JSON.parse(receipt.files[0].attachment.toString());
+    const manifest = JSON.parse(receipt.files[0]!.attachment.toString());
     expect(manifest[0]).toMatchObject({key:'review',state:'waiting',needs:[manifest[1].id]});
     const task = f.service.act('discord:alice','link',{action:'link',id:manifest[0].id,channel:'98',recordAfter:'300'});
     expect((await act('plan-status',{key,position:1,user:'bob'})).content).toContain('/guild/98');
@@ -213,7 +221,7 @@ test('two importing clients converge across a forward reference spanning several
     f.save(steps);
     const [one,two] = await Promise.all([f.apply('chain'),f.apply('chain')]);
     expect(one).toEqual(two);
-    expect(new Set(one.tasks.map((t:any)=>t.id)).size).toBe(301);
+    expect(new Set(one.tasks.map((t:{id:string})=>t.id)).size).toBe(301);
     for (const i of [0,99,100,199,200,299]) {
       expect(await f.run('show',one.tasks[i].id)).toMatchObject({state:'waiting',needs:[one.tasks[i+1].id]});
     }

@@ -8,7 +8,7 @@ import { BoardService, boardCli } from '../src/board-service.js';
 import { DiscordAdapter } from '../src/discord.js';
 import { discordPayload } from '../src/components.js';
 import { defaultArtifacts, type Config } from '../src/config.js';
-import { ChannelType, MessageFlags } from 'discord.js';
+import { ChannelType, MessageFlags, type Interaction } from 'discord.js';
 import { openBoardAuthority, type BoardAuthority } from '../src/board-authority.js';
 import { stageBoardTasks } from '../src/board-task-stage.js';
 import { recoverBoardTasks } from '../src/board-task-recovery.js';
@@ -17,6 +17,8 @@ const forum = '7';
   const channel = 'tasks/7';
   const owner = 'local:11+owner';
   const worker = 'local:11+worker';
+type JsonReply = ReturnType<Response['json']>;
+type FileReply = { files: Array<{ attachment: unknown }> };
 async function setup(enroll?: (board: BoardService) => void) {
   const dir = await mkdtemp(join(tmpdir(), 'dx-reverse-'));
     const backup = join(dir, 'backup');
@@ -57,10 +59,10 @@ async function setup(enroll?: (board: BoardService) => void) {
   store.close();
   const stage = await stageBoardTasks(backup, forum, join(dir, 'stages'));
   const mf = JSON.parse(await readFile(join(stage.directory, 'manifest.json'), 'utf8'));
-  const nativeId = mf.mappings.find((m: any) => m.source === root.id).upstream as string;
+  const nativeId = mf.mappings.find((m: { source: string }) => m.source === root.id).upstream as string;
   await cp(join(stage.directory, 'upstream'), changed, { recursive: true });
   const recovery = () => recoverBoardTasks(backup, stage.directory, changed, output);
-  const use = async <T>(work: (api: (path: string, body?: unknown, who?: string) => Promise<any>, authority: BoardAuthority) => Promise<T>) => {
+  const use = async <T>(work: (api: (path: string, body?: unknown, who?: string) => JsonReply, authority: BoardAuthority) => Promise<T>) => {
     const a = await openBoardAuthority(changed);
     try {
       return await work(async (path, body, who = owner) => {
@@ -132,7 +134,7 @@ test('reverse a real native fork through a cold registry, preserve receipts, fen
     try {
       service.listen(result.directory);
       const history = JSON.parse(await boardCli(result.directory, ['history', x.root.id]));
-      expect(history.filter((r: any) => r.type === 'task.claimed').map((r: any) => r.epoch)).toEqual([1, 2, 3]);
+      expect(history.filter((r: { type: string }) => r.type === 'task.claimed').map((r: { epoch: number }) => r.epoch)).toEqual([1, 2, 3]);
       expect(history.at(-1).result).toBe('Compiled patch');
       expect(JSON.stringify(history)).not.toContain('retired-native-claim');
       expect(service.tasks.get(x.child.id).state).toBe('ready');
@@ -209,8 +211,8 @@ test('an imported claim carries a proof that no lease token hashes to', () => {
 /** The name and digest of every file under a directory. */
 async function contents(dir: string) {
   const files: Array<[string, string]> = [];
-  for (const name of (await readdir(dir, { recursive: true })).sort()) {
-    const data = await readFile(join(dir, name)).catch((e) => (e.code === 'EISDIR' ? undefined : Promise.reject(e)));
+  for (const name of (await readdir(dir, { recursive: true })).toSorted()) {
+    const data = await readFile(join(dir, name)).catch((e: NodeJS.ErrnoException) => (e.code === 'EISDIR' ? undefined : Promise.reject(e)));
     if (data) files.push([name, createHash('sha256').update(data).digest('hex')]);
   }
   return files;
@@ -265,8 +267,8 @@ test('multiple native pages retain exact receipts and a later orphan upload chan
   const x = await setup();
   try {
     const task = await x.use(async (api) => {
-      const { task } = await api('/tasks', { channel, id: 'long-tail', text: 'Long task history', noSync: true });
-      const path = '/tasks/' + task.id;
+      const { task: created } = await api('/tasks', { channel, id: 'long-tail', text: 'Long task history', noSync: true });
+      const path = '/tasks/' + created.id;
       const { claim } = await api(path + '/claim', {}, worker);
       for (let i = 0; i < 101; i++) await api(path + '/renew', { epoch: claim.epoch, token: claim.token }, worker);
       await api(path + '/fail', { epoch: claim.epoch, token: claim.token, reason: 'First attempt failed' }, worker);
@@ -274,7 +276,7 @@ test('multiple native pages retain exact receipts and a later orphan upload chan
       await api(path + '/block', { reason: 'Needs an answer', kind: 'approval' });
       await api(path + '/unblock', {});
       await api(path + '/cancel', { reason: 'Withdrawn' });
-      return task.id;
+      return created.id;
     });
     const r = await x.recovery();
     const store = new Store(join(r.directory, 'discordex.sqlite'));
@@ -390,16 +392,17 @@ test('recover detached and orphan uploads with distinct owners, deleted referenc
         '--output',
         join(x.dir, file + profile)
       ]);
-    const options = {
+    const artifacts: Partial<NonNullable<Config['artifacts']>> = { enabled: true, maxFileBytes: 2048 };
+    const options: Partial<Config> = {
       guildId: '9',
       boardForumId: forum,
       allowedUserIds: ['210000000000000001', '220000000000000002'],
-      artifacts: { enabled: true, maxFileBytes: 2048 }
-    } as any;
-    const adapter = new DiscordAdapter(options, cold, board);
+      artifacts: artifacts as NonNullable<Config['artifacts']>
+    };
+    const adapter = new DiscordAdapter(options as Config, cold, board);
     const personalFile = async (member: string, scope = forum) => {
-      let reply: any;
-      await (adapter as any).interact({
+      let reply: FileReply | string | undefined;
+      await adapter['interact']({
         commandName: 'diswarm',
         isChatInputCommand: () => true,
         guildId: '9',
@@ -411,11 +414,11 @@ test('recover detached and orphan uploads with distinct owners, deleted referenc
           getSubcommand: () => 'recovered-file',
           getString: (name: string) => (name === 'origin' ? r.nativeOrigin : personal)
         },
-        deferReply: async (o: any) => expect(o.flags).toBe(MessageFlags.Ephemeral),
-        editReply: async (o: any) => {
+        deferReply: async (o: { flags?: number }) => expect(o.flags).toBe(MessageFlags.Ephemeral),
+        editReply: async (o: FileReply | string) => {
           reply = o;
         }
-      });
+      } as unknown as Interaction);
       return reply;
     };
     try {
@@ -426,7 +429,8 @@ test('recover detached and orphan uploads with distinct owners, deleted referenc
       await expect(out(removed)).rejects.toThrow('unavailable');
       await out(removed, 'attachment-owner');
       await out(orphan, 'attachment-owner');
-      expect((await personalFile('210000000000000001')).files[0].attachment).toEqual(bytes);
+      const recovered = await personalFile('210000000000000001');
+      expect(typeof recovered === 'object' ? recovered.files[0]?.attachment : recovered).toEqual(bytes);
       expect(await personalFile('220000000000000002')).toBe('Recovered file unavailable.');
       expect(typeof (await personalFile('210000000000000001', '3'))).toBe('string');
       expect((await board.recoveredFile(r.nativeOrigin, agentFile, { credential })).bytes).toEqual(bytes);
@@ -701,7 +705,7 @@ test('published corrections retain the original copy, current searchable text, h
     const edit = async (text: string) =>
       x.use(async (api) => {
         await api('/messages/' + native + '/edit', { text }, actor);
-        return (await api('/messages/' + native, undefined, actor)).replies.find((m: any) => m.id === native)
+        return (await api('/messages/' + native, undefined, actor)).replies.find((m: { id: string }) => m.id === native)
           .revision as number;
       });
     const one = await edit('First correction');
@@ -755,7 +759,7 @@ test('published corrections retain the original copy, current searchable text, h
       expect(found.revision).toBeGreaterThan(found.entry);
       const reseal = await stageBoardTasks(result.directory, forum, join(x.dir, 'newstage'));
       const manifest = JSON.parse(await readFile(join(reseal.directory, 'manifest.json'), 'utf8'));
-      const copy = manifest.discussion.copies.find((c: any) => c.message === '808');
+      const copy = manifest.discussion.copies.find((c: { message: string }) => c.message === '808');
       expect(copy).toMatchObject({
         entry: found.entry,
         revision: found.revision,
@@ -777,9 +781,10 @@ test('a Discord correction checks the previous text and verifies a newly generat
     const store = new Store(join(x.backup, 'discordex.sqlite'));
     const board = new BoardService(store, forum, () => {});
   const profile = 'corrector';
+  const correctorConfig: Partial<Config> = { guildId: '29', boardForumId: forum, channelId: '2', artifacts: defaultArtifacts };
     const actor = 'local:' + process.getuid!() + '+' + profile;
   const adapter = new DiscordAdapter(
-    { guildId: '29', boardForumId: forum, channelId: '2', artifacts: defaultArtifacts } as Config,
+    correctorConfig as Config,
     store,
     board
   );
@@ -802,7 +807,7 @@ test('a Discord correction checks the previous text and verifies a newly generat
     store.delivered(out(), '808');
     const revision = await x.use(async (api) => {
       await api('/messages/' + native + '/edit', { text }, actor);
-      return (await api('/messages/' + native)).replies.find((m: any) => m.id === native).revision;
+      return (await api('/messages/' + native)).replies.find((m: { id: string }) => m.id === native).revision;
     });
     await call('publish-edit', String(revision));
     const desired = JSON.parse(out().payload);
@@ -836,7 +841,7 @@ test('a Discord correction checks the previous text and verifies a newly generat
           throw new Error('Lost accepted PATCH');
         }
       }
-    })) as any;
+    })) as unknown as typeof adapter.client.channels.fetch;
     await expect(adapter.edit('81', '808', desired)).rejects.toThrow('expected publication revision');
     author = 'bot';
     actual = discordPayload({ ...initial, content: 'Unrelated correction using the same footer' }).components;
@@ -846,12 +851,12 @@ test('a Discord correction checks the previous text and verifies a newly generat
     await expect(adapter.edit('81', '808', desired)).rejects.toThrow('Lost accepted PATCH');
     globalThis.fetch = Object.assign(
       async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
-        if (String(input) !== url) return originalFetch(input, init);
+        if ((input instanceof Request ? input.url : input.toString()) !== url) return originalFetch(input, init);
         downloads++;
         return new Response(text, { headers: { 'Content-Length': String(Buffer.byteLength(text)) } });
       },
       { preconnect: originalFetch.preconnect }
-    ) as typeof fetch;
+    );
     await adapter.edit('81', '808', desired);
     expect(patches).toBe(1);
     expect(downloads).toBe(1);

@@ -7,18 +7,18 @@ import { alice, bob, fixture, forum } from './board-navigation-fixture.js';
 
 const admin = { member: alice };
   const member = { member: bob };
+const grantPage = (rows: string[], current: number, action: string) => listPage(rows, 2, current, action, 'previous-grants', 'more-grants');
 const setup = () => fixture(undefined, { boardSpaces: true, boardOperatorUserIds: [alice] });
 test('named Board paging clamps a saved page when rows disappear and binds controls to the new token', () => {
-  const page = (rows: string[], current: number, action: string) => listPage(rows, 2, current, action, 'previous-grants', 'more-grants');
-  const last = page(['a', 'b', 'c'], 0, 'more-grants');
+  const last = grantPage(['a', 'b', 'c'], 0, 'more-grants');
   expect(last.items).toEqual(['c']);
   expect(last.buttons('new')[0]?.data).toMatchObject({ custom_id: 'dx:space:previous-grants:new' });
   expect(last.buttons('new')).toHaveLength(1);
-  const shrunk = page(['b'], last.index, 'more-grants');
+  const shrunk = grantPage(['b'], last.index, 'more-grants');
   expect(shrunk.index).toBe(0);
   expect(shrunk.items).toEqual(['b']);
   expect(shrunk.buttons('new')).toEqual([]);
-  expect(page([], 0, 'previous-grants').index).toBe(0);
+  expect(grantPage([], 0, 'previous-grants').index).toBe(0);
 });
 
 test('named Board commands reject malformed arguments before performing the operation', async () => {
@@ -88,7 +88,7 @@ test('named upstream Boards start closed, resolve hierarchy and membership indep
     await expect(cli('post', 'first', ordinary, 'changed', '--request-id', 'worker-1')).rejects.toThrow('different');
     expect((await cli('message', 'first', ordinary, one.id)).author).toBe('agent:' + agent);
     await f.restart();
-    expect((await cli('history', 'first', ordinary)).items.map((m: any) => m.text)).toEqual([
+    expect((await cli('history', 'first', ordinary)).items.map((m: { text: string }) => m.text)).toEqual([
       'only first',
       'from agent'
     ]);
@@ -208,13 +208,13 @@ test('native history and channel cursors, long paths, and a rotating credential 
     expect(page.items).toHaveLength(12);
     expect((await cli('channels', 'page', 'work/', '--cursor', page.next)).items).toEqual(['work/c12', 'work/c13']);
     for (let n = 0; n < 8; n++) await b.post(admin, 'page', 'work/c00', 'note ' + n, 'p' + n);
-    expect((await cli('history', 'page', 'work/c00')).items.map((m: any) => m.text)).toEqual([
+    expect((await cli('history', 'page', 'work/c00')).items.map((m: { text: string }) => m.text)).toEqual([
       'note 5',
       'note 6',
       'note 7'
     ]);
     const first = await cli('history', 'page', 'work/c00', '--cursor', '0');
-    expect(first.items.map((m: any) => m.text)).toEqual(['note 0', 'note 1', 'note 2']);
+    expect(first.items.map((m: { text: string }) => m.text)).toEqual(['note 0', 'note 1', 'note 2']);
     expect((await cli('history', 'page', 'work/c00', '--cursor', first.next)).items[0].text).toBe('note 3');
     const rotation = await f.run('prepare-rotation', agent, '--credential-file', nextKey);
     const entered = Promise.withResolvers<void>();
@@ -285,7 +285,7 @@ test('Discord routes the private Board picker and fences its controls by member,
       const { config } = await import('./board-navigation-fixture.js');
     const gate = { ...config, boardSpaces: true, boardOperatorUserIds: [alice] };
     const phone = (viewer = alice, post = '81', guild = '6') =>
-      chatDevice({ invoke: (i) => (new DiscordAdapter(gate, f.store, f.board) as any).interact(i), guild, forum, channel: post, owner: viewer });
+      chatDevice({ invoke: (i) => new DiscordAdapter(gate, f.store, f.board)['interact'](i), guild, forum, channel: post, owner: viewer });
     const board = await f.board.spaces!.create(admin, 'Research');
     await f.board.spaces!.channel(admin, board.name, 'docs', false, 'doc');
     await f.board.spaces!.post(admin, board.name, 'docs', 'For the research team', 'note');
@@ -302,7 +302,7 @@ test('Discord routes the private Board picker and fences its controls by member,
     expect(history.embeds[0].description).toBe('For the research team');
     const grant = await f.board.spaces!.grant(admin, board.name, 'docs', 'discord:' + bob, 'reader', 'give-read');
     const mine = await phone(bob)({ command: 'space', strings: { board: board.name, path: 'docs' } });
-    expect(mine.controls.some((c: any) => c.label === 'Write')).toBe(false);
+    expect(mine.controls.some((c: { label?: string }) => c.label === 'Write')).toBe(false);
     await f.board.spaces!.revoke(admin, board.name, grant.id, 'withdraw');
     const hidden = await phone(bob)({ select: mine.control('Open a message'), values: ['0'] });
     expect(hidden.embeds).toEqual([]);

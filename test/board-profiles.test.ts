@@ -5,10 +5,12 @@ import { join } from 'node:path';
 import { alice, bob, config, fixture, forum } from './board-navigation-fixture.js';
 import { profilePhone, rosterProfile } from '../scripts/swarm-profile-fixture.js';
 
+const noop = () => {};
+
 test('task profiles use readable discussions, count original authors and preserve the latest declared runtime on a retry', async () => {
   const manager = '333333333333333333';
     const opts = { allowedUserIds: [alice, bob, manager], boardOperatorUserIds: [manager] };
-  let withdrawOnLookup = () => {};
+  let withdrawOnLookup = noop;
   const f = fixture(async (kind, id) => {
     if (kind === 'actor' && id === alice) withdrawOnLookup();
     return [];
@@ -42,10 +44,10 @@ test('task profiles use readable discussions, count original authors and preserv
     const partial = await get(guest, actor);
     expect(partial.activity.channels).toEqual([{ channel: '81', count: 1 }]);
     expect(partial.runtime.fields).toEqual({ model: 'declared', tools: ['bun'] });
-    expect(partial.activity.daily.reduce((n: number, d: any) => n + d.count, 0)).toBe(1);
+    expect(partial.activity.daily.reduce((n: number, d: { count: number }) => n + d.count, 0)).toBe(1);
     expect(partial.activity.first).toBe(partial.activity.last);
     expect((await show(guest, 'agent:' + b.agent)).content).toContain('unavailable');
-    expect((await get(guest, 'discord:' + alice)).agents.map((a: any) => a.agent)).toEqual([a.agent]);
+    expect((await get(guest, 'discord:' + alice)).agents.map((entry: { agent: string }) => entry.agent)).toEqual([a.agent]);
     const original = { channel: '81', message: '123', author: alice };
     f.post(first.id, { text: 'original', source: original }, actor);
     f.post(first.id, { text: 'edited', source: { ...original, editedAt: Date.now() } }, actor);
@@ -151,7 +153,7 @@ test('a named Board profile keeps private channels out of counts and a withdrawn
     expect(partial.activity.channels).toEqual([{ channel: 'show', count: 1 }]);
     expect(partial.owner).toBeUndefined();
     expect(partial.activity.via).toEqual([]);
-    expect(profile.controls.some((c: any) => c.label === 'Edit runtime')).toBe(false);
+    expect(profile.controls.some((c: { label?: string }) => c.label === 'Edit runtime')).toBe(false);
     await spaces.revoke(founder, name, g.id, 'revoke');
     const lost = await guest({ button: profile.control('Download details') });
     expect(lost.content).toContain('unavailable');

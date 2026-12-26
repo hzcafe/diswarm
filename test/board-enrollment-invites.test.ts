@@ -5,6 +5,7 @@ import { interactEnrollment } from '../src/discord-enrollment.js';
 import { chatDevice } from '../scripts/swarm-chat-fixture.js';
 import { fixture, alice, bob, forum, config } from './board-navigation-fixture.js';
 
+type InviteControl = { label?: string; options?: Array<{ value: string }> };
 const operator = '333333333333333333';
 function setup() {
   const f = fixture(undefined, {
@@ -61,7 +62,7 @@ test('an owner activates a private host invitation, parallel joins consume disti
     expect(JSON.stringify(invite)).not.toContain(secret);
     expect((await show(bob, invite.id)).content).toContain('unavailable');
     const admin = await show(operator, invite.id);
-    expect(admin.controls.map((b: any) => b.label)).not.toContain('Activate invitation');
+    expect(admin.controls.map((b: InviteControl) => b.label)).not.toContain('Activate invitation');
     const mine = await phone(alice)({ command: 'invitations' });
     expect(
       (await phone(alice)({ select: mine.control('Choose an invitation'), values: [invite.id] })).content
@@ -156,14 +157,14 @@ test('mobile invitation pages preserve the viewer and cursor across new enrollme
     for (let i = 0; i < 8; i++) await prepare('invite-' + i);
     const other = await f.run('enrollment', 'prepare', bob, '1', '60', '--invite-file', file('other'));
     const first = await phone(alice)({ command: 'invitations' });
-    const options = first.controls.find((c: any) => c.options)?.options.map((o: any) => o.value);
+    const options = first.controls.find((c: InviteControl) => c.options)?.options?.map((o: { value: string }) => o.value);
     expect(options).toHaveLength(8);
     expect(options).not.toContain(other.id);
     expect(options).not.toContain(earliest.id);
     const more = first.control('Next page');
     await prepare('after-first-page');
     const last = await phone(alice)({ button: more });
-    expect(last.controls.find((c: any) => c.options)?.options.map((o: any) => o.value)).toEqual([earliest.id]);
+    expect(last.controls.find((c: InviteControl) => c.options)?.options?.map((o: { value: string }) => o.value)).toEqual([earliest.id]);
     expect((await phone(bob)({ button: more })).content).toContain('again');
     const pool = await prepare('pool', 'unlimited', 'never');
     await activate(pool.id);

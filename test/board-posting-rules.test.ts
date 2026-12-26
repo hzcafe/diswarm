@@ -5,6 +5,8 @@ import { fixture, alice, bob, config } from './board-navigation-fixture.js';
 import { connectBoard, openBoardConnection } from '../src/board-connect.js';
 import { verifyForumPostingRules } from '../scripts/swarm-posting-rules-fixture.js';
 
+const digest = (value: string) => new Bun.CryptoHasher('sha256').update(value).digest('hex');
+
 async function setup() {
   const options = { boardSpaces: true, boardOperatorUserIds: [alice] };
   const f = fixture(undefined, options);
@@ -153,7 +155,7 @@ test('a due schedule consults the current policy after restart and reports a dur
     } while (Date.now() < until);
     expect(state.canceled.reason).toBe('dropped');
     expect(state.sent).toBe(0);
-    expect((await call('/messages?channel=' + lane)).data.messages.map((m: any) => m.id)).toEqual([
+    expect((await call('/messages?channel=' + lane)).data.messages.map((m: { id: string }) => m.id)).toEqual([
       normal.data.message.id
     ]);
   } finally {
@@ -216,7 +218,7 @@ test('provider imports receive an explanation at origin and edits and retries ob
     ).toMatchObject({ message: null, dropped: [reason] });
     expect((await provider('/messages/' + imported)).data.message.text).toBe('notes');
     await spaces.post(owner, name, lane, 'Draft: API body', 'mobile');
-    expect((await provider('/messages?channel=' + lane)).data.messages.map((m: any) => m.text)).toEqual([
+    expect((await provider('/messages?channel=' + lane)).data.messages.map((m: { text: string }) => m.text)).toEqual([
       'notes',
       'Draft: API body'
     ]);
@@ -240,7 +242,6 @@ test('normalized post recovery can replay an interrupted request created by the 
     await spaces.grant(owner, name, lane, 'agent:' + agent, 'writer', 'writer');
     const { id: space } = await spaces.info(owner, name);
     const actor = 'agent:' + agent;
-      const digest = (value: string) => new Bun.CryptoHasher('sha256').update(value).digest('hex');
     const call = await x.connect();
     const legacy = async (request: string, text: string, landed?: string) => {
       const id = 'dx-' + digest(JSON.stringify([space, actor, request]));
@@ -249,6 +250,7 @@ test('normalized post recovery can replay an interrupted request created by the 
         .run(space, actor, digest(request), digest(JSON.stringify(['post', lane, text])));
       if (landed !== undefined)
         {return (await call('/messages', { channel: lane, text: landed, id, noSync: true })).data.message.id;}
+      return undefined;
     };
     const first = await legacy('before', 'Accepted bytes', 'Accepted bytes');
     await legacy('mismatch', 'Expected', 'Different');

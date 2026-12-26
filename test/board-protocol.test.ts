@@ -15,7 +15,7 @@ async function setup() {
   const { name } = await spaces.create(owner, 'Pilot');
   const grant = await spaces.grant(owner, name, '*', 'agent:' + agent, 'writer', 'grant-agent');
   const connection = await openBoardConnection(f.dir, name, lane, key);
-  const request = (path: string, body?: unknown, headers?: HeadersInit, signal?: AbortSignal) =>
+  const request = (path: string, body?: unknown, headers?: Record<string, string>, signal?: AbortSignal) =>
     fetch(connection.url + path, {
       method: body === undefined ? 'GET' : 'POST',
       headers: { authorization: 'Bearer ' + connection.token, 'content-type': 'application/json', ...headers },
@@ -71,7 +71,7 @@ test('published SDK and CLI use the same native Board, with exact lane grants an
     expect((await request('/messages', { channel: 'other', text: 'outside' }, { 'x-board-can': '*=all' })).ok).toBe(
       false
     );
-    expect((await (await request('/channels')).json()).channels.some((c: any) => c.path === 'other')).toBe(false);
+    expect((await (await request('/channels')).json()).channels.some((c: { path: string }) => c.path === 'other')).toBe(false);
     expect((await request('/messages', { channel: lane, text: 'narrowed' }, { 'x-board-can': '*=read' })).ok).toBe(
       false
     );
@@ -145,7 +145,7 @@ test('long polling and SSE resume across writes, advance filtered cursors, and n
     const following = request('/events?after=' + head + '&wait=3');
     await f.board.spaces!.post(owner, name, lane, 'one', 'first');
     const events = await (await following).json();
-    expect(events.events.some((e: any) => e.message?.text === 'one')).toBe(true);
+    expect(events.events.some((e: { message?: { text: string } }) => e.message?.text === 'one')).toBe(true);
     const after = events.cursor;
     await f.board.spaces!.post(owner, name, 'other', 'an invisible event', 'hidden');
     const skipped = await (await request('/events?after=' + after + '&wait=0.2')).json();
@@ -193,12 +193,12 @@ test('two SDK connections contend for native task claims, resume a waiting pool,
     expect(create.status).toBe(201);
     const [one, two] = body.tasks;
     const replay = await (await request('/tasks/batch/batch-one')).json();
-    expect(replay.tasks.map((t: any) => t.id)).toEqual([one.id, two.id]);
+    expect(replay.tasks.map((t: { id: string }) => t.id)).toEqual([one.id, two.id]);
     const attempts = await Promise.all([
       request('/tasks/' + one.id + '/claim', {}),
       request('/tasks/' + one.id + '/claim', {})
     ]);
-    expect(attempts.map((r) => r.status).sort()).toEqual([200, 409]);
+    expect(attempts.map((r) => r.status).toSorted((low, high) => low - high)).toEqual([200, 409]);
     const held = (await attempts.find((r) => r.ok)!.json()).claim;
     const pending = request('/tasks/claim', { channel: lane, wait: 3 });
     expect(

@@ -121,14 +121,14 @@ test('a due schedule keeps native attribution and noSync, wakes the feed, and su
     const head = (await x.call('/events')).cursor;
     const events = await until(
       () => x.call('/events?after=' + head + '&wait=2'),
-      (p) => p.events.some((e: any) => e.message?.text === 'scheduled review')
+      (p) => p.events.some((e: { message?: { text: string } }) => e.message?.text === 'scheduled review')
     );
-    const sent = events.events.find((e: any) => e.message?.text === 'scheduled review').message;
+    const sent = events.events.find((e: { message?: { text: string } }) => e.message?.text === 'scheduled review').message;
     expect(sent.schedule).toEqual({ id: schedule.id, n: 0 });
     expect(sent.by.actor).toBe(schedule.by.actor);
     expect(sent.noSync).toBe(true);
     const { schedules } = await x.call('/schedules?all=1');
-    expect(schedules.find((s: any) => s.id === schedule.id)).toMatchObject({ state: 'done', sent: 1, last: sent.id });
+    expect(schedules.find((s: { id: string }) => s.id === schedule.id)).toMatchObject({ state: 'done', sent: 1, last: sent.id });
   } finally {
     await x.close();
   }

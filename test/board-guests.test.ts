@@ -53,7 +53,7 @@ test('guest invitations limit channel history, worker writes, lookup, existing S
         channel: '81',
         owner: member,
       });
-    const change = async (member: string, target: string, action: string, label: string, path?: string) => {
+    const change = async (member: string, target: string, { action, label, path }: { action: string; label: string; path?: string }) => {
       const ui = phone(member);
         const preview = await ui({
           command: 'guest',
@@ -72,17 +72,17 @@ test('guest invitations limit channel history, worker writes, lookup, existing S
     const other = 'discord:' + bob;
     await spaces().grant(founder, name, 'alpha', other, 'reader', 'other-reader');
     await spaces().memberChange(guest, name, 'alpha', other, true, { expected: 0, request: 'invite-other' });
-    await change(operator, owner, 'restrict', 'Designate guest');
+    await change(operator, owner, { action: 'restrict', label: 'Designate guest' });
     expect((await spaces().list(guest)).items).toEqual([]);
     expect((await cli('list')).items).toEqual([]);
     expect((await sdk(outside, '/channels')).ok).toBe(false);
-    await change(operator, owner, 'invite-write', 'Invite to write', 'alpha');
-    await change(operator, owner, 'invite-read', 'Invite to read', 'design/private');
-    expect((await spaces().channels(guest, name)).items.sort()).toEqual(['alpha', 'design/private']);
+    await change(operator, owner, { action: 'invite-write', label: 'Invite to write', path: 'alpha' });
+    await change(operator, owner, { action: 'invite-read', label: 'Invite to read', path: 'design/private' });
+    expect((await spaces().channels(guest, name)).items.toSorted()).toEqual(['alpha', 'design/private']);
     expect((await cli('list')).items).toEqual([]);
-    await change(alice, id, 'invite-write', 'Invite to write', 'alpha');
-    await change(alice, id, 'invite-read', 'Invite to read', 'design/private');
-    expect((await cli('channels', name)).items.sort()).toEqual(['alpha', 'design/private']);
+    await change(alice, id, { action: 'invite-write', label: 'Invite to write', path: 'alpha' });
+    await change(alice, id, { action: 'invite-read', label: 'Invite to read', path: 'design/private' });
+    expect((await cli('channels', name)).items.toSorted()).toEqual(['alpha', 'design/private']);
     await expect(spaces().searchHistory(guest, name, 'alpha/child', 'report')).rejects.toThrow();
     await expect(spaces().searchHistory(guest, name, 'outside', 'outside message')).rejects.toThrow();
     await cli('post', name, 'alpha', 'worker evidence');
@@ -95,7 +95,7 @@ test('guest invitations limit channel history, worker writes, lookup, existing S
     await expect(spaces().guestAccess(alice, name, id, 'invite-write', 'design/private')).rejects.toThrow();
     await expect(spaces().guestAccess(alice, name, 'discord:' + bob, 'invite-read', 'alpha')).rejects.toThrow();
     await expect(spaces().memberChange(guest, name, 'alpha', 'discord:' + bob, true)).rejects.toThrow();
-    await change(operator, owner, 'invite-write', 'Invite to write', 'guest-created');
+    await change(operator, owner, { action: 'invite-write', label: 'Invite to write', path: 'guest-created' });
     const info = await spaces().channelInfo(guest, name, 'guest-created');
     expect(info.canArchive).toBe(false);
     await expect(
@@ -104,15 +104,15 @@ test('guest invitations limit channel history, worker writes, lookup, existing S
     const c1 = await openBoardConnection(f.dir, name, 'alpha', key);
       const c2 = await openBoardConnection(f.dir, name, 'design/private', key);
     connections.push(c1, c2);
-    await change(operator, owner, 'withdraw', 'Withdraw invitation', 'alpha');
+    await change(operator, owner, { action: 'withdraw', label: 'Withdraw invitation', path: 'alpha' });
     expect((await sdk(c1, '/me')).ok).toBe(false);
     expect((await sdk(c2, '/me')).ok).toBe(true);
     await f.restart();
     expect((await sdk(c1, '/me')).ok).toBe(false);
     expect((await sdk(c2, '/me')).ok).toBe(true);
-    await change(operator, owner, 'invite-write', 'Invite to write', 'alpha');
+    await change(operator, owner, { action: 'invite-write', label: 'Invite to write', path: 'alpha' });
     expect((await sdk(c1, '/me')).ok).toBe(false);
-    await change(alice, id, 'invite-write', 'Invite to write', 'alpha');
+    await change(alice, id, { action: 'invite-write', label: 'Invite to write', path: 'alpha' });
     expect((await sdk(c1, '/me')).ok).toBe(true);
     let scheduled;
     for (let n = 0; n < 80; n++) {
@@ -123,17 +123,17 @@ test('guest invitations limit channel history, worker writes, lookup, existing S
       await Bun.sleep(100);
     }
     expect(scheduled?.canceled?.reason).toBe('revoked');
-    await change(operator, owner, 'withdraw', 'Withdraw invitation', 'alpha');
-    await change(operator, owner, 'withdraw', 'Withdraw invitation', 'design/private');
+    await change(operator, owner, { action: 'withdraw', label: 'Withdraw invitation', path: 'alpha' });
+    await change(operator, owner, { action: 'withdraw', label: 'Withdraw invitation', path: 'design/private' });
     expect((await cli('list')).items).toEqual([]);
-    await change(operator, owner, 'invite-read', 'Invite to read', 'alpha');
+    await change(operator, owner, { action: 'invite-read', label: 'Invite to read', path: 'alpha' });
     expect((await cli('list')).items).toEqual([]);
-    await change(alice, id, 'invite-read', 'Invite to read', 'alpha');
+    await change(alice, id, { action: 'invite-read', label: 'Invite to read', path: 'alpha' });
     expect((await cli('channels', name)).items).toEqual(['alpha']);
     const lateKey = join(f.dir, 'new.guest');
       const late = await f.run('pair', alice, 'late', '--credential-file', lateKey);
     expect((await f.run('space', 'list', '--credential-file', lateKey)).items).toEqual([]);
-    await change(operator, owner, 'restore', 'Restore member access');
+    await change(operator, owner, { action: 'restore', label: 'Restore member access' });
     expect((await spaces().history(guest, name, 'outside')).items.map((m) => m.text)).toEqual(['outside message']);
     expect((await sdk(outside, '/channels')).ok).toBe(false);
     expect((await spaces().guestAccess(operator, name, 'agent:' + late.agent)).view.guest).toBe(true);

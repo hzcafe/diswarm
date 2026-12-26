@@ -1,4 +1,4 @@
-import { ChannelType } from 'discord.js';
+import { ChannelType, type Interaction } from 'discord.js';
 import { boardPrincipal } from '../src/board-authority.js';
 import { DiscordAdapter } from '../src/discord.js';
 import { interactSpaces } from '../src/discord-spaces.js';
@@ -100,9 +100,10 @@ test('autocomplete uses the same eligible recipients as the app, checks both the
     const local = { ...config, ...opts };
       const phone = chatDevice({ invoke: (i) => interactSpaces(i, f.board, local), guild: local.guildId, forum: local.boardForumId!, channel: '81', owner: alice });
     const adapter = new DiscordAdapter(local, f.store, f.board);
+    const interact = (input: object) => adapter['interact'](input as unknown as Interaction);
     const suggestions = async (user = alice, channel = '81', parent = local.boardForumId, search = 'design') => {
       let choices: Array<{ name: string; value: string }> | undefined;
-      await (adapter as any).interact({
+      await interact({
         isAutocomplete: () => true,
         commandName: 'diswarm',
         guildId: local.guildId,
@@ -233,10 +234,11 @@ test('the live interaction proves only the invoking member’s read permission a
     });
     const local = { ...config, ...opts };
       const adapter = new DiscordAdapter(local, f.store, f.board);
+    const interact = (input: object) => adapter['interact'](input as unknown as Interaction);
     let replies = 0;
     const choices = async (member: boolean, app: boolean, type: number = ChannelType.PublicThread, createdTimestamp = Date.now()) => {
       let result: Array<{ value: string }> = [];
-      await (adapter as any).interact({
+      await interact({
         commandName: 'diswarm',
         isAutocomplete: () => true,
         channelId: '81', createdTimestamp,

@@ -1,4 +1,5 @@
 import { test, expect } from 'bun:test';
+import type { REST } from 'discord.js';
 import { join } from 'node:path';
 import { alice, bob, fixture, config, forum } from './board-navigation-fixture.js';
 import { openBoardConnection } from '../src/board-connect.js';
@@ -75,8 +76,8 @@ test('private phone and worker recheck source, exact destination and edits on ta
     }
     const panel = await open(alice);
       const hidden = await open(bob);
-    expect(panel.controls.some((c: any) => c.label === 'Links in message')).toBe(true);
-    expect(hidden.controls.some((c: any) => c.label === 'Links in message')).toBe(false);
+    expect(panel.controls.some((control: { label?: string }) => control.label === 'Links in message')).toBe(true);
+    expect(hidden.controls.some((control: { label?: string }) => control.label === 'Links in message')).toBe(false);
     expect((await b().message(peer, name, source, post.id)).text).toBe(text);
     const grant = await b().grant(owner, name, dest, 'discord:' + bob, 'reader', 'peer-dest');
     const seen = await b().references(peer, name, source, post.id);
@@ -106,15 +107,15 @@ test('private phone and worker recheck source, exact destination and edits on ta
     expect((await phone(bob)({ select, values: ['1'] })).content).toContain('unavailable');
     const d = await openBoardConnection(f.dir, name, source, key);
     try {
-      const send = (route: string, body: unknown) =>
+      const sendAs = (route: string, body: unknown) =>
         fetch(d.url + route, {
           method: 'POST',
           headers: { authorization: 'Bearer ' + d.token, 'content-type': 'application/json' },
           body: JSON.stringify(body)
         }).then((r) => r.json());
-      const authored = (await send('/messages', { channel: source, text: '#' + dest })).message.id;
+      const authored = (await sendAs('/messages', { channel: source, text: '#' + dest })).message.id;
       const old = (await b().references(owner, name, source, authored)).items[0]!;
-      expect((await send('/messages/' + authored + '/edit', { text: 'removed' })).error).toBeUndefined();
+      expect((await sendAs('/messages/' + authored + '/edit', { text: 'removed' })).error).toBeUndefined();
       await expect(b().openReference(owner, name, source, authored, old.key)).rejects.toThrow('unavailable');
     } finally {
       await d.close();
@@ -169,7 +170,7 @@ test('mobile and paired CLI follow a source reference to the reviewed attachment
       board: f.board,
       store: f.store,
       config: { ...config, ...options, stateDir: f.dir },
-      rest: { get: async () => [{ id: '1', content: 'public' }] } as any,
+      rest: { get: async () => [{ id: '1', content: 'public' }] } as unknown as REST,
       post: '81',
       owner: alice,
       name,
@@ -188,11 +189,11 @@ test('archived links resolve under the original board and distinguish copies, re
     const b = () => f.board.spaces!;
   try {
     await b().create(owner, name);
-    const source = 'imported/source';
+    const sourcePath = 'imported/source';
       const target = 'imported/renamed';
       const copy = 'imported/duplicate';
       const other = 'imported/different-origin';
-    for (const path of [source, target, copy, other]) await b().channel(owner, name, path, false, path);
+    for (const path of [sourcePath, target, copy, other]) await b().channel(owner, name, path, false, path);
     await b().channel(owner, name, 'native', true, 'native-channel');
     const existing = await b().post(owner, name, 'native', 'native coincidence', 'coincidence');
     const original = await prepareHistory(
@@ -203,11 +204,13 @@ test('archived links resolve under the original board and distinguish copies, re
     const base = await readBundle(f.dir, forum, original.digest);
     async function put(
       path: string,
-      channelName: string,
-      channelId: number,
-      id: number,
-      body: string,
-      boardId = base.source.board_id
+      { channelName, channelId, id, body, boardId = base.source.board_id }: {
+        channelName: string;
+        channelId: number;
+        id: number;
+        body: string;
+        boardId?: string;
+      }
     ) {
       const m = structuredClone(base);
       Object.assign(m.source, { channel_name: channelName, channel_id: channelId, board_id: boardId });
@@ -225,28 +228,27 @@ test('archived links resolve under the original board and distinguish copies, re
       await b().transferHistory(owner, name, path, digest, preview.expected);
     }
     const mid = Number(existing.id);
-    await put(
-      source,
-      'meeting',
-      10,
-      mid + 100,
-      '#assets and [checked](' + base.source.board_url + '/#msg/' + mid + ')'
-    );
+    await put(sourcePath, {
+      channelName: 'meeting',
+      channelId: 10,
+      id: mid + 100,
+      body: '#assets and [checked](' + base.source.board_url + '/#msg/' + mid + ')'
+    });
     const selfLink = 'from original board [self](#msg/' + mid + ')';
-    await put(target, 'assets', 20, mid, selfLink);
-    await put(other, 'assets', 20, mid, 'other authority', '0'.repeat(32));
+    await put(target, { channelName: 'assets', channelId: 20, id: mid, body: selfLink });
+    await put(other, { channelName: 'assets', channelId: 20, id: mid, body: 'other authority', boardId: '0'.repeat(32) });
     // Older stopped snapshots have no indexed import source; the original sealed manifest is sufficient.
     f.store.db.query('UPDATE board_channel_imports SET source=NULL WHERE channel=?').run(target);
     await f.restart();
-    const items = (await b().references(owner, name, source, 'h' + (mid + 100))).items;
+    const items = (await b().references(owner, name, sourcePath, 'h' + (mid + 100))).items;
     expect(items.map((i) => [i.path, i.message])).toEqual([
       [target, undefined],
       [target, 'h' + mid]
     ]);
-    const open = () => b().openReference(owner, name, source, 'h' + (mid + 100), items[1]!.key);
+    const open = () => b().openReference(owner, name, sourcePath, 'h' + (mid + 100), items[1]!.key);
     expect((await open()).message?.text).toBe(selfLink);
-    await put(copy, 'assets', 20, mid, 'a second visible copy');
-    expect((await b().references(owner, name, source, 'h' + (mid + 100))).items).toEqual([]);
+    await put(copy, { channelName: 'assets', channelId: 20, id: mid, body: 'a second visible copy' });
+    expect((await b().references(owner, name, sourcePath, 'h' + (mid + 100))).items).toEqual([]);
     await expect(open()).rejects.toThrow('unavailable');
     const local = (await b().references(owner, name, target, 'h' + mid)).items;
     expect(local.map(link => [link.path, link.message])).toEqual([[target, 'h' + mid]]);

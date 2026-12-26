@@ -20,6 +20,7 @@ type Bucket = {
   samples: number;
   expectedSamples: number;
 };
+const counts = (r: { series: Bucket[] }) => r.series.map((b) => b.count);
 
 test('permission lookup shares in-flight reads for the same viewer and post', async () => {
   const calls: string[][] = []; const pending = Promise.withResolvers<void>();
@@ -40,7 +41,7 @@ test('listener history respects the observation time, private consent, task gran
     const f = fixture(undefined, cfg);
   const device = (member: string, channel = forum, parent: string | null = forum) =>
     chatDevice({
-      invoke: (i) => (new DiscordAdapter(cfg, f.store, f.board) as any).interact(i),
+      invoke: (i) => new DiscordAdapter(cfg, f.store, f.board)['interact'](i),
       guild: cfg.guildId,
       forum,
       channel,
@@ -49,7 +50,6 @@ test('listener history respects the observation time, private consent, task gran
     });
   const report = (viewer: string, start = base, end = base + 4 * minute) =>
     f.run('listeners', viewer, iso(start), iso(end));
-  const counts = (r: { series: Bucket[] }) => r.series.map((b) => b.count);
   try {
     const key = join(f.dir, 'a.key');
       const privateKey = join(f.dir, 'b.key');
@@ -115,7 +115,7 @@ test('listener history respects the observation time, private consent, task gran
     const enabled = await device(bob)({ agent: chatAgent });
     await device(bob)({ button: enabled.control('Turn off agent access') });
     expect(counts(await report(bob))).toEqual([0, 0, null, 0]);
-    f.access(async (_viewer, id) => id !== forum);
+    f.access(async (_viewer, channel) => channel !== forum);
     await expect(report(operator)).rejects.toThrow('configured operator');
   } finally {
     await f.close();

@@ -3,8 +3,9 @@ import {expect,test} from 'bun:test';
 import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {ChannelType,GatewayDispatchEvents,GatewayIntentBits,type REST} from 'discord.js';
+import {ChannelType,GatewayDispatchEvents,GatewayIntentBits,type Interaction,type REST} from 'discord.js';
 import {DiscordAdapter} from '../src/discord.js';
+import type {Bridge} from '../src/bridge.js';
 import {boardCli,BoardService} from '../src/board-service.js';
 import {reactionName} from '../src/board-emoji.js';
 import {DiscordBoardReactions,discordReactionSnapshot} from '../src/discord-reactions.js';
@@ -12,7 +13,8 @@ import type {Config} from '../src/config.js';
 import {Store} from '../src/store.js';
 
 const guild='1000'; const forum='1001'; const channel='1002'; const alice='111111111111111111'; const bob='222222222222222222';
-const config={guildId:guild,boardForumId:forum,allowedUserIds:[alice,bob]} as Config;
+const partialConfig:Partial<Config>={guildId:guild,boardForumId:forum,allowedUserIds:[alice,bob]};
+const config=partialConfig as Config;
 function fixture() {
   const dir=mkdtempSync(join(tmpdir(),'board-reactions-')); const path=join(dir,'db.sqlite');
   let store=new Store(path); let allowed=true;
@@ -117,7 +119,7 @@ test('HTTP reaction recovery pages by user and type and never commits an old sna
   const f=fixture();
   try {
     const calls:string[]=[];
-    const rest={get:async(route:string,opts:any)=>{
+    const rest={get:async(route:string,opts?:{query:URLSearchParams})=>{
       if (!opts) return {id:f.source.message,channel_id:channel,reactions:[{emoji:{id:'553',name:'rose'},count:102,count_details:{normal:101,burst:1}}]};
       calls.push(opts.query.toString());
       expect(decodeURIComponent(route)).toContain('rose:553');
@@ -163,28 +165,27 @@ test('uncached Gateway events and mobile message links use only the adopted foru
   const thread={id:channel,parentId:forum,guildId:guild,type:ChannelType.PublicThread,isThread:()=>true,name:'Pilot',parent,
     guild:{members:{fetch:async()=>({isCommunicationDisabled:()=>false})},roles:{fetch:async()=>{}}},
     messages:{fetch:async()=>new Map()}};
-  discord.client.channels.fetch=(async(id:string)=>id===forum?parent:thread) as any;
+  discord.client.channels.fetch=(async(id:string)=>id===forum?parent:thread) as unknown as typeof discord.client.channels.fetch;
   discord.client.rest.get=(async(route:string)=>{
     if (route==='/users/@me') return {id:'8888'};
     return {id:route.split('/').at(-1),channel_id:channel,reactions:[]};
-  }) as typeof discord.client.rest.get;
-  discord.connect({flush:async()=>{},eligible:()=>false} as any);
-  const board=(discord as any).board as BoardService;
+  });
+  discord.connect({flush:async()=>{},eligible:()=>false} as unknown as Bridge);
+  const board=discord['board']!;
   const task=board.act('discord:'+alice,'foo',{action:'create',text:'Check screenshot',needs:[],channel,recordAfter:'1100'});
   const source={channel,message:'1101'};
   const entry=board.post('discord:'+bob,'native',source,task.id,{text:'Look here',source}).seq;
   const native={guild_id:guild,channel_id:channel,message_id:source.message,user_id:alice,emoji:{name:'🌟',id:null},type:0};
   const inspect=async(message:string)=>{
-    let output:any;
+    let output:{content:string;allowedMentions?:unknown}|undefined;
     let replyFlags=0;
-    const input:any={channel,channelId:channel,guildId:guild,user:{id:alice},commandName:'diswarm',id:crypto.randomUUID(),
+    const input={deferred:false,channel:thread,channelId:channel,guildId:guild,user:{id:alice},commandName:'diswarm',id:crypto.randomUUID(),
       isChatInputCommand:()=>true,isButton:()=>false,isModalSubmit:()=>false,isStringSelectMenu:()=>false,options:{
         getSubcommandGroup:()=>'task',getSubcommand:()=>'reactions',getString:()=>message,getInteger:()=>null},
-      deferReply:async({flags}:any)=>{replyFlags=flags;input.deferred=true;},editReply:async(v:any)=>{output=v;},reply:async(v:any)=>{output=v;}};
-    input.channel=thread;
-    await (discord as any).interact(input);
+      deferReply:async({flags}:{flags:number})=>{replyFlags=flags;input.deferred=true;},editReply:async(v:typeof output)=>{output=v;},reply:async(v:typeof output)=>{output=v;}};
+    await discord['interact'](input as unknown as Interaction);
     expect(replyFlags).toBe(64);
-    return output;
+    return output!;
   };
   try {
     const tail=board.tasks.lastSequence();
@@ -231,7 +232,7 @@ test('offline repair restores current reactions from multiple pages without revi
     const visited:string[]=[];
     const sync=new DiscordBoardReactions(f.store,f.board,config,async(_channel,message)=>{
       visited.push(message);
-      if (missing && message===f.source.message) throw {code:10008,status:404};
+      if (missing && message===f.source.message) throw Object.assign(new Error('Unknown Message'),{code:10008,status:404});
       return [f.source.message,card].includes(message) ? [{copy:message,emoji:'check',member:'discord:'+bob,kind:'normal'}] : [];
     });
     await sync.recover(f.board.tasks.get(f.task.id));
