@@ -61,8 +61,8 @@ export async function composeTask(input:PanelInput, reader:Reader, token:string)
     await access(reader,draft,draft.after);
     const brief = textInput('brief','Task brief (first line becomes the title)',briefLimit,TextInputStyle.Paragraph);
     const kind = textInput('kind','Task type from this plan (code or text)',4).setValue(draft.task?.kind ?? draft.initial);
-    const needs = textInput('needs','Wait for task numbers, e.g. 1, 3',100,TextInputStyle.Short,false);
-    const assignee = textInput('assignee','Assign to a worker bot ID',20,TextInputStyle.Short,false);
+    const needs = textInput('needs','Wait for task numbers, e.g. 1, 3',100).setRequired(false);
+    const assignee = textInput('assignee','Assign to a worker bot ID',20).setRequired(false);
     if (draft.task) brief.setValue(draft.task.text);
     if (draft.numbers) needs.setValue(draft.numbers);
     if (draft.task?.assignee) assignee.setValue(draft.task.assignee);

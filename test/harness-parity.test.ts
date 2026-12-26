@@ -289,9 +289,10 @@ test('the swarm treats both worker providers alike: it names a provider only to 
     'swarm-runs.ts': 2, // the value and the name of a model option
   };
   const harnessModules = ['claude-workers.ts', 'claude-sdk.ts', 'codex-sessions.ts', 'worker-launcher.ts', 'swarm-provider.ts', 'config.ts', 'harness-config.ts', 'models.ts'];
+  const harnessModule = (name: string) => harnessModules.includes(name) || /^(claude-worker|claude-sdk|codex-session)-/.test(name);
   const asksProvider = /kind\s*[!=]==\s*'(codex|claude)'|[pP]rovider\s*[!=]==\s*'claude'|\?\?\s*'codex'\)\s*[!=]==/;
   const src = join(import.meta.dir, '../src');
-  const found = Object.fromEntries(readdirSync(src).filter(name => name.endsWith('.ts') && !harnessModules.includes(name))
+  const found = Object.fromEntries(readdirSync(src).filter(name => name.endsWith('.ts') && !harnessModule(name))
     .map(name => [name, readFileSync(join(src, name), 'utf8').split('\n').filter(line => asksProvider.test(line)).length] as const).filter(([, count]) => count));
   expect(found).toEqual(allowed);
   const launchers: WorkerLauncher[] = [codexWorkers(harnesses().bridge), new ClaudeWorkers(harnesses().bridge, { query: async () => { throw new Error('unused'); }, saved: async () => false, models: async () => [] })];
@@ -906,7 +907,7 @@ test('every notice that ends a waiting continuation says what to do next, on bot
   // The next step, or the outcome of a continuation that did run.
   const next = /(Send a message to continue\.|Automatic continuation cancelled\.|superseded the automatic continuation\.|Check the session before continuing\.|Continued after the usage limit reset\.|^The continued turn ended as )$|^The continued turn ended as /;
   const ended: string[] = [];
-  for (const file of ['claude-sdk.ts', 'codex-sessions.ts', 'usage-continuations.ts']) {
+  for (const file of ['claude-sdk.ts', 'claude-sdk-continuations.ts', 'codex-sessions.ts', 'codex-session-continuations.ts', 'usage-continuations.ts']) {
     for (const line of readFileSync(join(import.meta.dir, '../src', file), 'utf8').split('\n')) {
       if (!/endWait\(|cancelWaiting\(|const superseded =|export const (turnedOff|lostContact) =/.test(line) || /private (endWait|cancelWaiting)\(/.test(line)) continue;
       // A reason spliced into a notice leaves several literals; the last one carries the next step.

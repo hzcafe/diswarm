@@ -733,10 +733,10 @@ export class DiscordAdapter implements ChatPort {
         if (epoch !== task.epoch || (form.actor === 'owner' && state !== task.state) ||
             (action === 'hold' && String(task.holdRevision ?? 0) !== holdVersion)) throw new Error('This task control is out of date');
         const complete = action === 'complete';
-        const input = textInput('reason', complete ? 'Result (optional)' : 'Reason', 2000, TextInputStyle.Paragraph, !complete);
+        const input = textInput('reason', complete ? 'Result (optional)' : 'Reason', 2000, TextInputStyle.Paragraph).setRequired(!complete);
         const modal = textModal(interaction.customId, form.title, input);
         if (action === 'hold') {modal.addComponents(actionRow(
-          textInput('kind', 'Hold kind (optional)', 64, TextInputStyle.Short, false)));}
+          textInput('kind', 'Hold kind (optional)', 64).setRequired(false)));}
         await interaction.showModal(modal); return;
       }
       if (!interaction.isButton() && (!interaction.isFromMessage() || !form)) throw new Error('Unknown task form');
@@ -882,7 +882,7 @@ export class DiscordAdapter implements ChatPort {
       // Discord accepts a modal only as the initial response. Cached validation is fast;
       // submission checks the current daemon state again before any mutation.
       const state = bridge.goalForm({ channelId, userId: interaction.user.id, threadId, version, action });
-      const budget = textInput('budget', 'Total token budget (optional)', 16, TextInputStyle.Short, false)
+      const budget = textInput('budget', 'Total token budget (optional)', 16).setRequired(false)
         .setPlaceholder('Blank removes the explicit budget; host limits still apply');
       if (action === 'budget' && state.goal?.tokenBudget != null) budget.setValue(String(state.goal.tokenBudget));
       await interaction.showModal(action === 'budget' ? textModal(interaction.customId, 'Edit goal budget', budget)

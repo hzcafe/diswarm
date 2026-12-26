@@ -27,7 +27,7 @@ export function choiceMenu<S extends object>(label: string, action: string, opti
   return { token, rows: selectRows(label, action, token, options.map(option => option.label)) };
 }
 export const field = (key: string, label: string, max: number, long = false, required = true) =>
-  textInput(key, label, max, long ? TextInputStyle.Paragraph : TextInputStyle.Short, required);
+  textInput(key, label, max, long ? TextInputStyle.Paragraph : TextInputStyle.Short).setRequired(required);
 
 export function listPage<T>(items: T[], size: number, current: number, action: string | undefined, previous: string, next: string) {
   const step = action === next ? 1 : action === previous ? -1 : 0;

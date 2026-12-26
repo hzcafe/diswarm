@@ -358,7 +358,7 @@ export async function interactDecisions(interaction: PanelInput, decisions: Boar
     }
     const choice = choices.join('') || '-';
     const field = textInput('note', choices.length ? 'Optional note with your selection' : 'Your answer',
-      1200, TextInputStyle.Paragraph, !choices.length);
+      1200, TextInputStyle.Paragraph).setRequired(!choices.length);
     const note = interaction.message?.embeds?.find(embed => embed.title === 'Unsent note')?.description;
     if (note) field.setValue(note);
     await interaction.showModal(textModal(

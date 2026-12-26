@@ -34,7 +34,7 @@ export async function interactAgentChat(input: PanelInput, board: BoardService |
     const form = chatForms.get(action);
     if (form && input.isButton()) {
       const panel = load();
-      const field = textInput('body', form.label, maxChatLength, TextInputStyle.Paragraph, form.required);
+      const field = textInput('body', form.label, maxChatLength, TextInputStyle.Paragraph).setRequired(form.required);
       await checkLocation();
       const saved = await board.chats.draft(owner, panel.agent, { generation: panel.generation, expected: panel.draftVersion });
       if (saved.body) field.setValue(saved.body);

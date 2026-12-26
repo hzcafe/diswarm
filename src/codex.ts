@@ -1,7 +1,7 @@
 import type { SessionUsage, WorkerMeter } from './run-budgets.js';
 import { withDeadline } from './deadline.js';
 import { EventEmitter } from 'node:events';
-import WebSocket from 'ws';
+import { WebSocket, type RawData } from 'ws';
 import { rpcPacket, type Binding, type CodexEvents, type CodexPort, type InputImage, type JsonObject, type Packet, type Page, type RequestId, type RpcFailure, type Thread, type Turn } from './types.js';
 
 export class RpcError extends Error {
@@ -91,6 +91,12 @@ export function reconciliationTurns(codex: Reader, binding: Pick<Binding, 'threa
   }));
 }
 
+function rawText(data: RawData) {
+  if (Array.isArray(data)) return Buffer.concat(data).toString();
+  if (Buffer.isBuffer(data)) return data.toString();
+  return Buffer.from(data).toString();
+}
+
 export class CodexClient extends EventEmitter<CodexEvents> {
   private socket?: WebSocket;
   private sequence = 0;
@@ -115,7 +121,7 @@ export class CodexClient extends EventEmitter<CodexEvents> {
     ws.on('message', data => {
       if (this.socket !== ws) return;
       let packet: Packet;
-      try { packet = rpcPacket.parse(JSON.parse(data.toString())); }
+      try { packet = rpcPacket.parse(JSON.parse(rawText(data))); }
       catch (error) { ws.close(1002, error instanceof SyntaxError ? 'Invalid JSON' : 'Invalid RPC packet'); return; }
       if (packet.method !== undefined) {
         if (packet.id === undefined) this.emit('notification', packet);
@@ -186,10 +192,10 @@ export class CodexClient extends EventEmitter<CodexEvents> {
     const socket = this.socket;
     try {
       await withDeadline(this.write(error ? { id, error } : { id, result }), this.timeoutMs, 'Codex approval response timed out; outcome may be unknown');
-    } catch (error) {
+    } catch (failure) {
       // A fresh epoch lets Codex replay an approval whose original write did not reach it.
       if (socket && this.socket === socket) socket.terminate();
-      throw error;
+      throw failure;
     }
   }
   stop(): void {

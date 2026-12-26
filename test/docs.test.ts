@@ -75,7 +75,7 @@ const missingNames = (path: string, subcommands: Set<string>, missing: string[])
   for (const [, code] of body.matchAll(/`([^`\n]+)`/g)) missingCode(path, code!.trim(), missing);
   for (const [, words] of body.matchAll(/(?<![.\w])\/diswarm((?: [a-z][a-z-]*){1,3})\b/g)) missingSlashCommand({ path, words: words!, subcommands, missing });
   for (const [, command] of body.matchAll(/`(?:diswarm|bun src\/cli\.ts) ([a-z]+)\b[^`]*`/g)) {
-    if (!new RegExp("command === '" + command + "'").test(sources)) missing.push(path + ': CLI command ' + command);
+    if (!new RegExp("command === '" + command + "'|\\['" + command + "', \\w+\\]").test(sources)) missing.push(path + ': CLI command ' + command);
   }
   for (const [, script, argument] of body.matchAll(/`bun run ([\w:-]+)(?: (\w+))?`/g)) {
     const name = script!;

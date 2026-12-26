@@ -63,7 +63,7 @@ export class Bridge {
   constructor({ config, codex, store, chat, log = console.error }: BridgeOptions) {
     this.config = config; this.codex = codex; this.store = store; this.chat = chat; this.log = log;
     this.runtimes = new SessionHarnesses(config.allowedUserIds, thread => this.eligible(thread), log);
-    this.codexSessions = new CodexSessions(config, codex, store, this, log);
+    this.codexSessions = new CodexSessions({ config, codex, store, host: this, log });
     if (config.harnesses?.codex?.enabled !== false) this.runtimes.register(this.codexSessions);
     const sdk = config.harnesses?.claudeSdk;
     if (sdk) this.runtimes.register(new ClaudeSdkSessions(this, claudeSdkPort(sdk), sdk, log));

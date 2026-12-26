@@ -66,6 +66,8 @@ export interface Turn {
   /** `codexErrorInfo` names the failure class when Codex reports one, such as `usageLimitExceeded`. */
   error?: { message: string; codexErrorInfo?: unknown } | null;
 }
+/** An instruction for a running worker turn. `id` identifies the steer across retries. */
+export interface WorkerSteer { turnId: string; text: string; actor: string; name: string; id: string }
 export interface Page<T> {
   data: T[];
   nextCursor?: string | null;

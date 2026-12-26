@@ -38,8 +38,8 @@ function mediaSettings<T extends { maxFileBytes: number; maxTotalBytes: number; 
 ): T {
   const result = schema.safeParse(raw ?? {});
   if (!result.success) {
-    const issue = result.error.issues[0]!; const key = issue.path[0];
-    if (key === undefined) throw new Error(name + ' must be an object');
+    const issue = result.error.issues.at(0); const key = issue?.path[0];
+    if (!issue || key === undefined) throw new Error(name + ' must be an object');
     if (key === 'roots') throw new Error('artifacts.roots must contain absolute paths');
     throw new Error(name + '.' + String(key) + ' ' + issue.message);
   }
@@ -108,23 +108,28 @@ export interface Config {
 export function defaultSocket(): string {
   return join(process.env.CODEX_HOME || join(homedir(), '.codex'), 'app-server-control/app-server-control.sock');
 }
-export async function readConfig(path = configPath()): Promise<Config> {
-  const raw: unknown = await Bun.file(path).json();
-  const value = checked(fields, raw, `guildId must be a Discord ID string in ${path}`);
+type Fields = z.output<typeof fields>;
+
+function flag(value: Fields, name: keyof Config, needsForum?: string) {
+  const enabled = checked(z.boolean().optional(), value[name], name + ' must be a boolean');
+  if (enabled && needsForum && !value.boardForumId) throw new Error(needsForum + ' require boardForumId');
+  return enabled;
+}
+
+function readChannels(value: Fields, path: string) {
   const guildId = checked(snowflake, value.guildId, `guildId must be a Discord ID string in ${path}`);
   const channelId = checked(snowflake, value.channelId, `channelId must be a Discord ID string in ${path}`);
-  const flag = (name: keyof Config, needsForum?: string) => {
-    const enabled = checked(z.boolean().optional(), value[name], name + ' must be a boolean');
-    if (enabled && needsForum && !value.boardForumId) throw new Error(needsForum + ' require boardForumId');
-    return enabled;
-  };
-  const boardDirectMessages = flag('boardDirectMessages', 'Board direct messages');
-  const boardRequireEnrollmentInvite = flag('boardRequireEnrollmentInvite', 'Enrollment invitations');
-  const boardSpaces = flag('boardSpaces', 'Named Boards'); const boardNotes = flag('boardNotes');
+  const boardDirectMessages = flag(value, 'boardDirectMessages', 'Board direct messages');
+  const boardRequireEnrollmentInvite = flag(value, 'boardRequireEnrollmentInvite', 'Enrollment invitations');
+  const boardSpaces = flag(value, 'boardSpaces', 'Named Boards'); const boardNotes = flag(value, 'boardNotes');
   const boardForumId = checked(snowflake.refine(id => id !== channelId).optional(), value.boardForumId,
     'boardForumId must be a separate Discord forum channel ID');
   const sessionForumId = checked(snowflake, value.sessionForumId,
     'sessionForumId must name the Discord forum whose posts carry linked sessions. It may be the board forum.');
+  return { guildId, channelId, sessionForumId, boardForumId, boardNotes, boardSpaces, boardRequireEnrollmentInvite, boardDirectMessages };
+}
+
+function readPeople(value: Fields, boardForumId: string | undefined) {
   const users = (name: 'allowedUserIds' | 'approverUserIds') => checked(contributors, value[name], name + ' must contain at least one Discord user ID');
   const allowedUserIds = users('allowedUserIds'); const approverUserIds = users('approverUserIds');
   const permitted = (ids: string[]) => ids.every(id => allowedUserIds.includes(id));
@@ -136,40 +141,51 @@ export async function readConfig(path = configPath()): Promise<Config> {
   const boardOperatorUserIds = checked(z.array(snowflake).refine(ids => !!boardForumId && permitted(ids)).optional(),
     value.boardOperatorUserIds, 'boardOperatorUserIds requires a boardForumId and permitted contributor IDs');
   if (!permitted(approverUserIds)) throw new Error('Every approver must also appear in allowedUserIds');
-  const rawSwarm = fields.safeParse(value.swarm).data;
-  const swarmNeedsCodex = !!value.swarm && !(rawSwarm?.implementerProvider === 'claude' && rawSwarm.reviewProvider === 'claude');
-  const harnesses = readHarnessConfig(value.harnesses, allowedUserIds, swarmNeedsCodex);
-  const projectRoots = checked(paths, value.projectRoots ?? [], 'projectRoots must be an array of absolute paths (empty means all projects)');
-  const autoDiscover = flag('autoDiscover') ?? true;
-  let swarm: SwarmConfig | undefined;
-  if (value.swarm !== undefined) {
-    const launchError = 'swarm requires a board forum and configured launcher user IDs';
-    if (!boardForumId || !rawSwarm) throw new Error(launchError);
-    const launcherUserIds = checked(contributors.refine(permitted), rawSwarm.launcherUserIds, launchError);
-    const roots = checked(z.object({ repository: absolute, workspaceRoot: absolute }), rawSwarm,
-      'swarm.repository and swarm.workspaceRoot must be absolute paths');
-    if (projectRoots.length && !projectRoots.some(root => containsPath(root, roots.workspaceRoot)))
-      {throw new Error('swarm.workspaceRoot must be in projectRoots');}
-    const revision = checked(z.object({
-      revision: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/), permissionProfile: z.string().regex(/^[a-zA-Z0-9_-]+$/).optional()
-    }), rawSwarm, 'swarm requires a full Git commit ID and a valid permissionProfile when supplied');
-    const provider = (key: 'reviewProvider' | 'implementerProvider') =>
-      checked(z.literal('claude').refine(() => !!harnesses?.claudeSdk).optional(), rawSwarm[key],
-        `swarm.${key} "claude" requires harnesses.claudeSdk, which supplies the Claude Code executable and sign-in.`);
-    const reviewProvider = provider('reviewProvider'); const implementerProvider = provider('implementerProvider');
-    let codexExecutable: string | undefined;
-    if (rawSwarm.codexExecutable !== undefined) {
-      if (revision.permissionProfile) throw new Error('Configure the Codex executable in the selected permissionProfile');
-      codexExecutable = await realpath(checked(absolute, rawSwarm.codexExecutable, 'swarm.codexExecutable must be an absolute executable file path'));
-      if (/[*?\[\]{}\\]/.test(codexExecutable) || !(await stat(codexExecutable)).isFile())
-        {throw new Error('swarm.codexExecutable must name a single regular executable file');}
-      await access(codexExecutable, constants.X_OK);
-    }
-    const limits = checked(z.object({ maxWorkers: positive, timeoutMinutes: positive.max(Math.floor(0x7fffffff / 60000)) }),
-      rawSwarm, 'Supply positive swarm.maxWorkers and timeoutMinutes within the timer range');
-    swarm = { ...rawSwarm, launcherUserIds, ...roots, ...revision, ...limits,
-      ...(reviewProvider && { reviewProvider }), ...(implementerProvider && { implementerProvider }), ...(codexExecutable && { codexExecutable }) };
-  }
+  return { allowedUserIds, approverUserIds, forumQuestionOwners, forumPlanPublishers, boardOperatorUserIds };
+}
+
+async function readCodexExecutable(raw: unknown, permissionProfile: string | undefined) {
+  if (raw === undefined) return undefined;
+  if (permissionProfile) throw new Error('Configure the Codex executable in the selected permissionProfile');
+  const codexExecutable = await realpath(checked(absolute, raw, 'swarm.codexExecutable must be an absolute executable file path'));
+  if (/[*?[\]{}\\]/.test(codexExecutable) || !(await stat(codexExecutable)).isFile())
+    {throw new Error('swarm.codexExecutable must name a single regular executable file');}
+  await access(codexExecutable, constants.X_OK);
+  return codexExecutable;
+}
+
+interface SwarmContext {
+  rawSwarm: Fields | undefined;
+  boardForumId: string | undefined;
+  allowedUserIds: string[];
+  projectRoots: string[];
+  harnesses: HarnessConfig | undefined;
+}
+
+async function readSwarm({ rawSwarm, boardForumId, allowedUserIds, projectRoots, harnesses }: SwarmContext): Promise<SwarmConfig> {
+  const launchError = 'swarm requires a board forum and configured launcher user IDs';
+  if (!boardForumId || !rawSwarm) throw new Error(launchError);
+  const launcherUserIds = checked(contributors.refine(ids => ids.every(id => allowedUserIds.includes(id))), rawSwarm.launcherUserIds, launchError);
+  const roots = checked(z.object({ repository: absolute, workspaceRoot: absolute }), rawSwarm,
+    'swarm.repository and swarm.workspaceRoot must be absolute paths');
+  if (projectRoots.length && !projectRoots.some(root => containsPath(root, roots.workspaceRoot)))
+    {throw new Error('swarm.workspaceRoot must be in projectRoots');}
+  const revision = checked(z.object({
+    revision: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/), permissionProfile: z.string().regex(/^[a-zA-Z0-9_-]+$/).optional()
+  }), rawSwarm, 'swarm requires a full Git commit ID and a valid permissionProfile when supplied');
+  const provider = (key: 'reviewProvider' | 'implementerProvider') =>
+    checked(z.literal('claude').refine(() => !!harnesses?.claudeSdk).optional(), rawSwarm[key],
+      `swarm.${key} "claude" requires harnesses.claudeSdk, which supplies the Claude Code executable and sign-in.`);
+  const reviewProvider = provider('reviewProvider'); const implementerProvider = provider('implementerProvider');
+  const codexExecutable = await readCodexExecutable(rawSwarm.codexExecutable, revision.permissionProfile);
+  const limits = checked(z.object({ maxWorkers: positive, timeoutMinutes: positive.max(Math.floor(0x7fffffff / 60000)) }),
+    rawSwarm, 'Supply positive swarm.maxWorkers and timeoutMinutes within the timer range');
+  return { ...rawSwarm, launcherUserIds, ...roots, ...revision, ...limits,
+    ...(reviewProvider && { reviewProvider }), ...(implementerProvider && { implementerProvider }), ...(codexExecutable && { codexExecutable }) };
+}
+
+function readStorage(value: Fields, forums: { boardForumId: string | undefined; sessionForumId: string }) {
+  const { boardForumId, sessionForumId } = forums;
   const socketPath = checked(absolute, value.socketPath ?? defaultSocket(), 'socketPath must be absolute');
   const stateDir = checked(absolute, value.stateDir ?? defaultStateDirectory(), 'stateDir must be absolute');
   const artifacts = mediaSettings('artifacts', artifactSettings.loose(), value.artifacts);
@@ -182,7 +198,23 @@ export async function readConfig(path = configPath()): Promise<Config> {
     'pickupSession must be a linked Claude Code session key, claude-sdk/<session-id>.');
   if (pickupSession && (!boardForumId || boardForumId !== sessionForumId))
     {throw new Error('pickupSession needs boardForumId, and sessionForumId set to the same forum.');}
-  return { harnesses, guildId, channelId, sessionForumId, pickupSession, boardForumId, boardNotes, boardSpaces, boardRequireEnrollmentInvite, boardDirectMessages,
-    boardFileQuotaBytes, forumPlanPublishers, forumQuestionOwners, boardOperatorUserIds, swarm, allowedUserIds, approverUserIds, autoDiscover,
-    projectRoots: projectRoots.map(path => resolve(path)), socketPath, stateDir, artifacts, inbound };
+  return { socketPath, stateDir, artifacts, boardFileQuotaBytes, inbound, pickupSession };
+}
+
+export async function readConfig(path = configPath()): Promise<Config> {
+  const raw: unknown = await Bun.file(path).json();
+  const value = checked(fields, raw, `guildId must be a Discord ID string in ${path}`);
+  const channels = readChannels(value, path);
+  const { boardForumId } = channels;
+  const people = readPeople(value, boardForumId);
+  const rawSwarm = fields.safeParse(value.swarm).data;
+  const swarmNeedsCodex = !!value.swarm && !(rawSwarm?.implementerProvider === 'claude' && rawSwarm.reviewProvider === 'claude');
+  const harnesses = readHarnessConfig(value.harnesses, people.allowedUserIds, swarmNeedsCodex);
+  const projectRoots = checked(paths, value.projectRoots ?? [], 'projectRoots must be an array of absolute paths (empty means all projects)');
+  const autoDiscover = flag(value, 'autoDiscover') ?? true;
+  const swarm = value.swarm === undefined ? undefined
+    : await readSwarm({ rawSwarm, boardForumId, allowedUserIds: people.allowedUserIds, projectRoots, harnesses });
+  const storage = readStorage(value, channels);
+  return { harnesses, ...channels, ...people, swarm, autoDiscover,
+    projectRoots: projectRoots.map(root => resolve(root)), ...storage };
 }

@@ -1,7 +1,7 @@
 import { ActionRowBuilder, type AnyComponentBuilder, type APISelectMenuOption, AttachmentBuilder, ButtonBuilder, ButtonStyle, ContainerBuilder,
   FileUploadBuilder, LabelBuilder, ModalBuilder, StringSelectMenuBuilder, TextInputBuilder, TextInputStyle,
   FileBuilder, MediaGalleryBuilder, MediaGalleryItemBuilder, MessageFlags, TextDisplayBuilder, escapeMarkdown } from 'discord.js';
-import { sameNamedFile, type Delivery, type UploadedFile, type UploadFile } from './types.js';
+import { sameNamedFile, type Button, type Delivery, type UploadedFile, type UploadFile } from './types.js';
 import { compact } from './render.js';
 import { prepareUploads } from './uploads.js';
 import type { ArtifactConfig } from './config.js';
@@ -40,8 +40,8 @@ export function modalText(id: string, maxLength: number, style = TextInputStyle.
   return new TextInputBuilder().setCustomId(id).setMaxLength(maxLength).setStyle(style).setRequired(required);
 }
 
-export function textInput(id: string, label: string, maxLength: number, style = TextInputStyle.Short, required = true) {
-  return modalText(id, maxLength, style, required).setLabel(label);
+export function textInput(id: string, label: string, maxLength: number, style = TextInputStyle.Short) {
+  return modalText(id, maxLength, style).setLabel(label);
 }
 
 export function fileField(id: string, label: string, description: string, required: boolean) {
@@ -61,8 +61,10 @@ export function entryDetail(heading: string, detail: string, kind: 'entry' | 're
   return { content: detail ? heading + '\n' + body : heading, files: [] };
 }
 
+const displayMarks: Record<string, string> = { '<': '‹', '>': '›', '@': '＠' };
+
 export function displayText(text: string, limit: number) {
-  const escaped = text.replace(/[\r\n\s]+/g, ' ').replace(/[<>@]/g, ch => ({ '<': '‹', '>': '›', '@': '＠' })[ch]!);
+  const escaped = text.replace(/[\r\n\s]+/g, ' ').replace(/[<>@]/g, ch => displayMarks[ch] ?? ch);
   return compact(escapeMarkdown(escaped), limit);
 }
 
@@ -71,39 +73,70 @@ const icons = { neutral: '•', info: '◦', success: '✓', warning: '◼', dan
 const styles = { primary: ButtonStyle.Primary, secondary: ButtonStyle.Secondary, success: ButtonStyle.Success, danger: ButtonStyle.Danger };
 const heading = (value: string, limit: number) => compact(escapeMarkdown(value.replace(/[\r\n]+/g, ' ')), limit);
 
-export function renderedFooter(footer:string,tone:NonNullable<Delivery['card']>['tone']='info') {
+type Card = NonNullable<Delivery['card']>;
+type Tone = NonNullable<Card['tone']>;
+type Prepared = ReturnType<typeof prepareUploads>;
+
+export function renderedFooter(footer:string,tone:Tone='info') {
   return `-# ${icons[tone]} ${heading(footer,180)}`;
+}
+
+function compactLine({ delivery, files }: Prepared, meta: Card | undefined): meta is Card {
+  if (!meta?.compact || meta.footer || files.length || delivery.artifactNotes.length) return false;
+  return !delivery.buttons?.length && delivery.content.length < 500;
+}
+
+function cardHeader(meta: Card | undefined, title: string) {
+  if (meta?.hideHeader) return '';
+  return `**${title}**${meta?.subtitle ? ` · ${heading(meta.subtitle, 220)}` : ''}`;
+}
+
+function addAttachments(container: ContainerBuilder, files: UploadFile[]) {
+  const media = files.filter(f => f.kind === 'image' || f.kind === 'video');
+  if (media.length) {container.addMediaGalleryComponents(new MediaGalleryBuilder().addItems(media.map(f =>
+    new MediaGalleryItemBuilder().setURL(`attachment://${f.name}`).setDescription(f.name))));}
+  for (const file of files.filter(f => f.kind === 'file')) container.addFileComponents(new FileBuilder().setURL(`attachment://${file.name}`));
+}
+
+function addFooter({ container, notes, text, footer, tone }: {
+  container: ContainerBuilder; notes: string[]; text: string; footer: string | undefined; tone: Tone;
+}) {
+  const budget = Math.min(700, 3900 - text.length - (footer?.length ?? 0));
+  if (notes.length && budget > 30) {
+    container.addTextDisplayComponents(new TextDisplayBuilder().setContent(compact(notes.map(note => escapeMarkdown(note)).join('\n'), budget)));
+  }
+  if (footer) container.addTextDisplayComponents(new TextDisplayBuilder().setContent(renderedFooter(footer, tone)));
+}
+
+function buttonStyle(button: Button) {
+  return styles[button.style ?? (button.danger ? 'danger' : 'primary')];
+}
+
+function cardContainer({ delivery, files }: Prepared, title: string, tone: Tone) {
+  const meta = delivery.card;
+  // Keep the body compact; a separate subtext footer stays outside code blocks
+  // and gives replies a small attribution line without a heading or divider.
+  const text = [cardHeader(meta, title), delivery.content].filter(Boolean).join('\n');
+  const container = new ContainerBuilder().setAccentColor(tones[tone])
+    .addTextDisplayComponents(new TextDisplayBuilder().setContent(text || 'Diswarm'));
+  addAttachments(container, files);
+  addFooter({ container, notes: delivery.artifactNotes, text, footer: meta?.footer, tone });
+  const buttons = delivery.buttons ?? [];
+  if (buttons.length) {container.addActionRowComponents(actionRow(...buttons.map(button =>
+    discordButton(button.id, button.label, buttonStyle(button)))));}
+  return container;
 }
 
 /** Serialize both new cards and persisted legacy deliveries using Components V2. */
 export function prepareDiscordPayload(source: Delivery, artifacts: UploadFile[] = [], retained: UploadedFile[] = [], limits?: ArtifactConfig) {
-  const { delivery, files } = prepareUploads(source, artifacts, limits);
+  const prepared = prepareUploads(source, artifacts, limits);
+  const { delivery, files } = prepared;
   const meta = delivery.card;
   const tone = meta?.tone ?? 'info';
   const title = heading(meta?.title ?? 'Diswarm', 180);
-  let components: Array<ContainerBuilder | TextDisplayBuilder>;
-  if (meta?.compact && !meta.footer && !files.length && !delivery.artifactNotes?.length && !delivery.buttons?.length && delivery.content.length < 500) {
-    components = [new TextDisplayBuilder().setContent(`-# ${icons[tone]} ${delivery.content}${meta.hideHeader ? '' : ` · ${title}`}`)];
-  } else {
-    // Keep the body compact; a separate subtext footer stays outside code blocks
-    // and gives replies a small attribution line without a heading or divider.
-    const header = meta?.hideHeader ? '' : `**${title}**${meta?.subtitle ? ` · ${heading(meta.subtitle, 220)}` : ''}`;
-    const text = [header, delivery.content].filter(Boolean).join('\n');
-    const container = new ContainerBuilder().setAccentColor(tones[tone])
-      .addTextDisplayComponents(new TextDisplayBuilder().setContent(text || 'Diswarm'));
-    const media = files.filter(f => f.kind === 'image' || f.kind === 'video');
-    if (media.length) {container.addMediaGalleryComponents(new MediaGalleryBuilder().addItems(media.map(f =>
-      new MediaGalleryItemBuilder().setURL(`attachment://${f.name}`).setDescription(f.name))));}
-    for (const file of files.filter(f => f.kind === 'file')) container.addFileComponents(new FileBuilder().setURL(`attachment://${file.name}`));
-    const notes = (delivery.artifactNotes ?? []).map(note => escapeMarkdown(note));
-    const budget = Math.min(700, 3900 - text.length - (meta?.footer?.length ?? 0));
-    if (notes.length && budget > 30) container.addTextDisplayComponents(new TextDisplayBuilder().setContent(compact(notes.join('\n'), budget)));
-    if (meta?.footer) {container.addTextDisplayComponents(new TextDisplayBuilder()
-      .setContent(renderedFooter(meta.footer,tone)));}
-    if (delivery.buttons?.length) {container.addActionRowComponents(actionRow(...delivery.buttons.map(button =>
-        discordButton(button.id, button.label, styles[button.style ?? (button.danger ? 'danger' : 'primary')]))));}
-    components = [container];
-  }
+  const components: Array<ContainerBuilder | TextDisplayBuilder> = compactLine(prepared, meta)
+    ? [new TextDisplayBuilder().setContent(`-# ${icons[tone]} ${delivery.content}${meta.hideHeader ? '' : ` · ${title}`}`)]
+    : [cardContainer(prepared, title, tone)];
   return { source, files, approvalReview: delivery.approvalReview,
     retained: retained.filter(r => files.some(f => sameNamedFile(f, r))), payload: {
     flags: MessageFlags.IsComponentsV2 as const,

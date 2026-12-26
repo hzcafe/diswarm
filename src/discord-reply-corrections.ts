@@ -73,7 +73,7 @@ export async function interactCorrection(
     }
     const current = await board.corrections.read(member, selection);
     if (action === 'edit' && input.isButton() && !current.removed && current.revision === draft.revision) {
-      const field = textInput('text', 'Reply', 4000, TextInputStyle.Paragraph, !current.files.length);
+      const field = textInput('text', 'Reply', 4000, TextInputStyle.Paragraph).setRequired(!current.files.length);
       const value = text ?? current.text;
       if (value) field.setValue(value);
       await input.showModal(

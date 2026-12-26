@@ -4,7 +4,7 @@ import { availableModels, type WorkerModel } from './models.js';
 import type { WorkerMeter } from './run-budgets.js';
 import { findWorker, openWorkerSession, workerProfile, type WorkerSpec } from './swarm-provider.js';
 import type { SteerStatus } from './store.js';
-import type { Binding, Connection, CodexEvents, Page, Thread, Turn } from './types.js';
+import type { Binding, Connection, CodexEvents, Page, Thread, Turn, WorkerSteer } from './types.js';
 
 /** A worker turn request in provider-neutral form. */
 export interface WorkerTurnRequest {
@@ -49,8 +49,8 @@ export interface WorkerLauncher extends Connection {
   owns(threadId: string): boolean;
   /** Deny and expire the open approvals of a worker turn the swarm stopped. */
   expireStopped(threadId: string): void;
-  /** Add an instruction to a running worker turn. `id` identifies the steer across retries. */
-  steer(binding: Binding, turnId: string, text: string, actor: string, name: string, id: string): Promise<SteerStatus>;
+  /** Add an instruction to a running worker turn. */
+  steer(binding: Binding, steer: WorkerSteer): Promise<SteerStatus>;
   /** The models a run may choose for this provider's workers. */
   models(): Promise<WorkerModelOption[]>;
   /** Usage readings for run budgets. */
@@ -89,7 +89,7 @@ export function codexWorkers(bridge: Pick<Bridge, 'codex' | 'codexSessions'>): W
     rejected: error => error instanceof RpcError,
     owns: threadId => !threadId.includes('/'),
     expireStopped: threadId => bridge.codexSessions.expireStoppedWorkerApprovals(threadId),
-    steer: (binding, turnId, text, actor, name, id) => bridge.codexSessions.sendRecordedSteer(binding, turnId, text, actor, name, id),
+    steer: (binding, steer) => bridge.codexSessions.sendRecordedSteer(binding, steer),
     models: async () => (await availableModels(codex)).map(m => ({ model: m.model, name: m.displayName || m.model,
       efforts: m.supportedReasoningEfforts.map(e => e.reasoningEffort) })),
     meter: codexMeter(codex),

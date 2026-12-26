@@ -147,13 +147,13 @@ export async function interactTaskBrowser(input:ChatInputCommandInteraction|Butt
       board.browser.load(member,channel,token, 'Open the label editor again.', 'editor');
       await input.showModal(textModal('dx:browse:save:'+token, 'Edit one label',
         textInput('key', 'Label key', 64),
-        textInput('value', 'New value (leave blank to remove)', 256, TextInputStyle.Short, false)));
+        textInput('value', 'New value (leave blank to remove)', 256).setRequired(false)));
       return;
     }
     if (input.isButton() && action==='complete' && token) {
       board.browser.load(member,channel,token, 'Open your ready queue again.', 'page');
       await input.showModal(textModal('dx:browse:finish:'+token, 'Complete task',
-        textInput('result', 'Result (optional)', 2000, TextInputStyle.Paragraph, false)));
+        textInput('result', 'Result (optional)', 2000, TextInputStyle.Paragraph).setRequired(false)));
       return;
     }
     if (input.isButton() || (input.isModalSubmit() && input.isFromMessage() && action==='finish')) {

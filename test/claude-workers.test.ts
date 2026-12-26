@@ -538,11 +538,11 @@ test('a steer reaches a running Claude worker, declines its open approval, and t
     expect(await ask(q, 'make deploy')).toMatchObject({ behavior: 'deny', message: 'This request was already closed.' });
     const again = ask(q, 'make release');
     await until(() => store.pendingApprovals().length === 1);
-    await expect(workers.steer(binding, 'another-turn', 'x', actor, 'Alice', 's0')).rejects.toThrow('no longer active');
-    expect(workers.rejected(await workers.steer(binding, 'another-turn', 'x', actor, 'Alice', 's0').catch(e => e))).toBe(true);
-    expect(await workers.steer(binding, turn.id, 'Use the staging target', actor, 'Alice', 's1')).toBe('Accepted');
+    await expect(workers.steer(binding, { turnId: 'another-turn', text: 'x', actor, name: 'Alice', id: 's0' })).rejects.toThrow('no longer active');
+    expect(workers.rejected(await workers.steer(binding, { turnId: 'another-turn', text: 'x', actor, name: 'Alice', id: 's0' }).catch(e => e))).toBe(true);
+    expect(await workers.steer(binding, { turnId: turn.id, text: 'Use the staging target', actor, name: 'Alice', id: 's1' })).toBe('Accepted');
     // A retry of the same steer is not sent twice.
-    expect(await workers.steer(binding, turn.id, 'Use the staging target', actor, 'Alice', 's1')).toBe('Accepted');
+    expect(await workers.steer(binding, { turnId: turn.id, text: 'Use the staging target', actor, name: 'Alice', id: 's1' })).toBe('Accepted');
     expect(await again).toMatchObject({ behavior: 'deny' });
     expect(store.pendingApprovals()).toHaveLength(0);
     await until(() => q.received.length === 2);
@@ -558,7 +558,7 @@ test('a steer reaches a running Claude worker, declines its open approval, and t
       user_message_uuids: [seededUuid('diswarm-worker-input:901'), steer.uuid], usage: { input_tokens: 1, output_tokens: 1 }, modelUsage: {}, total_cost_usd: 0 });
     await until(() => events.includes('turn/completed:completed'));
     expect((await workers.turns(thread.id)).data[0]?.items?.at(-1)?.text).toContain('Deployed to staging');
-    await expect(workers.steer(binding, turn.id, 'Too late', actor, 'Alice', 's2')).rejects.toThrow('no longer active');
+    await expect(workers.steer(binding, { turnId: turn.id, text: 'Too late', actor, name: 'Alice', id: 's2' })).rejects.toThrow('no longer active');
     workers.close();
   } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
 }, 30000);

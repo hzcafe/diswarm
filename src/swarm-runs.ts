@@ -756,7 +756,7 @@ export class SwarmRuns {
     if (reservation.outcome) return reservation.outcome;
     const { binding } = reservation;
     try {
-      await launcher.steer(binding, target.turn, body, member, name.replace(/[\r\n]/g, ' '), id);
+      await launcher.steer(binding, { turnId: target.turn, text: body, actor: member, name: name.replace(/[\r\n]/g, ' '), id });
       return this.history.finish(id, false);
     } catch (error) {
       if (!launcher.rejected(error)) throw error;
