@@ -74,7 +74,17 @@ export class ClaudeContinuations {
     // A continuation that was running when the bridge stopped is itself the turn to pick up again.
     if (cut && wait?.phase === 'dispatched' && this.settings.autoContinueAfterRestart && this.matches(binding, wait)) { this.waits.forget(wait); wait = null; }
     if (!wait) { if (cut) this.continueAfterRestart(binding, cut); return; }
-    const kept = wait;
+    this.restoreWait(binding, wait);
+  }
+  /**
+   * A session the Claude host kept running was not cut off, and a continuation it was given is its running turn.
+   * Only a wait for a usage limit's reset is still to come.
+   */
+  restoreHosted(binding: Binding): void {
+    const wait = this.waits.get(binding.threadId);
+    if (wait?.phase === 'waiting') this.restoreWait(binding, wait);
+  }
+  private restoreWait(binding: Binding, kept: UsageContinuation): void {
     if (!this.matches(binding, kept)) { this.waits.forget(kept); return; }
     const enabled = kept.reason === 'restart' ? this.settings.autoContinueAfterRestart : this.settings.autoContinueAtUsageLimit;
     this.waits.restore(kept, 'Claude', Boolean(enabled), text => this.endWait(binding, kept, text));
@@ -87,7 +97,7 @@ export class ClaudeContinuations {
     try { return JSON.parse(saved); } catch { return undefined; }
   }
   /**
-   * A Codex turn carries on in its daemon while the bridge restarts. A Claude turn ends with the
+   * A Codex turn carries on in its daemon while the bridge restarts, as a Claude turn does in `diswarm claude-host`. Otherwise it ends with the
    * bridge, so with `autoContinueAfterRestart` the session is asked to continue it, under the same
    * checks as a continuation after a usage limit: nothing newer in the thread, and at most three in a row.
    * Three in a row stops a turn that keeps bringing the bridge down. A turn that worked for a while

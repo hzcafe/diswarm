@@ -17,6 +17,7 @@ import { ClaudePermissions } from './claude-sdk-permissions.js';
 import { bindingEffort, ClaudeStatuses } from './claude-sdk-status.js';
 import { handleMessage, type HandlerContext } from './claude-sdk-messages.js';
 import { ClaudeSessionLinks, inputImages } from './claude-sdk-discovery.js';
+import { openedSession } from './claude-sdk-hosted.js';
 
 export type { ClaudeSdkConfig };
 export { claudeSdkHarness, claudeSdkPort, openInClaudeProcess, type ClaudeSdkPort } from './claude-sdk-port.js';
@@ -36,6 +37,8 @@ export class ClaudeSdkSessions implements SessionHarness {
   private readonly core: ClaudeCore;
   private readonly lives: Map<string, Live>;
   private readonly starting = new Map<string, Promise<Live>>();
+  /** With a Claude host, sessions open once the bridge knows which queries the host kept running. */
+  private ready?: Promise<void>;
   private generation = crypto.randomUUID();
   private readonly steered = new Set<string>();
   private readonly store: Store;
@@ -70,19 +73,42 @@ export class ClaudeSdkSessions implements SessionHarness {
   status(): string { return 'ready · ' + this.lives.size + (this.lives.size === 1 ? ' session' : ' sessions') + ' running'; }
   start(): void {
     this.core.stopped = false;
+    const { host } = this.sdk;
+    if (host) {
+      host.start();
+      // Without an answer from the host, every session picks up as it does without one.
+      this.ready = host.running().catch(() => new Set<string>()).then(keys => this.resume(keys))
+        .catch((error: unknown) => this.log('Claude host sessions: ' + String(error)));
+    } else this.resume(new Set());
+    this.links.start();
+  }
+  /** A query the host still runs is followed again from the start of its turn. Any other session picks up as after a restart. */
+  private resume(running: Set<string>): void {
     for (const b of this.store.bindings()) {
       if (!this.core.owns(b)) continue;
       this.statuses.restore(b.threadId);
+      if (running.has(b.threadId) && this.host.eligible(b)) {
+        this.continuations.restoreHosted(b);
+        shareInFlight(this.starting, b.threadId, () => this.open(b)).catch((error: unknown) => this.log('Claude host session ' + b.threadId + ': ' + String(error)));
+        continue;
+      }
       this.continuations.restore(b);
       this.retire(b);
     }
-    this.links.start();
   }
   stop(): void {
     this.core.stopped = true;
     this.continuations.waits.stop();
     this.links.stop();
-    for (const live of this.lives.values()) this.close(live, 'Diswarm stopped.');
+    const { host } = this.sdk;
+    for (const live of this.lives.values()) {
+      if (!host) { this.close(live, 'Diswarm stopped.'); continue; }
+      // The turn carries on in the host, and the next bridge takes it up again with its cards and approvals.
+      this.lives.delete(live.key);
+      live.inbox.close();
+      host.detach(live.query);
+    }
+    host?.stop();
   }
 
   /**
@@ -106,10 +132,9 @@ export class ClaudeSdkSessions implements SessionHarness {
 
   private async open(binding: Binding): Promise<Live> {
     const nativeId = this.core.nativeIn(binding);
-    if (await this.sdk.openElsewhere(nativeId)) throw new Error('This Claude session is open in another Claude process.');
+    const { epoch, pending, latest } = await openedSession(this.core, binding, this.continuations.waits.get(binding.threadId));
     const inbox = new Inbox();
-    const epoch = crypto.randomUUID();
-    const state: SessionState = { key: binding.threadId, nativeId, epoch, inbox, pending: new Map(), turn: [], background: 0, interrupting: false,
+    const state: SessionState = { key: binding.threadId, nativeId, epoch, inbox, pending, latest, turn: [], background: 0, interrupting: false,
       responses: new Map(), agents: new Map(), agentTasks: new Map(), backgroundAgents: new Set(), said: '', commentary: '',
       approvals: new PermissionRelay(this.store, epoch, work => void this.host.serial(async () => work())) };
     const canUseTool: CanUseTool = (tool, input, options) => this.permissions.permission(state, tool, input, options);
@@ -126,13 +151,16 @@ export class ClaudeSdkSessions implements SessionHarness {
       permissionMode: this.permissions.savedMode(binding.threadId), settingSources: ['user', 'project', 'local'],
       ...(this.settings.allowBypassPermissions ? { allowDangerouslySkipPermissions: true } : {}),
       ...(allowedTools.length ? { allowedTools } : {}), ...(grants.directories.length ? { additionalDirectories: grants.directories } : {}),
-      ...(binding.model ? { model: binding.model } : {}), ...(effort ? { effort } : {}) });
+      ...(binding.model ? { model: binding.model } : {}), ...(effort ? { effort } : {}) }, binding.threadId);
     const session = Object.assign(state, { query });
     this.lives.set(binding.threadId, session);
     void this.pump(session);
     return session;
   }
   private ensure(binding: Binding): Promise<Live> {
+    return this.ready ? this.ready.then(() => this.ensureNow(binding)) : this.ensureNow(binding);
+  }
+  private ensureNow(binding: Binding): Promise<Live> {
     if (!this.core.owns(binding) || !this.host.eligible(binding)) throw new Error('This project is outside the configured projectRoots');
     const live = this.lives.get(binding.threadId);
     if (live) return Promise.resolve(live);

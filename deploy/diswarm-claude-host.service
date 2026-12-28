@@ -1,0 +1,20 @@
+[Unit]
+Description=Diswarm Claude host — runs Claude Code sessions so their turns outlive a bridge restart
+# Install beside diswarm.service and set harnesses.claudeSdk.host to true in the same config.
+Before=diswarm.service
+
+[Service]
+Type=simple
+# Use the same working directory, config and Bun as diswarm.service.
+WorkingDirectory=%h/dev/diswarm
+ExecStart=%h/.bun/bin/bun src/cli.ts claude-host
+Environment=PATH=%h/.bun/bin:%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+Restart=on-failure
+RestartSec=5
+# Claude sessions and their tools run inside this unit. One of them being killed for memory leaves the others running.
+OOMPolicy=continue
+TimeoutStopSec=30
+UMask=0077
+
+[Install]
+WantedBy=default.target

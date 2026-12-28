@@ -18,6 +18,7 @@ const schema = z.strictObject({
   claudeSdk: z.strictObject({ ownerUserId: owner, executable: z.string().startsWith('/').optional(),
     autoContinueAtUsageLimit: z.boolean().optional(),
     autoContinueAfterRestart: z.boolean().optional(),
+    host: z.boolean().optional(),
     permissionMode: sessionMode.optional(),
     allowBypassPermissions: z.literal(true).optional(),
     allowedTools: z.array(z.string().trim().min(1).max(256)).max(100).optional() })

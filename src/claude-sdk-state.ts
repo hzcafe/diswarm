@@ -1,13 +1,12 @@
-import type { Query } from '@anthropic-ai/claude-agent-sdk';
 import { seededUuid, type Inbox, type ToolCall } from './claude-query.js';
-import type { ClaudeSdkPort } from './claude-sdk-port.js';
+import type { ClaudeSdkPort, SessionQuery } from './claude-sdk-port.js';
 import type { Bridge } from './bridge.js';
 import type { ClaudeSdkConfig } from './harness-config.js';
 import type { PermissionRelay } from './permission-relay.js';
 import type { Store } from './store.js';
 import type { Binding, SessionResponse } from './types.js';
 
-export type Live = SessionState & { query: Query };
+export type Live = SessionState & { query: SessionQuery };
 export interface SessionState {
   key: string;
   nativeId: string;

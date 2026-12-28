@@ -70,6 +70,11 @@ function namedUuids(message: object): string[] {
   return Array.isArray(named) ? named.filter((u): u is string => typeof u === 'string') : [];
 }
 
+/** A turn's own card is keyed by the init's uuid, so a bridge that replays the turn from a Claude host finds the same card. */
+function ownTurn(message: object): string {
+  return 'uuid' in message && typeof message.uuid === 'string' && message.uuid ? message.uuid : crypto.randomUUID();
+}
+
 function onFallback(ctx: HandlerContext, live: Live, message: SystemOf<'model_refusal_fallback'>, binding: Binding | undefined): void {
   const fallback = message.fallback_model;
   if (message.scope === 'local' || !binding || !fallback) return;
@@ -86,7 +91,7 @@ function onInit(ctx: HandlerContext, live: Live, message: SystemOf<'init'>, bind
   live.turn = named.filter(u => live.pending.has(u));
   if (!named.length && binding) {
     // Claude started this turn by itself, for example when a background task it left running finished.
-    const own = crypto.randomUUID();
+    const own = ownTurn(message);
     live.pending.set(own, { kind: 'input', inputId: bridgeTurn + 'own-' + own });
     live.turn = [own];
     ctx.core.publish(binding, bridgeTurn + 'own-' + own, { status: 'working', text: 'Working…' });

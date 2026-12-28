@@ -31,7 +31,8 @@ Unknown top-level keys are ignored. Unknown `harnesses` keys stop startup.
 | `claudeSdk.allowBypassPermissions` | off | Required for `bypassPermissions`, which Claude Code refuses when run as root. |
 | `claudeSdk.allowedTools` | none | Up to 100 preapprovals. Prefer `Bash(git status:*)` to blanket `Bash`. Approvers inspect rules privately via `/diswarm mode`. |
 | `claudeSdk.autoContinueAtUsageLimit` | off | Resume Claude when usage resets. |
-| `claudeSdk.autoContinueAfterRestart` | off | Resume Claude after a bridge restart. Codex runs independently. |
+| `claudeSdk.autoContinueAfterRestart` | off | Resume Claude after a restart. |
+| `claudeSdk.host` | off | Turns run in `diswarm claude-host` ([unit](../deploy/diswarm-claude-host.service)) and outlive restarts. |
 | `claudeSdk.executable` | `claude` on `PATH` | Absolute path of the `claude` binary. A source run otherwise uses the SDK's own copy. |
 
 ## Task board

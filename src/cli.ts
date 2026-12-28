@@ -178,13 +178,18 @@ async function boardCommand() {
   return offline ? offline() : configuredBoard(sub);
 }
 
+async function claudeHost() {
+  const { runClaudeHost } = await import('./claude-host.js');
+  await runClaudeHost();
+}
+
 async function agent() {
   const { forumCli } = await import('./forum-cli.js');
   console.log(await forumCli(Bun.argv.slice(3)));
 }
 
-const help = 'Diswarm · run coding agent swarms on Discord\n\ndiswarm agent   Coordinate directly through a Discord forum\ndiswarm start   Run the Discord bridge\ndiswarm doctor  Check the local Codex connection without sending messages\ndiswarm board   Work with local board tasks\n\nCopy diswarm.config.example.json and .env.example to configure. See README.md.';
-const commands = new Map<string, () => Promise<void>>([['doctor', doctor], ['start', start], ['agent', agent], ['board', boardCommand]]);
+const help = 'Diswarm · run coding agent swarms on Discord\n\ndiswarm agent   Coordinate directly through a Discord forum\ndiswarm start   Run the Discord bridge\ndiswarm doctor  Check the local Codex connection without sending messages\ndiswarm board   Work with local board tasks\ndiswarm claude-host  Run Claude sessions so their turns outlive a bridge restart\n\nCopy diswarm.config.example.json and .env.example to configure. See README.md.';
+const commands = new Map<string, () => Promise<void>>([['doctor', doctor], ['start', start], ['agent', agent], ['board', boardCommand], ['claude-host', claudeHost]]);
 
 const command = Bun.argv[2] ?? 'help';
 try {
