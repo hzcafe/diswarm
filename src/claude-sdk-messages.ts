@@ -105,6 +105,45 @@ function onInit(ctx: HandlerContext, live: Live, message: SystemOf<'init'>, bind
 
 const isAmbient = (task: { ambient?: unknown }) => Boolean(task.ambient);
 
+/** A sub-agent sent to the background keeps its card open until its task's notification. */
+function backgroundAgent(ctx: HandlerContext, live: Live, toolUseId: string, binding: Binding | undefined) {
+  const agent = live.agents.get(toolUseId);
+  if (!agent) return;
+  live.backgroundAgents.add(toolUseId);
+  if (binding) { ctx.core.publish(binding, agentCard(toolUseId), { status: 'working', text: 'Running in the background…', agent }); ctx.core.flush(); }
+}
+
+const agentEnding = (status: SystemOf<'task_notification'>['status'], report: string) =>
+  status === 'completed' ? { status: 'complete' as const, text: report || 'Finished.' }
+    : status === 'stopped' ? { status: 'interrupted' as const, text: report || 'Stopped.' }
+      : { status: 'failed' as const, text: '', error: compact(report || 'The sub-agent failed.', 1500) };
+
+function onTaskNotification(ctx: HandlerContext, live: Live, message: SystemOf<'task_notification'>, binding: Binding | undefined) {
+  const toolUseId = message.tool_use_id ?? live.agentTasks.get(message.task_id);
+  live.agentTasks.delete(message.task_id);
+  const agent = toolUseId === undefined ? undefined : live.agents.get(toolUseId);
+  if (toolUseId === undefined || !agent || !live.backgroundAgents.delete(toolUseId)) return;
+  live.agents.delete(toolUseId);
+  if (!binding) return;
+  ctx.core.publish(binding, agentCard(toolUseId), { ...agentEnding(message.status, agentReport(message.summary)), agent });
+  ctx.core.flush();
+}
+
+function onTask(ctx: HandlerContext, live: Live, message: System, binding: Binding | undefined): boolean {
+  if (message.subtype === 'task_started') {
+    if (message.tool_use_id && live.agents.has(message.tool_use_id)) live.agentTasks.set(message.task_id, message.tool_use_id);
+    if (message.tool_use_id && message.is_backgrounded) backgroundAgent(ctx, live, message.tool_use_id, binding);
+    return true;
+  }
+  if (message.subtype === 'task_updated') {
+    const toolUseId = live.agentTasks.get(message.task_id);
+    if (toolUseId && message.patch.is_backgrounded) backgroundAgent(ctx, live, toolUseId, binding);
+    return true;
+  }
+  if (message.subtype === 'task_notification') { onTaskNotification(ctx, live, message, binding); return true; }
+  return false;
+}
+
 /** Claude reports its mode at each turn and whenever it changes, for example after a plan is approved. */
 function saveMode(ctx: HandlerContext, live: Live, message: System): void {
   if (message.subtype !== 'init' && message.subtype !== 'status') return;
@@ -127,6 +166,7 @@ function onSystem(ctx: HandlerContext, live: Live, message: System, binding: Bin
   if (message.subtype === 'model_refusal_fallback') { onFallback(ctx, live, message, binding); return; }
   if (message.subtype === 'init') { onInit(ctx, live, message, binding); return; }
   if (message.subtype === 'background_tasks_changed') { live.background = message.tasks.filter(task => !isAmbient(task)).length; return; }
+  if (onTask(ctx, live, message, binding)) return;
   if (binding) onSessionSystem(ctx, live, message, binding);
 }
 
@@ -171,10 +211,10 @@ function finishStep(ctx: HandlerContext, live: Live, binding: Binding, block: To
   live.step = undefined;
 }
 
-/** The sub-agent's report comes back to Claude as the result of the tool call that started it. */
+/** The sub-agent's report comes back to Claude as the result of the tool call that started it, unless it runs in the background. */
 function finishAgent(ctx: HandlerContext, live: Live, binding: Binding, block: ToolResult): void {
   const agent = live.agents.get(block.tool_use_id);
-  if (!agent) return;
+  if (!agent || live.backgroundAgents.has(block.tool_use_id)) return;
   live.agents.delete(block.tool_use_id);
   const report = toolResultText(block, '\n');
   ctx.core.publish(binding, agentCard(block.tool_use_id), block.is_error ? { status: 'failed', text: '', error: compact(report || 'The sub-agent failed.', 1500), agent }

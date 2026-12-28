@@ -1200,6 +1200,38 @@ test('a Claude sub-agent gets its own card that follows its work and ends with i
   expect(card('agent-2')?.content).toContain('process exited');
 });
 
+test('a Claude sub-agent sent to the background keeps its card working until its task reports, without the launch notice', async () => {
+  const h = await host();
+  const b = await h.bridge.linkSession('claude-sdk/' + sid, 'owner');
+  await h.submit(b.channelId, '811', 'Count the words in the background');
+  const q = h.sdk.queries[0]!;
+  const turn = messageUuid('811');
+  const card = (id: string) => h.payload('turn:' + b.threadId + ':agent-' + id);
+  q.emit({ type: 'system', subtype: 'init', model: 'claude-opus-5-5', user_message_uuids: [turn] });
+  q.emit({ type: 'assistant', parent_tool_use_id: null, user_message_uuids: [turn], message: { id: 'm1', content: [
+    { type: 'tool_use', id: 'agent-bg', name: 'Agent', input: { subagent_type: 'general-purpose', description: 'Count words', prompt: 'Count', run_in_background: true } },
+    { type: 'tool_use', id: 'agent-later', name: 'Agent', input: { description: 'Read the docs' } }] } });
+  q.emit({ type: 'system', subtype: 'task_started', task_id: 'task-bg', tool_use_id: 'agent-bg', is_backgrounded: true, description: 'Count words' });
+  await until(() => card('agent-bg')?.content === 'Running in the background…');
+  // The tool result of a background launch is Claude Code's notice for the model, not the sub-agent's report.
+  const notice = 'Async agent launched successfully. (This tool result is internal metadata.)\nagentId: task-bg';
+  q.emit({ type: 'user', parent_tool_use_id: null, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'agent-bg', content: [{ type: 'text', text: notice }] }] } });
+  q.emit({ type: 'assistant', parent_tool_use_id: 'agent-bg', message: { id: 'm2', content: [{ type: 'text', text: 'Counting.' }] } });
+  await until(() => card('agent-bg')?.content === 'Counting.');
+  expect(card('agent-bg')?.card?.footer).toBe('Agent · general-purpose · Count words · claude-opus-5-5 · Working');
+  q.emit({ type: 'system', subtype: 'task_notification', task_id: 'task-bg', tool_use_id: 'agent-bg', status: 'completed', summary: 'Seven words.', output_file: '/unused' });
+  await until(() => card('agent-bg')?.card?.footer?.endsWith('Complete') === true);
+  expect(card('agent-bg')?.content).toBe('Seven words.');
+  // A foreground sub-agent moved to the background follows its task the same way, and one that is stopped says so.
+  q.emit({ type: 'system', subtype: 'task_started', task_id: 'task-later', tool_use_id: 'agent-later', is_backgrounded: false, description: 'Read the docs' });
+  q.emit({ type: 'system', subtype: 'task_updated', task_id: 'task-later', patch: { is_backgrounded: true } });
+  await until(() => card('agent-later')?.content === 'Running in the background…');
+  q.emit({ type: 'user', parent_tool_use_id: null, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'agent-later', content: [{ type: 'text', text: 'Running in the background.' }] }] } });
+  q.emit({ type: 'system', subtype: 'task_notification', task_id: 'task-later', status: 'stopped', summary: '', output_file: '/unused' });
+  await until(() => card('agent-later')?.card?.footer?.endsWith('Interrupted') === true);
+  expect(card('agent-later')?.content).toBe('Stopped.');
+});
+
 test('with autoContinueAfterRestart a turn cut off by a bridge restart continues in the same session and on the same card', async () => {
   const settings = { autoContinueAfterRestart: true };
   const h = await limitedSession(settings);
