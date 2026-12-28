@@ -2,7 +2,7 @@ import { afterEach, expect, test } from 'bun:test';
 import { EventEmitter } from 'node:events';
 import { statSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
-import { createConnection, createServer, type Socket } from 'node:net';
+import { createConnection, createServer, type Server, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { CanUseTool, PermissionResult } from '@anthropic-ai/claude-agent-sdk';
@@ -11,6 +11,7 @@ import { ClaudeSdkSessions, messageUuid } from '../src/claude-sdk.js';
 import { QueryHost } from '../src/claude-host.js';
 import { HostClient } from '../src/claude-host-client.js';
 import { hostedPort } from '../src/claude-host-port.js';
+import { metaAnswers } from '../src/claude-host-callbacks.js';
 import { claudeHostSocket } from '../src/claude-host-wire.js';
 import { readHarnessConfig } from '../src/harness-config.js';
 import { Store } from '../src/store.js';
@@ -38,21 +39,33 @@ async function startHost(path: string) {
   return { host, sdk };
 }
 
-/** A relay between the bridge and the host, so a test can cut the connection or point it at a fresh host. */
+/** A relay between the bridge and the host, so a test can cut the connection, take the host away, or point it at a fresh host. */
 async function relay(path: string, target: () => string) {
   const sockets = new Set<Socket>();
-  const server = createServer(inbound => {
-    const outbound = createConnection(target());
-    for (const s of [inbound, outbound]) { sockets.add(s); s.on('error', () => {}); s.on('close', () => { inbound.destroy(); outbound.destroy(); }); }
-    inbound.pipe(outbound);
-    outbound.pipe(inbound);
-  });
-  await new Promise<void>(resolve => server.listen(path, resolve));
-  cleanup.push(() => new Promise<void>(resolve => { for (const s of sockets) s.destroy(); server.close(() => resolve()); }));
-  return { cut: () => { for (const s of sockets) s.destroy(); sockets.clear(); } };
+  let server: Server | undefined;
+  const cut = () => { for (const s of sockets) s.destroy(); sockets.clear(); };
+  const up = async () => {
+    const listening = createServer(inbound => {
+      const outbound = createConnection(target());
+      for (const s of [inbound, outbound]) { sockets.add(s); s.on('error', () => {}); s.on('close', () => { inbound.destroy(); outbound.destroy(); }); }
+      inbound.pipe(outbound);
+      outbound.pipe(inbound);
+    });
+    await new Promise<void>(resolve => listening.listen(path, resolve));
+    server = listening;
+  };
+  const down = async () => {
+    cut();
+    const closing = server;
+    server = undefined;
+    if (closing) await new Promise<void>(resolve => closing.close(() => resolve()));
+  };
+  await up();
+  cleanup.push(down);
+  return { cut, up, down };
 }
 
-async function bridgeOn(dir: string, socket: string) {
+async function bridgeOn(dir: string, socket: string, timing: { graceMs?: number; timeoutMs?: number } = {}) {
   const config: Config = { stateDir: dir, guildId: 'guild', channelId: 'parent', sessionForumId: 'parent', projectRoots: [dir], allowedUserIds: ['owner'],
     approverUserIds: ['owner'], autoDiscover: false, socketPath: '/unused', harnesses: { codex: { enabled: false } } };
   const chat: ChatPort = { createThread: async t => 'discord/' + t.id, checkThread: async () => {}, hasUserInputAfter: async () => false,
@@ -62,7 +75,8 @@ async function bridgeOn(dir: string, socket: string) {
   const bridge = new Bridge({ config, codex, store, chat, log: () => {} });
   const local = fakeSdk();
   local.sessions.push({ sessionId: sid, summary: 'Refactor', lastModified: 1, cwd: dir });
-  bridge.runtimes.register(new ClaudeSdkSessions(bridge, hostedPort(local.port, socket), settings, () => {}));
+  const harness = new ClaudeSdkSessions(bridge, hostedPort(local.port, socket, { answers: metaAnswers(store), ...timing }), settings, () => {});
+  bridge.runtimes.register(harness);
   bridge.start();
   let stopped = false;
   const stop = async () => { if (stopped) return; stopped = true; await bridge.stop(); };
@@ -72,7 +86,7 @@ async function bridgeOn(dir: string, socket: string) {
     return row ? JSON.parse(row.payload) as Delivery : undefined;
   };
   const submit = (channel: string, id: string, text: string) => bridge.serial(() => bridge.submit({ channelId: channel, id, userId: 'owner', name: 'Alice', text }));
-  return { bridge, store, payload, submit, stop };
+  return { bridge, store, harness, payload, submit, stop };
 }
 
 test('the host runs one query per key, relays only Diswarm’s controls, and keeps the running turn until its result is acked', async () => {
@@ -84,7 +98,7 @@ test('the host runs one query per key, relays only Diswarm’s controls, and kee
   client.start();
   cleanup.push(() => client.stop());
   const seen: Array<{ method: string; params: Record<string, unknown> }> = [];
-  client.subscribe('k', { notify: (method, params) => seen.push({ method, params }), reconnected: () => {} });
+  client.subscribe('k', { notify: (method, params) => seen.push({ method, params }), reconnected: () => {}, disconnected: () => {} });
   expect(await client.request('open', { key: 'k', options: { cwd: dir } })).toEqual({ attached: false });
   expect(await client.request('open', { key: 'k', options: { cwd: dir } })).toEqual({ attached: true });
   expect(await client.request('list')).toEqual({ keys: ['k'] });
@@ -210,4 +224,123 @@ test('a bridge that loses the host reattaches to a query that kept running, and 
 test('harnesses.claudeSdk.host is a boolean', () => {
   expect(readHarnessConfig({ claudeSdk: { ownerUserId: '123456789012345678', host: true } }, ['123456789012345678'], false)?.claudeSdk?.host).toBe(true);
   expect(() => readHarnessConfig({ claudeSdk: { ownerUserId: '123456789012345678', host: 'yes' } }, ['123456789012345678'], false)).toThrow();
+});
+
+const reports = (store: Store) => store.db.query("SELECT key FROM outbox WHERE key LIKE '%report-%'").all();
+const init = (uuid: string) => ({ type: 'system', subtype: 'init', model: 'claude-opus-5-5', user_message_uuids: [uuid] });
+const result = (uuid: string, text: string) => ({ type: 'result', subtype: 'success', is_error: false, result: text, user_message_uuids: [uuid],
+  usage: { input_tokens: 1, output_tokens: 1 }, modelUsage: {}, total_cost_usd: 0 });
+
+test('a host that is not answering yet when the bridge starts is waited for: its turn is neither cut off nor sent twice, and a message that never reached it is sent', async () => {
+  const dir = await workspace();
+  const hostPath = join(dir, 'host.sock');
+  const { sdk } = await startHost(hostPath);
+  const link = await relay(claudeHostSocket(dir), () => hostPath);
+  const first = await bridgeOn(dir, claudeHostSocket(dir));
+  const binding = await first.bridge.linkSession('claude-sdk/' + sid, 'owner');
+  await first.submit(binding.channelId, '601', 'Start');
+  await until(() => sdk.queries[0]?.received.length === 1);
+  const q = sdk.queries[0]!;
+  q.emit(init(messageUuid('601')));
+  await until(() => first.payload('harness-reply:601')?.content === 'Working…');
+  // This message is queued while the host is away, and the bridge stops before it goes out.
+  await link.down();
+  await first.submit(binding.channelId, '602', 'Then this');
+  expect(first.store.input('602')?.state).toBe('queued');
+  await first.stop();
+
+  // Each request gives up long before the host is back, as it does for a host that takes a while to restart.
+  const second = await bridgeOn(dir, claudeHostSocket(dir), { timeoutMs: 100 });
+  await Bun.sleep(400);
+  await link.up();
+  await until(() => q.received.length === 2);
+  expect(q.received.map(m => m.uuid)).toEqual([messageUuid('601'), messageUuid('602')]);
+  expect(second.store.db.query('SELECT * FROM usage_continuations').all()).toEqual([]);
+  expect(second.store.input('601')?.state).toBe('delivered');
+  expect(second.payload('uncertain:602')).toBeUndefined();
+  q.emit(result(messageUuid('601'), 'First done.'));
+  q.emit(init(messageUuid('602')));
+  q.emit(result(messageUuid('602'), 'Second done.'));
+  await until(() => second.payload('harness-reply:602')?.content === 'Second done.');
+  expect(second.payload('harness-reply:601')?.content).toBe('First done.');
+  await Bun.sleep(50);
+  expect(q.received).toHaveLength(2);
+});
+
+test('across a restart a steer still answers on its card, a decision made just before keeps its verdict, a withdrawn request closes its card, and a report card is not repeated', async () => {
+  const dir = await workspace();
+  const hostPath = join(dir, 'host.sock');
+  const { sdk } = await startHost(hostPath);
+  const link = await relay(claudeHostSocket(dir), () => hostPath);
+  const first = await bridgeOn(dir, claudeHostSocket(dir));
+  const binding = await first.bridge.linkSession('claude-sdk/' + sid, 'owner');
+  await first.submit(binding.channelId, '701', 'Work on it');
+  await until(() => sdk.queries[0]?.received.length === 1);
+  const q = sdk.queries[0]!;
+  q.emit(init(messageUuid('701')));
+  q.emit({ type: 'assistant', parent_tool_use_id: null, user_message_uuids: [messageUuid('701')], message: { content: [{ type: 'text', text: 'First pass done.' }] } });
+  q.emit({ type: 'user', uuid: 'feedback-1', parent_tool_use_id: null, message: { role: 'user', content: [{ type: 'text', text: 'Stop hook feedback: keep going' }] } });
+  await until(() => reports(first.store).length === 1);
+  await first.harness.steer(binding, { actor: 'owner', name: 'Alice', interactionId: 'steer-1', text: 'Use the other file' });
+  await until(() => q.received.length === 2);
+  const allowed = (q.options.canUseTool as CanUseTool)('Write', { file_path: 'a.md' }, tool('w1'));
+  const abort = new AbortController();
+  const withdrawn = (q.options.canUseTool as CanUseTool)('Bash', { command: 'ls' }, tool('b2', abort.signal));
+  await until(() => first.store.pendingApprovals().length === 2);
+  const [write, bash] = first.store.pendingApprovals();
+
+  // The decision is made as the host goes away, so its answer is still to be sent when the bridge stops.
+  await link.down();
+  await first.bridge.decide({ token: write!.token, action: 'accept', channelId: binding.channelId, userId: 'owner', interactionId: 'i1' });
+  await first.stop();
+  abort.abort();
+  expect(await withdrawn).toMatchObject({ behavior: 'deny' });
+  await link.up();
+
+  const second = await bridgeOn(dir, claudeHostSocket(dir));
+  expect(await allowed).toEqual({ behavior: 'allow', toolUseID: 'w1' });
+  await until(() => second.store.approval(bash!.token)?.state === 'expired');
+  expect(second.store.pendingApprovals()).toEqual([]);
+  q.emit(result(messageUuid('steer:steer-1'), 'Used the other file.'));
+  await until(() => second.payload('harness-reply:701')?.content === 'Used the other file.');
+  expect(reports(second.store)).toHaveLength(1);
+});
+
+test('a bridge whose host stays away ends the running turn, and a message the host no longer takes leaves its input uncertain', async () => {
+  const dir = await workspace();
+  const hostPath = join(dir, 'host.sock');
+  const { sdk } = await startHost(hostPath);
+  const link = await relay(claudeHostSocket(dir), () => hostPath);
+  const h = await bridgeOn(dir, claudeHostSocket(dir), { graceMs: 300 });
+  const binding = await h.bridge.linkSession('claude-sdk/' + sid, 'owner');
+  await h.submit(binding.channelId, '801', 'Go');
+  await until(() => sdk.queries[0]?.received.length === 1);
+  sdk.queries[0]!.emit(init(messageUuid('801')));
+  await until(() => h.payload('harness-reply:801')?.content === 'Working…');
+  await link.down();
+  await until(() => h.payload('harness-reply:801')?.card?.footer?.endsWith('Failed') === true);
+  expect(h.payload('harness-reply:801')?.content).toContain('Lost contact with the Claude host');
+
+  await link.up();
+  await h.submit(binding.channelId, '802', 'Again');
+  await until(() => sdk.queries[1]?.received.length === 1);
+  // The host lets the query go behind the bridge's back, so the next message has nowhere to go.
+  const client = new HostClient(hostPath, 2000);
+  client.start();
+  cleanup.push(() => client.stop());
+  await client.request('call', { key: binding.threadId, method: 'close', args: [] });
+  await h.submit(binding.channelId, '803', 'Lost');
+  await until(() => h.store.input('803')?.state === 'unknown');
+});
+
+test('a second host refuses a socket another host answers on, and replaces one left over', async () => {
+  const dir = await workspace();
+  const path = claudeHostSocket(dir);
+  await startHost(path);
+  await expect(new QueryHost(async () => { throw new Error('unused'); }, () => {}).listen(path)).rejects.toThrow('Another Claude host');
+  const stale = join(dir, 'stale.sock');
+  await Bun.write(stale, '');
+  const { host } = await startHost(stale);
+  expect(host.keys()).toEqual([]);
+  expect(statSync(stale).isSocket()).toBe(true);
 });

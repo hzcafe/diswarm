@@ -1,10 +1,10 @@
 import { chmod, rm } from 'node:fs/promises';
-import { createServer, type Server, type Socket } from 'node:net';
-import type { CanUseTool, OnElicitation, Options, PermissionResult, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
-import { Inbox } from './claude-query.js';
+import { createConnection, createServer, type Server, type Socket } from 'node:net';
+import type { CanUseTool, OnElicitation, Options, PermissionResult, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import type { SessionQuery } from './claude-sdk-port.js';
 import { RpcError } from './codex.js';
 import { Wire, type Params } from './claude-host-wire.js';
+import { Hosted } from './claude-host-session.js';
 
 export type StartQuery = (prompt: AsyncIterable<SDKUserMessage>, options: Options) => Promise<SessionQuery>;
 type Arg = Params[string];
@@ -27,60 +27,12 @@ const controls = {
 } satisfies Record<string, (query: SessionQuery, arg: Arg) => unknown>;
 const isControl = (method: unknown): method is keyof typeof controls => typeof method === 'string' && Object.hasOwn(controls, method);
 
-/** Events kept per query for a bridge that reattaches. A turn longer than this replays only its tail. */
-const retainedEvents = 5000;
-const rememberedSends = 1000;
-
-interface Callback { kind: 'canUseTool' | 'onElicitation'; args: Record<string, unknown>; resolve(result: Arg): void }
-
-class Hosted {
-  readonly inbox = new Inbox();
-  readonly events: Array<{ seq: number; message: SDKMessage }> = [];
-  readonly callbacks = new Map<string, Callback>();
-  readonly sent = new Set<string>();
-  seq = 0;
-  subscriber?: Wire;
-  query?: SessionQuery;
-  constructor(readonly key: string) {}
-
-  notify(method: string, params: Record<string, unknown>): void { this.subscriber?.notify(method, { key: this.key, ...params }); }
-  record(message: SDKMessage): void {
-    const seq = ++this.seq;
-    // Partial messages only animate a reply that is still being written. A reattaching bridge needs the whole ones.
-    if (message.type !== 'stream_event') this.events.push({ seq, message });
-    if (this.events.length > retainedEvents) this.events.shift();
-    this.notify('event', { seq, message });
-  }
-  /** Everything up to a result the bridge has handled is history it no longer replays. */
-  ack(seq: number): void {
-    const last = this.events.findLastIndex(e => e.seq <= seq && e.message.type === 'result');
-    if (last >= 0) this.events.splice(0, last + 1);
-  }
-  send(message: SDKUserMessage): void {
-    // A bridge resends a message whose answer it lost with the connection.
-    if (message.uuid && this.sent.has(message.uuid)) return;
-    if (message.uuid) this.sent.add(message.uuid);
-    const oldest = this.sent.values().next().value;
-    if (this.sent.size > rememberedSends && oldest !== undefined) this.sent.delete(oldest);
-    this.inbox.push(message);
-  }
-  attach(wire: Wire, after: number): void {
-    this.subscriber = wire;
-    for (const e of this.events) if (e.seq > after) this.notify('event', { seq: e.seq, message: e.message });
-    for (const [id, c] of this.callbacks) this.notify('callback', { id, kind: c.kind, args: c.args });
-  }
-  /** A callback waits for the bridge's answer however long the bridge is away. */
-  ask<T>(kind: Callback['kind'], args: Record<string, unknown>, outcome: { signal: AbortSignal; refused: T }): Promise<T> {
-    const id = crypto.randomUUID();
-    const { signal, refused } = outcome;
-    return new Promise<T>(resolve => {
-      const abort = () => { if (this.callbacks.delete(id)) { resolve(refused); this.notify('callbackAborted', { id }); } };
-      const settle = (result: T) => { this.callbacks.delete(id); signal.removeEventListener('abort', abort); resolve(result); };
-      this.callbacks.set(id, { kind, args, resolve: settle });
-      signal.addEventListener('abort', abort, { once: true });
-      this.notify('callback', { id, kind, args });
-    });
-  }
+function answers(path: string): Promise<boolean> {
+  return new Promise(resolve => {
+    const probe = createConnection(path);
+    probe.once('connect', () => { probe.destroy(); resolve(true); });
+    probe.once('error', () => resolve(false));
+  });
 }
 
 /**
@@ -95,6 +47,8 @@ export class QueryHost {
   constructor(private readonly start: StartQuery, private readonly log: (text: string) => void = console.error) {}
 
   async listen(path: string): Promise<void> {
+    // Only a socket nobody answers on is left over from a host that stopped.
+    if (await answers(path)) throw new Error('Another Claude host is listening on ' + path + '.');
     await rm(path, { force: true });
     const server = createServer(socket => this.accept(socket));
     this.server = server;
@@ -131,8 +85,8 @@ export class QueryHost {
     const session = this.session(params.key);
     if (method === 'send') session.send(params.message);
     else if (method === 'call') return this.call(session, params.method, params.args);
-    else if (method === 'answer') session.callbacks.get(String(params.id))?.resolve(params.result);
-    else if (method === 'attach') session.attach(wire, Number(params.after) || 0);
+    else if (method === 'answer') session.answer(String(params.id), params.result);
+    else if (method === 'attach') return session.attach(wire, Number(params.after) || 0);
     else if (method === 'ack') session.ack(Number(params.seq));
     else throw new RpcError(-32601, 'Unknown method ' + method);
     return {};

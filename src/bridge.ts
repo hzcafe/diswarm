@@ -4,6 +4,7 @@ import type { Config } from './config.js';
 import { CodexSessions } from './codex-sessions.js';
 import { ClaudeSdkSessions, claudeSdkPort } from './claude-sdk.js';
 import { hostedPort } from './claude-host-port.js';
+import { metaAnswers } from './claude-host-callbacks.js';
 import { claudeHostSocket } from './claude-host-wire.js';
 import { capability, sessionKey, SessionHarnesses, type ApprovalResponse } from './session-harness.js';
 import { MissingThreadError } from './chat.js';
@@ -70,7 +71,7 @@ export class Bridge {
     const sdk = config.harnesses?.claudeSdk;
     if (sdk) {
       const local = claudeSdkPort(sdk);
-      this.runtimes.register(new ClaudeSdkSessions(this, sdk.host ? hostedPort(local, claudeHostSocket(config.stateDir)) : local, sdk, log));
+      this.runtimes.register(new ClaudeSdkSessions(this, sdk.host ? hostedPort(local, claudeHostSocket(config.stateDir), { answers: metaAnswers(store) }) : local, sdk, log));
     }
     this.artifacts = new Artifacts(store, config.artifacts);
   }

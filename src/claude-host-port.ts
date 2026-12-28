@@ -1,14 +1,15 @@
-import type { CanUseTool, OnElicitation, Options, Query, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
+import type { Options, Query, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import { RpcError } from './codex.js';
-import type { ClaudeSdkPort, SessionQuery } from './claude-sdk-port.js';
+import type { Attached, ClaudeSdkPort, SessionQuery } from './claude-sdk-port.js';
 import { HostClient, type HostSubscriber } from './claude-host-client.js';
 import type { Params } from './claude-host-wire.js';
+import { HostCallbacks, memoryAnswers, type Callbacks, type SavedAnswers } from './claude-host-callbacks.js';
 
 type Result<K extends keyof Query> = Query[K] extends (...args: never[]) => Promise<infer R> ? R : never;
 type UsageOptions = Parameters<NonNullable<SessionQuery['usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET']>>[0];
-interface Callbacks { canUseTool?: CanUseTool; onElicitation?: OnElicitation }
-/** Answers kept for a host that asks again because the first answer was lost with the connection. */
-const rememberedAnswers = 100;
+/** How long a bridge waits for a host that went away before it treats its sessions as stopped. */
+export const hostGraceMs = 60_000;
+export interface HostOptions { answers?: SavedAnswers; graceMs?: number; timeoutMs?: number }
 
 /** Options as JSON: the callbacks stay in the bridge, and the host calls back for them. */
 function wireOptions(options: Options): Record<string, unknown> {
@@ -24,34 +25,50 @@ export class RemoteQuery implements SessionQuery, HostSubscriber {
   private ended?: { error?: string };
   private started = false;
   private lastSeq = 0;
-  private readonly inflight = new Map<string, AbortController>();
-  private readonly answered = new Map<string, unknown>();
+  private readonly callbacks: HostCallbacks;
+  private lost?: ReturnType<typeof setTimeout>;
+  private readonly graceMs: number;
+  opened?: Attached;
 
-  constructor(private readonly client: HostClient, readonly key: string, private readonly callbacks: Callbacks) {}
+  constructor(private readonly client: HostClient, readonly key: string, options: { callbacks: Callbacks; answers: SavedAnswers; graceMs: number }) {
+    this.callbacks = new HostCallbacks(options.callbacks, options.answers, (id, result) => this.client.request('answer', { key, id, result }));
+    this.graceMs = options.graceMs;
+  }
 
   async start(prompt: AsyncIterable<SDKUserMessage>, options: Options): Promise<void> {
     this.client.subscribe(this.key, this);
     try {
-      await this.client.request('open', { key: this.key, options: wireOptions(options) });
-      await this.attach();
+      const { attached } = await this.client.request<{ attached: boolean }>('open', { key: this.key, options: wireOptions(options) });
+      this.opened = { attached, received: new Set(await this.attach()) };
     } catch (error) { this.client.unsubscribe(this.key, this); throw error; }
     this.started = true;
     void this.forward(prompt);
   }
-  private attach(): Promise<void> { return this.client.request('attach', { key: this.key, after: this.lastSeq }); }
+  private async attach(): Promise<string[]> {
+    return (await this.client.request<{ received: string[] }>('attach', { key: this.key, after: this.lastSeq })).received;
+  }
   reconnected(): void {
+    clearTimeout(this.lost);
     if (!this.started || this.ended) return;
     void this.attach().catch((error: unknown) => {
       this.finish(error instanceof RpcError ? 'The Claude host no longer runs this session' : String(error));
     });
+  }
+  /** A host that stays away is treated as a stopped Claude process, so the cards end instead of working forever. */
+  disconnected(): void {
+    clearTimeout(this.lost);
+    this.lost = setTimeout(() => this.finish('Lost contact with the Claude host'), this.graceMs);
   }
   /** Stop following the query and leave it running in the host. */
   detach(): void { this.finish(); }
 
   notify(method: string, params: Params): void {
     if (method === 'event') this.receive(Number(params.seq), params.message);
-    else if (method === 'callback') this.enqueue({ callback: () => void this.answer(String(params.id), params.kind, params.args) });
-    else if (method === 'callbackAborted') this.inflight.get(String(params.id))?.abort();
+    else if (method === 'callback') this.enqueue({ callback: () => void this.callbacks.ask(String(params.id), params.kind, params.args) });
+    else if (method === 'callbackAborted') {
+      const withdraw = this.callbacks.withdraw(String(params.id), params.kind, params.args ?? {});
+      if (withdraw) this.enqueue({ callback: withdraw });
+    }
     else if (method === 'ended') this.finish(typeof params.error === 'string' ? params.error : undefined);
   }
   private receive(seq: number, message: SDKMessage): void {
@@ -67,6 +84,7 @@ export class RemoteQuery implements SessionQuery, HostSubscriber {
   private finish(error?: string): void {
     if (this.ended) return;
     this.ended = error === undefined ? {} : { error };
+    clearTimeout(this.lost);
     this.client.unsubscribe(this.key, this);
     this.wake?.();
   }
@@ -93,35 +111,21 @@ export class RemoteQuery implements SessionQuery, HostSubscriber {
       await this.deliver(message);
     }
   }
-  /** A message whose send was cut off goes again once the host is back. The host drops a repeat by its uuid. */
+  /**
+   * A message whose send was cut off goes again once the host is back. The host drops a repeat by its uuid.
+   * One that still does not arrive ends the session, which leaves its inputs uncertain rather than queued.
+   */
   private async deliver(message: SDKUserMessage): Promise<void> {
+    let failure = 'The Claude host did not take a message';
     for (let attempt = 0; attempt < 5 && !this.ended; attempt++) {
       try { await this.client.request('send', { key: this.key, message }); return; }
       catch (error) {
-        if (error instanceof RpcError) return;
+        failure = error instanceof Error ? error.message.replace(/\.$/, '') : String(error);
+        if (error instanceof RpcError) break;
         await this.client.connected().catch(() => {});
       }
     }
-  }
-
-  private async decide(kind: unknown, args: Params, signal: AbortSignal): Promise<unknown> {
-    if (kind === 'canUseTool') return this.callbacks.canUseTool?.(args.tool, args.input, { ...args.options, signal });
-    if (kind === 'onElicitation') return this.callbacks.onElicitation?.(args.request, { ...args.options, signal });
-    return undefined;
-  }
-  private async answer(id: string, kind: unknown, args: Params): Promise<void> {
-    if (this.inflight.has(id) || this.ended) return;
-    const abort = new AbortController();
-    this.inflight.set(id, abort);
-    try {
-      const result = this.answered.has(id) ? this.answered.get(id) : await this.decide(kind, args, abort.signal);
-      if (abort.signal.aborted) return;
-      this.answered.set(id, result ?? null);
-      const oldest = this.answered.keys().next().value;
-      if (this.answered.size > rememberedAnswers && oldest !== undefined) this.answered.delete(oldest);
-      await this.client.request('answer', { key: this.key, id, result: result ?? null });
-    } catch { /* The host asks again when the bridge reattaches. */ }
-    finally { this.inflight.delete(id); }
+    this.finish(failure);
   }
 
   private call<K extends keyof Query>(method: K, arg?: unknown): Promise<Result<K>> {
@@ -147,19 +151,34 @@ export class RemoteQuery implements SessionQuery, HostSubscriber {
  * The port for `harnesses.claudeSdk.host`: queries run in `diswarm claude-host`. Reading saved
  * sessions needs no live process, so it stays with the local port.
  */
-export function hostedPort(local: ClaudeSdkPort, socketPath: string): ClaudeSdkPort {
-  const client = new HostClient(socketPath);
+export function hostedPort(local: ClaudeSdkPort, socketPath: string, settings: HostOptions = {}): ClaudeSdkPort {
+  const client = new HostClient(socketPath, settings.timeoutMs);
+  const answers = settings.answers ?? memoryAnswers();
+  const graceMs = settings.graceMs ?? hostGraceMs;
   return { ...local,
     async query(prompt, options, key) {
-      const query = new RemoteQuery(client, key, { canUseTool: options.canUseTool, onElicitation: options.onElicitation });
+      const query = new RemoteQuery(client, key, { callbacks: { canUseTool: options.canUseTool, onElicitation: options.onElicitation }, answers, graceMs });
       await query.start(prompt, options);
       return query;
     },
     host: {
       start: () => client.start(),
       stop: () => client.stop(),
-      running: async () => new Set((await client.request<{ keys: string[] }>('list')).keys),
+      running: () => runningKeys(client, graceMs),
       detach: query => { if (query instanceof RemoteQuery) query.detach(); },
+      opened: query => query instanceof RemoteQuery ? query.opened : undefined,
     },
   };
+}
+
+/** The keys the host runs. A host that is restarting gets the grace period to answer, since a wrong answer would cut its turns off. */
+async function runningKeys(client: HostClient, graceMs: number): Promise<Set<string>> {
+  const deadline = Date.now() + graceMs;
+  for (;;) {
+    try { return new Set((await client.request<{ keys: string[] }>('list')).keys); }
+    catch (error) {
+      if (Date.now() >= deadline) throw error;
+      await Bun.sleep(Math.min(1000, Math.max(0, deadline - Date.now())));
+    }
+  }
 }

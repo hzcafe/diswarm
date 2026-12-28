@@ -6,6 +6,7 @@ import { Wire, type Params } from './claude-host-wire.js';
 export interface HostSubscriber {
   notify(method: string, params: Params): void;
   reconnected(): void;
+  disconnected(): void;
 }
 
 /** The bridge's connection to `diswarm claude-host`. It reconnects with backoff, as the Codex client does. */
@@ -53,6 +54,7 @@ export class HostClient {
     // A request made while the host is away waits for the next connection.
     if (this.open) { this.open = false; this.ready = Promise.withResolvers<Wire>(); }
     if (this.stopped) return;
+    for (const subscriber of this.subscribers.values()) subscriber.disconnected();
     this.reconnect = setTimeout(() => this.connect(), this.retryMs + Math.random() * 100);
     this.retryMs = Math.min(this.retryMs * 2, 10_000);
   }

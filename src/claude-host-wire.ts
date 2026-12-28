@@ -7,6 +7,8 @@ import { rpcPacket, type Packet, type RequestId, type RpcNotification } from './
 /** The fields of a request or notification, as they come off the wire. */
 export type Params = NonNullable<RpcNotification['params']>;
 
+const stalledBytes = 64 * 1024 * 1024;
+
 export function claudeHostSocket(stateDir: string): string { return join(stateDir, 'claude-host.sock'); }
 
 export interface WireHandlers {
@@ -63,6 +65,8 @@ export class Wire {
   }
   private write(packet: object): boolean {
     if (!this.connected) return false;
+    // A peer that stopped reading would otherwise make this process hold everything sent to it. It reconnects and replays instead.
+    if (this.socket.writableLength > stalledBytes) { this.socket.destroy(); return false; }
     this.socket.write(JSON.stringify(packet) + '\n');
     return true;
   }

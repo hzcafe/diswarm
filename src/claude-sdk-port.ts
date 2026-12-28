@@ -11,6 +11,9 @@ export const claudeSdkHarness = { id: 'claude-sdk', name: 'Claude Code SDK' } as
 export type SessionQuery = AsyncIterable<SDKMessage> & Pick<Query, 'interrupt' | 'setModel' | 'setPermissionMode' | 'applyFlagSettings'
   | 'supportedModels' | 'supportedCommands' | 'getContextUsage' | 'close'> & Partial<Pick<Query, 'usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET'>>;
 
+/** What the host had of a query when the bridge attached to it: whether it was already running, and the messages it was sent. */
+export interface Attached { attached: boolean; received: Set<string> }
+
 /** Queries that run in `diswarm claude-host` and outlive the bridge. */
 export interface HostedQueries {
   start(): void;
@@ -19,6 +22,7 @@ export interface HostedQueries {
   running(): Promise<Set<string>>;
   /** Stop following a query and leave it running in the host. */
   detach(query: SessionQuery): void;
+  opened(query: SessionQuery): Attached | undefined;
 }
 
 /** The subset of `@anthropic-ai/claude-agent-sdk` this harness uses. Tests supply a fake. */
