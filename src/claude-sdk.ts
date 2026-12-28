@@ -110,7 +110,7 @@ export class ClaudeSdkSessions implements SessionHarness {
     const inbox = new Inbox();
     const epoch = crypto.randomUUID();
     const state: SessionState = { key: binding.threadId, nativeId, epoch, inbox, pending: new Map(), turn: [], background: 0, interrupting: false,
-      responses: new Map(), agents: new Map(), said: '', commentary: '',
+      responses: new Map(), agents: new Map(), agentTasks: new Map(), backgroundAgents: new Set(), said: '', commentary: '',
       approvals: new PermissionRelay(this.store, epoch, work => void this.host.serial(async () => work())) };
     const canUseTool: CanUseTool = (tool, input, options) => this.permissions.permission(state, tool, input, options);
     // Restore the settings this thread last ran with or chose from Discord.
@@ -240,6 +240,8 @@ export class ClaudeSdkSessions implements SessionHarness {
     }
     for (const [id, agent] of live.agents) this.core.publish(binding, agentCard(id), { status: 'failed', text: '', error: reason, agent });
     live.agents.clear();
+    live.agentTasks.clear();
+    live.backgroundAgents.clear();
     live.pending.clear();
     live.turn = [];
     this.retire(binding, live.epoch);

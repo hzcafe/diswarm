@@ -34,6 +34,10 @@ export interface SessionState {
   responses: Map<string, number>;
   /** Sub-agents Claude started and has not heard back from, by the tool call that started each. */
   agents: Map<string, string>;
+  /** The tool call that started each sub-agent's task, by task id. */
+  agentTasks: Map<string, string>;
+  /** The sub-agents that run in the background. Their tool result only says they started; the task's notification carries the report. */
+  backgroundAgents: Set<string>;
   /** What Claude last wrote without calling a tool: the answer it is about to end the turn with. */
   said: string;
   /** What Claude last said in this turn. It stays on the working card above the tool in use, since a tool call usually follows at once. */
