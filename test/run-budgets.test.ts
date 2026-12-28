@@ -1,8 +1,17 @@
+import { readTurns, RpcError } from '../src/codex.js';
 import { expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
-import { codexMeter, RunBudgets, UnmeteredRun, runLimits, usd } from '../src/run-budgets.js';
+import { budgetUsage, codexMeter, RunBudgets, UnmeteredRun, runLimits, usd } from '../src/run-budgets.js';
 import type { CodexPort } from '../src/types.js';
 
+const defaultResult = (method: string): unknown =>
+  method === 'thread/turns/list' ? { data: [] } : { threadUsage: { threadId: 'thread', nativeUsageUsdMicros: 100 } };
+function meteredProvider(worker: string, thread: string, usage: () => object) {
+  const meter = { connected: true, epoch: 'first', calls: 0, started: false,
+    async turns(asked: string) { expect(asked).toBe(thread); return { data: meter.started ? [{ id: worker + '-turn', status: 'inProgress' as const, items: [{ id: 'i', type: 'userMessage', clientId: worker }] }] : [] }; },
+    async usage(asked: string) { expect(asked).toBe(thread); meter.calls++; return { threadId: thread, ...usage() }; } };
+  return meter;
+}
 function fixture(dollars = true) {
   const db = new Database(':memory:');
   db.exec(`CREATE TABLE board_runs(id TEXT,forum TEXT);
@@ -10,8 +19,7 @@ function fixture(dollars = true) {
     CREATE TABLE board_workers(id TEXT,forum TEXT,stage TEXT,thread TEXT,turn TEXT);
     INSERT INTO board_runs VALUES('run','forum');INSERT INTO board_run_workers VALUES('run','worker');
     INSERT INTO board_workers VALUES('worker','forum','bound','thread',NULL);`);
-  let result: (method: string) => unknown = (method) =>
-    method === 'thread/turns/list' ? { data: [] } : { threadUsage: { threadId: 'thread', nativeUsageUsdMicros: 100 } };
+  let result: (method: string) => unknown = defaultResult;
   const client = {
     connected: true as boolean,
     epoch: '1',
@@ -20,8 +28,8 @@ function fixture(dollars = true) {
       return (await result(method)) as T;
     }
   } satisfies Pick<CodexPort, 'connected' | 'epoch' | 'request'>;
-  const meter = new RunBudgets(db, codexMeter(client), 'forum'),
-    job = { id: 'worker', thread: 'thread', turn: 'owned' };
+  const meter = new RunBudgets(db, codexMeter(client), 'forum');
+    const job = { id: 'worker', thread: 'thread', turn: 'owned' };
   meter.register('run', dollars ? { usdMicros: 1000 } : { tokens: 100 });
   const history = { data: [{ id: 'owned', items: [{ type: 'userMessage', clientId: 'worker' }] }] };
   return {
@@ -45,9 +53,9 @@ test('run limit inputs preserve exact USD micros and reject unsupported amounts'
   expect(usd(21)).toBe('$0.000021');
   expect(usd(200000)).toBe('$0.20');
   for (const value of [0, -1, 1.2, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1])
-    expect(() => runLimits(value)).toThrow();
+    {expect(() => runLimits(value)).toThrow();}
   for (const value of ['', '0.000000', '0.1000001', '1e5', '-1', 'Infinity', '9007199255'])
-    expect(() => runLimits(null, value)).toThrow();
+    {expect(() => runLimits(null, value)).toThrow();}
 });
 
 test('admission reads the original empty thread on both sides of its dollar baseline', async () => {
@@ -94,13 +102,13 @@ test('final dollar sample rejects other activity, a missing price basis and a sa
     await expect(f.meter.sample(f.job, true)).rejects.toThrow('original dollar meter');
     f.respond((method) => {
       if (method === 'thread/turns/list') return f.history;
-      throw Error('timed out');
+      throw new Error('timed out');
     });
     await expect(f.meter.sample(f.job, true)).rejects.toBeInstanceOf(UnmeteredRun);
     f.respond((method) => {
       if (method === 'thread/turns/list') return f.history;
       f.client.connected = false;
-      throw Error('disconnected');
+      throw new Error('disconnected');
     });
     await expect(f.meter.sample(f.job, true)).rejects.toThrow('connection changed');
     expect(f.meter.reading('worker', 'owned')).toBeNull();
@@ -138,14 +146,31 @@ test('a replay cannot confirm a missed token interval across reconnection', asyn
   }
 });
 
+test('usage reported before the dispatch acknowledgement counts toward the run only under the accepted turn', async () => {
+  const f = fixture(false);
+  try {
+    await f.meter.prepare('worker', 'thread');
+    f.db.exec("UPDATE board_workers SET stage='sent'");
+    expect(f.meter.observe('thread', 'stray', 150)).toBe('run');
+    expect(f.meter.observe('thread', 'owned', 40)).toBe('run');
+    f.bind();
+    expect(f.meter.reading('worker', 'stray')?.tokens).toBe(150);
+    expect(f.meter.reached('run')).toBeUndefined();
+    f.meter.observe('thread', 'owned', 100);
+    expect(f.meter.reached('run')).toContain('token budget');
+  } finally {
+    f.db.close();
+  }
+});
+
 test('a late periodic failure cannot reopen or reject a settled receipt', async () => {
   const f = fixture();
   try {
     await f.meter.prepare('worker', 'thread');
     f.bind();
     f.db.exec('UPDATE board_run_meter_workers SET checked=0');
-    const gate = Promise.withResolvers<unknown>(),
-      started = Promise.withResolvers<void>();
+    const gate = Promise.withResolvers<unknown>();
+      const started = Promise.withResolvers<void>();
     let first = true;
     f.respond((method) => {
       if (method === 'thread/turns/list') return f.history;
@@ -159,7 +184,7 @@ test('a late periodic failure cannot reopen or reject a settled receipt', async 
     const polling = f.meter.sample(f.job, false);
     await started.promise;
     await f.meter.sample(f.job, true);
-    gate.reject(Error('late timeout'));
+    gate.reject(new Error('late timeout'));
     await polling;
     expect(f.meter.visible('worker', 'owned')).toEqual({ tokens: 5, usdMicros: 20, basis: 'native', settled: 1 });
   } finally {
@@ -196,15 +221,9 @@ test('a run with workers on two providers meters each worker through its own pro
     INSERT INTO board_runs VALUES('run','forum');
     INSERT INTO board_run_workers VALUES('run','codex-worker'),('run','claude-worker');
     INSERT INTO board_workers VALUES('codex-worker','forum','bound','t1',NULL),('claude-worker','forum','bound','claude-swarm/s1',NULL);`);
-  const provider = (worker: string, thread: string, usage: () => object) => {
-    const meter = { connected: true, epoch: 'first', calls: 0, started: false,
-      async turns(asked: string) { expect(asked).toBe(thread); return { data: meter.started ? [{ id: worker + '-turn', status: 'inProgress' as const, items: [{ id: 'i', type: 'userMessage', clientId: worker }] }] : [] }; },
-      async usage(asked: string) { expect(asked).toBe(thread); meter.calls++; return { threadId: thread, ...usage() }; } };
-    return meter;
-  };
-  let codexSpend = 100, claudeSpend = 0, claudeTokens = 0;
-  const codex = provider('codex-worker', 't1', () => ({ nativeUsageUsdMicros: codexSpend, groups: [{ totalTokens: 300 }] }));
-  const claude = provider('claude-worker', 'claude-swarm/s1', () => ({ estimatedUsageUsdMicros: claudeSpend, groups: claudeTokens ? [{ totalTokens: claudeTokens }] : [] }));
+  let codexSpend = 100; let claudeSpend = 0; let claudeTokens = 0;
+  const codex = meteredProvider('codex-worker', 't1', () => ({ nativeUsageUsdMicros: codexSpend, groups: [{ totalTokens: 300 }] }));
+  const claude = meteredProvider('claude-worker', 'claude-swarm/s1', () => ({ estimatedUsageUsdMicros: claudeSpend, groups: claudeTokens ? [{ totalTokens: claudeTokens }] : [] }));
   const budgets = new RunBudgets(db, (thread) => (thread.startsWith('claude-swarm/') ? claude : codex), 'forum');
   budgets.register('run', { tokens: 2000, usdMicros: 5000 });
   await budgets.prepare('codex-worker', 't1');
@@ -235,4 +254,23 @@ test('a run with workers on two providers meters each worker through its own pro
   expect(budgets.visible('codex-worker', 'codex-worker-turn')).toMatchObject({ tokens: 300, usdMicros: 2500, basis: 'native', settled: 1 });
   expect(budgets.reached('run')).toBe('Run reached its observed USD budget.');
   expect(budgets.usdLeft('run')).toBe(0);
+});
+
+test('a visible worker without a reading counts toward coverage and a zero reading counts as measured', () => {
+  expect(budgetUsage([
+    null,
+    { tokens: 0, usdMicros: null, basis: 'estimated', settled: 1 },
+    { tokens: null, usdMicros: 0, basis: 'estimated', settled: 0 },
+    { tokens: 15, usdMicros: 10, basis: 'native', settled: 1 }
+  ])).toEqual({ workers: 4, settled: 2, tokens: 15, tokenWorkers: 2, usdMicros: 10, dollarWorkers: 2, estimated: 1 });
+});
+
+test('only the first page before first input can represent an unmaterialized worker as empty', async () => {
+  const error = new RpcError(-32600, 'thread worker is not materialized yet; thread/turns/list is unavailable before first user message');
+  const client = { request: async () => { throw error; } };
+  const page = { limit: 2, sortDirection: 'asc', itemsView: 'full' } as const;
+  expect(await readTurns(client, 'worker', page, true)).toEqual({ data: [] });
+  await expect(readTurns(client, 'worker', page)).rejects.toBe(error);
+  await expect(readTurns(client, 'worker', { ...page, cursor: 'next' }, true)).rejects.toBe(error);
+  await expect(readTurns(client, 'different-worker', page, true)).rejects.toBe(error);
 });

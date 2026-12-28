@@ -4,20 +4,20 @@ import { discordPlanPublisher } from '../src/discord-plan-post.js';
 import type { Config } from '../src/config.js';
 
 test('publish a Diswarm forum post and recover current or legacy starters after a rename', async () => {
-  const guildId = '71',
-    forumId = '72',
-    origin = '81',
-    launcher = '111',
-    bot = '222',
-    key = 'Pipeline abc · task 1';
+  const guildId = '71';
+    const forumId = '72';
+    const origin = '81';
+    const launcher = '111';
+    const bot = '222';
+    const key = 'Pipeline abc · task 1';
   const step = { title: 'Original title', marker: key, launcher, origin };
   const body = key + '\nReplies in this post are recorded in the task work log.';
   const starter = 'Diswarm ' + body;
   let archivedStarter = starter;
-  let allow = true,
-    duplicate = false,
-    omitted = false,
-    scans = 0;
+  let allow = true;
+    let duplicate = false;
+    let omitted = false;
+    let scans = 0;
   const parent = {
     id: forumId,
     type: ChannelType.GuildForum,
@@ -42,7 +42,7 @@ test('publish a Diswarm forum post and recover current or legacy starters after 
   const api = {
     get: async (path: string, opts?: { query: URLSearchParams }) => {
       if (path === Routes.guildActiveThreads(guildId))
-        return { threads: [thread('90', { owner_id: launcher }), thread('91', { parent_id: '999' }), thread('92')] };
+        {return { threads: [thread('90', { owner_id: launcher }), thread('91', { parent_id: '999' }), thread('92')] };}
       if (path === Routes.channelThreads(forumId, 'public')) {
         scans++;
         return opts?.query.has('before')
@@ -50,12 +50,12 @@ test('publish a Diswarm forum post and recover current or legacy starters after 
           : { threads: [thread('93')], has_more: true };
       }
       if (path === Routes.channelMessage('92', '92'))
-        return { id: '92', channel_id: '92', author: { id: launcher }, content: starter };
+        {return { id: '92', channel_id: '92', author: { id: launcher }, content: starter };}
       if (path === Routes.channelMessage('93', '93'))
-        return { id: '93', channel_id: '93', author: { id: bot }, content: duplicate ? starter : 'Another task' };
+        {return { id: '93', channel_id: '93', author: { id: bot }, content: duplicate ? starter : 'Another task' };}
       if (path === Routes.channelMessage('95', '95'))
-        return { id: '95', channel_id: '95', author: { id: bot }, content: archivedStarter };
-      throw Error('Unexpected forum read ' + path);
+        {return { id: '95', channel_id: '95', author: { id: bot }, content: archivedStarter };}
+      throw new Error('Unexpected forum read ' + path);
     }
   };
   const client = {
@@ -76,7 +76,9 @@ test('publish a Diswarm forum post and recover current or legacy starters after 
     },
     rest: api
   } as unknown as Client;
-  const p = discordPlanPublisher(client, { guildId, boardForumId: forumId } as Config);
+  const partial: Partial<Config> = { guildId, boardForumId: forumId };
+  const planConfig = partial as Config;
+  const p = discordPlanPublisher(client, planConfig);
   await p.check(origin, launcher);
   const create = spyOn(REST.prototype, 'post').mockResolvedValue(thread('95'));
   try {
@@ -86,6 +88,21 @@ test('publish a Diswarm forum post and recover current or legacy starters after 
     });
   } finally {
     create.mockRestore();
+  }
+  // A lost creation response surfaces as itself from a client that makes one attempt. The loop below
+  // then finds the post by lookup, as the planner does once an attempt is on record.
+  const lost = new Error('socket hang up');
+  let retries: number | undefined;
+  const dropped = spyOn(REST.prototype, 'post').mockImplementation(function (this: REST) {
+    retries = this.options.retries;
+    return Promise.reject(lost);
+  });
+  try {
+    await expect(p.publish(step, () => true, async () => {})).rejects.toBe(lost);
+    expect(dropped).toHaveBeenCalledTimes(1);
+    expect(retries).toBe(0);
+  } finally {
+    dropped.mockRestore();
   }
   for (const name of ['Diswarm', 'Agent Disboard', 'Discordex']) {
     archivedStarter = name + ' ' + body;
@@ -122,7 +139,7 @@ test('publish a Diswarm forum post and recover current or legacy starters after 
     p.publish(
       step,
       () => {
-        throw Error('Premature attempt');
+        throw new Error('Premature attempt');
       },
       async () => {}
     )

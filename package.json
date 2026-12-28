@@ -17,11 +17,13 @@
     "build:release": "bun scripts/build-release.ts",
     "check": "tsc --noEmit",
     "test": "bun test",
+    "verify": "bun scripts/verify.ts",
     "swarm:poc": "bun test test/swarm.test.ts",
     "swarm:smoke": "bun scripts/smoke-swarm.ts",
     "dev": "bun --watch src/cli.ts start",
     "start": "bun src/cli.ts start",
-    "doctor": "bun src/cli.ts doctor"
+    "doctor": "bun src/cli.ts doctor",
+    "lint": "bun scripts/lint.ts"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "0.3.330",
@@ -40,6 +42,8 @@
     "@types/ws": "^8.18.1",
     "@types/yauzl": "3.4.0",
     "@types/yazl": "3.3.1",
+    "oxlint": "1.97.0",
+    "oxlint-tsgolint": "7.0.2009",
     "typescript": "~5.9.3"
   },
   "patchedDependencies": {

@@ -1,8 +1,9 @@
 import { afterEach, expect, test } from 'bun:test';
 import { EventEmitter } from 'node:events';
+import { existsSync, readFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import type { CanUseTool } from '@anthropic-ai/claude-agent-sdk';
 import { Bridge } from '../src/bridge.js';
 import { ClaudeSdkSessions, messageUuid } from '../src/claude-sdk.js';
@@ -13,7 +14,8 @@ import { fakeSdk } from './claude-sdk-fixture.js';
 
 // Invariants that used to be stated only in prose.
 const cleanup: Array<() => void | Promise<void>> = [];
-afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
+afterEach(async () => { for (const close of cleanup.splice(0).toReversed()) await close(); });
+const claudeSessionId = (n: number) => '0b4f3c2a-9d1e-4f6a-8b7c-5d4e3f2a1b' + String(n).padStart(2, '0');
 const until = async (check: () => boolean) => {
   for (let i = 0; i < 200 && !check(); i++) await Bun.sleep(5);
   expect(check()).toBe(true);
@@ -22,12 +24,12 @@ const until = async (check: () => boolean) => {
 async function host(overrides: Partial<Config> = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'diswarm-invariants-'));
   cleanup.push(() => rm(dir, { recursive: true, force: true }));
-  const config: Config = { stateDir: dir, guildId: 'guild', channelId: 'parent', projectRoots: [dir], allowedUserIds: ['owner'],
+  const config: Config = { stateDir: dir, guildId: 'guild', channelId: 'parent', sessionForumId: 'parent', projectRoots: [dir], allowedUserIds: ['owner'],
     approverUserIds: ['owner'], autoDiscover: false, socketPath: '/unused', harnesses: { codex: { enabled: false } }, ...overrides };
   const chat: ChatPort = { createThread: async t => 'discord/' + t.id, checkThread: async () => {}, send: async () => '1', edit: async () => {} };
-  const codex = Object.assign(new EventEmitter(), { epoch: 'codex', connected: false, request: async () => { throw Error('unused'); }, respond: async () => {} }) as unknown as CodexPort;
+  const codex = Object.assign(new EventEmitter(), { epoch: 'codex', connected: false, request: async () => { throw new Error('unused'); }, respond: async () => {} }) as unknown as CodexPort;
   const store = new Store(join(dir, 'state.sqlite'));
-  const bridge = new Bridge(config, codex, store, chat, () => {});
+  const bridge = new Bridge({ config, codex, store, chat, log: () => {} });
   const sdk = fakeSdk();
   const harness = new ClaudeSdkSessions(bridge, sdk.port, { ownerUserId: 'owner' }, () => {});
   bridge.runtimes.register(harness);
@@ -65,16 +67,16 @@ test('an empty projectRoots permits every absolute project path and no relative 
 
 test('Claude discovery links at most five new sessions per check and never an archived or worker session', async () => {
   const workers = '/tmp/diswarm-workers';
-  const h = await host({ autoDiscover: true, projectRoots: [] , swarm: { workspaceRoot: workers } as never });
+  const swarm: unknown = { workspaceRoot: workers };
+  const h = await host({ autoDiscover: true, projectRoots: [] , swarm: swarm as Config['swarm'] });
   h.store.setMeta('claude-sdk:discover-since', '1');
-  const id = (n: number) => '0b4f3c2a-9d1e-4f6a-8b7c-5d4e3f2a1b' + String(n).padStart(2, '0');
-  for (let n = 1; n <= 7; n++) h.sdk.sessions.push({ sessionId: id(n), summary: 'Session ' + n, lastModified: 10, createdAt: 10, cwd: h.dir });
-  h.sdk.sessions.push({ sessionId: id(8), summary: 'Archived', lastModified: 10, createdAt: 10, cwd: h.dir, archived: true } as never,
-    { sessionId: id(9), summary: 'Worker', lastModified: 10, createdAt: 10, cwd: workers + '/w1' });
+  for (let n = 1; n <= 7; n++) h.sdk.sessions.push({ sessionId: claudeSessionId(n), summary: 'Session ' + n, lastModified: 10, createdAt: 10, cwd: h.dir });
+  h.sdk.sessions.push({ sessionId: claudeSessionId(8), summary: 'Archived', lastModified: 10, createdAt: 10, cwd: h.dir, archived: true },
+    { sessionId: claudeSessionId(9), summary: 'Worker', lastModified: 10, createdAt: 10, cwd: workers + '/w1' });
   await h.harness.discover();
   expect(h.store.bindings()).toHaveLength(5);
   await h.harness.discover();
-  expect(h.store.bindings().map(b => b.harness!.nativeId).sort()).toEqual([1, 2, 3, 4, 5, 6, 7].map(id));
+  expect(h.store.bindings().map(b => b.harness!.nativeId).toSorted()).toEqual([1, 2, 3, 4, 5, 6, 7].map(claudeSessionId));
 });
 
 test('steering a Claude session declines its open permission request instead of leaving it unanswered', async () => {
@@ -82,15 +84,44 @@ test('steering a Claude session declines its open permission request instead of 
   const sid = '0b4f3c2a-9d1e-4f6a-8b7c-5d4e3f2a1b0c';
   h.sdk.sessions.push({ sessionId: sid, summary: 'Work', lastModified: 1, cwd: h.dir });
   const b = await h.bridge.linkSession('claude-sdk/' + sid, 'owner');
-  await h.bridge.serial(() => h.bridge.submit(b.channelId, '701', 'owner', 'Alice', 'Deploy'));
+  await h.bridge.serial(() => h.bridge.submit({ channelId: b.channelId, id: '701', userId: 'owner', name: 'Alice', text: 'Deploy' }));
   const q = h.sdk.queries[0]!;
-  q.emit({ type: 'system', subtype: 'init', model: 'claude-opus-5-5', user_message_uuids: [messageUuid('701')] } as never);
-  const verdict = (q.options.canUseTool as CanUseTool)('Bash', { command: 'make deploy' }, { signal: new AbortController().signal, toolUseID: 'tool-1' } as never);
+  q.emit({ type: 'system', subtype: 'init', model: 'claude-opus-5-5', user_message_uuids: [messageUuid('701')] });
+  const permission: unknown = { signal: new AbortController().signal, toolUseID: 'tool-1' };
+  const verdict = (q.options.canUseTool as CanUseTool)('Bash', { command: 'make deploy' }, permission as Parameters<CanUseTool>[2]);
   await until(() => h.store.pendingApprovals().length === 1);
   const token = h.store.pendingApprovals()[0]!.token;
-  expect(await h.bridge.control(b.channelId, 'steer', 'Use staging', 'owner', 'Alice', 'interaction-1')).toBe('Accepted');
+  expect(await h.bridge.control({ channelId: b.channelId, action: 'steer', text: 'Use staging', userId: 'owner', name: 'Alice', interactionId: 'interaction-1' })).toBe('Accepted');
   expect(await verdict).toMatchObject({ behavior: 'deny' });
   expect(h.store.approval(token)?.state).toBe('expired');
   await until(() => q.received.length === 2);
   expect(q.received[1]).toMatchObject({ priority: 'now' });
+});
+
+/** What a source module can load from each package, following its own imports of other source modules. */
+function loadedFrom(entry: string): Map<string, string> {
+  const packages = new Map<string, string>(); const seen = new Set<string>(); const queue = [resolve(import.meta.dir, '../src', entry)];
+  while (queue.length) {
+    const file = queue.shift()!;
+    if (seen.has(file) || !existsSync(file)) continue;
+    seen.add(file);
+    const text = readFileSync(file, 'utf8');
+    const loaded = [...text.matchAll(/^\s*(?:import|export)\s+(?!type\s)([^'"]*?)from\s+['"]([^'"]+)['"]/gm), ...text.matchAll(/\bimport\(\s*()['"]([^'"]+)['"]\s*\)/g)];
+    for (const [, names, specifier] of loaded) {
+      if (specifier!.startsWith('.')) queue.push(resolve(dirname(file), specifier!.replace(/\.js$/, '.ts')));
+      else packages.set(specifier!, (packages.get(specifier!) ?? '') + ' ' + names);
+    }
+  }
+  return packages;
+}
+
+test('offline board recovery, staging and backup code cannot open a Discord client: what they load from discord.js connects to nothing', () => {
+  const connecting = /\b(Client|REST|WebhookClient|WebSocketManager|ShardingManager)\b/;
+  for (const entry of ['board-task-recovery.ts', 'board-task-stage.ts', 'board-backup.ts']) {
+    const packages = loadedFrom(entry);
+    expect(packages.size).toBeGreaterThan(3);
+    expect([entry, connecting.exec(packages.get('discord.js') ?? '')?.[0]]).toEqual([entry, undefined]);
+  }
+  // The walk does find the client where the bridge constructs it.
+  expect(loadedFrom('discord.ts').get('discord.js')).toMatch(connecting);
 });

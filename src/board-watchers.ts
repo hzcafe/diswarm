@@ -1,91 +1,37 @@
 import { cursorPage } from './pagination.js';
-import { z } from 'zod';
-import { checked } from './validation.js';
 import { DueQueue } from './due-queue.js';
 import { addColumns } from './sqlite-columns.js';
-import { sha256Json } from './digest.js';
 import { randomUUID } from 'node:crypto';
-import type { MatchView, MessageView } from '@vercel/board';
-import { boardPrincipal, canonicalBoardActor } from './board-authority.js';
-import { labelEdits } from './board-labels.js';
+import type { MessageView } from '@vercel/board';
 import type { Store } from './store.js';
+import {
+  managedGeneration, readChain, watcherIdle, watcherProfile,
+  type Api, type ManagedWatcher, type WatchEffect, type WatchSpec
+} from './board-watchers-spec.js';
+import { deliverEffect, remindWatcher, type DeliverHooks, type Reminder } from './board-watchers-effects.js';
 
-const rawField = z.unknown().optional();
-const watcher = z.strictObject({
-  id: z.string().regex(/^[a-z][a-z0-9-]{0,31}$/).refine(id => !Object.hasOwn(Object.prototype, id)),
-  event: rawField, label: rawField, reply: rawField
-});
-const events = z.enum(['message.posted', 'message.edited', 'labels.changed']);
-const watcherLabel = z.string().regex(/^(?:[a-z0-9][a-z0-9_.-]{0,63}=[a-zA-Z0-9_.-]{1,100})?$/);
-const watcherReply = z.string().max(2000).refine(text => !!text.trim());
+export {
+  managedGeneration, watcherIdentity, watcherProfile, watchSpec, WatchRequestError,
+  type ManagedWatcher, type WatchEffect, type WatchSpec
+} from './board-watchers-spec.js';
+export type { DeliverHooks, Reminder } from './board-watchers-effects.js';
 
-export type WatchSpec = ReturnType<typeof watchSpec>;
-export function watchSpec(input: unknown) {
-  const raw = checked(watcher, input, 'Use a watcher ID of up to 32 lowercase letters, numbers and hyphens.');
-  const event = checked(events, raw.event, 'Choose message.posted, message.edited or labels.changed.');
-  const label = checked(watcherLabel, raw.label ?? '', 'Use one label such as stage=ready, or leave it empty.');
-  if (label) {
-    labelEdits([label]);
-    if (label.startsWith('discordex.wake=')) throw Error('The reminder receipt label is reserved.');
-  }
-  const reply = checked(watcherReply, raw.reply, 'Supply a Board-only reply of 1–2000 characters.');
-  return { id: raw.id, event, label, reply };
-}
-export type ManagedWatcher = {
-  gen: string;
+export type WatcherInstall = {
   space: string;
   channel: string;
-  name: string;
+  spec: WatchSpec;
   member: string;
   approver: string;
-  stopper: string | null;
-  state: 'installing' | 'active' | 'stopping' | 'stopped';
-  grantId: string | null;
-  spec: string;
-  detail: string | null;
+  request: string;
+  expected: string;
 };
-export type WatchEffect = {
-  gen: string;
-  matchId: string;
-  lease: string;
-  source: string;
-  cursor: string;
-  root: string;
-  origin: string;
-  sourceActor: string;
-  eventKind: string;
-  parent: string | null;
-  chain: string;
-  effect: string;
-  nativeId: string | null;
-  state: string;
-  acked: number;
-  reason: string | null;
-};
-export const watcherIdentity = (gen: string) => 'watcher:' + gen;
-export const watcherProfile = (w: ManagedWatcher) => boardPrincipal(watcherIdentity(w.gen)) + '+' + w.name;
-type Api = <T>(path: string, body?: unknown, profile?: string) => Promise<T>;
-export class WatchRequestError extends Error {
-  constructor(
-    readonly status: number,
-    readonly code: string,
-    operation: string,
-    readonly reason?: string
-  ) {
-    super('Board watcher ' + operation + ' failed (' + status + ' ' + code + ').');
-  }
-}
-const idle = 300_000;
-const maxDepth = 4;
-const watcherNames = z.array(z.string());
-const readChain = (json: string) => watcherNames.parse(JSON.parse(json));
 export class BoardWatchers {
   private readonly queue: DueQueue<ManagedWatcher & { due: number }>;
-  private retryDelay = new Map<string, number>();
+  private readonly retryDelay = new Map<string, number>();
   constructor(
-    private store: Store,
-    private forum: string,
-    private run: (w: ManagedWatcher) => Promise<number>
+    private readonly store: Store,
+    private readonly forum: string,
+    private readonly run: (w: ManagedWatcher) => Promise<number>
   ) {
     store.db.exec(`CREATE TABLE IF NOT EXISTS board_space_watchers(
       gen TEXT PRIMARY KEY,forum TEXT NOT NULL,space TEXT NOT NULL,channel TEXT NOT NULL,name TEXT NOT NULL,spec TEXT NOT NULL,
@@ -106,9 +52,8 @@ export class BoardWatchers {
     this.queue = new DueQueue(
       () => this.store.db.query<ManagedWatcher & { due: number }, [string]>(
         "SELECT * FROM board_space_watchers WHERE forum=? AND state!='stopped' ORDER BY due,rowid LIMIT 1"
-      ).iterate(this.forum),
-      watcher => this.tick(watcher),
-      { unref: true }
+      ).get(this.forum),
+      due => this.tick(due)
     );
   }
   get(gen: string) {
@@ -133,7 +78,7 @@ export class BoardWatchers {
           string[]
         >('SELECT rowid AS seq FROM board_space_watchers WHERE space=? AND channel=? AND gen=?')
         .get(space, channel, before)?.seq;
-    if (before && !position) throw Error('Reopen the watcher list.');
+    if (before && !position) throw new Error('Reopen the watcher list.');
     const rows = this.store.db
       .query<
         ManagedWatcher,
@@ -151,7 +96,7 @@ export class BoardWatchers {
           [string, string]
         >('SELECT rowid AS seq FROM board_space_watch_effects WHERE gen=? AND matchId=?')
         .get(gen, before)?.seq;
-    if (before && !position) throw Error('Reopen the watcher history.');
+    if (before && !position) throw new Error('Reopen the watcher history.');
     type Row = Pick<WatchEffect, 'cursor' | 'source' | 'sourceActor' | 'origin' | 'parent' | 'chain' | 'effect' | 'state' | 'reason' | 'acked'>
       & { match: string; event: string; message: string | null };
     const rows = this.store.db.query<Row, [string, number]>(
@@ -164,17 +109,14 @@ export class BoardWatchers {
       effects: items.map(row => ({ ...row, chain: readChain(row.chain), acked: row.acked === 1 }))
     };
   }
-  install(
-    space: string,
-    channel: string,
-    spec: WatchSpec,
-    member: string,
-    approver: string,
-    request: string,
-    expected: string
-  ) {
+  private require(gen: string) {
+    const saved = this.get(gen);
+    if (!saved) throw new Error('The watcher was not saved.');
+    return saved;
+  }
+  install({ space, channel, spec, member, approver, request, expected }: WatcherInstall) {
     const encoded = JSON.stringify(spec);
-    const watcher = this.store.db
+    const installed = this.store.db
       .transaction(() => {
         const prior = this.store.db
           .query<
@@ -184,23 +126,23 @@ export class BoardWatchers {
           .get(space, approver, request);
         if (prior) {
           if (prior.spec !== encoded || prior.channel !== channel || prior.expected !== expected)
-            throw Error('This confirmation was used with different input.');
+            {throw new Error('This confirmation was used with different input.');}
           return prior;
         }
         const current = this.current(space, channel, spec.id);
         if ((current?.gen ?? '-') !== expected || (current && current.state !== 'stopped'))
-          throw Error('Watcher configuration changed. Stop the active version and open a fresh preview.');
+          {throw new Error('Watcher configuration changed. Stop the active version and open a fresh preview.');}
         const gen = randomUUID();
         this.store.db
           .query(
             "INSERT INTO board_space_watchers(gen,forum,space,channel,name,spec,member,approver,request,expected,state,due) VALUES(?,?,?,?,?,?,?,?,?,?,'installing',0)"
           )
           .run(gen, this.forum, space, channel, spec.id, encoded, member, approver, request, expected);
-        return this.get(gen)!;
+        return this.require(gen);
       })
       .immediate();
     this.queue.schedule();
-    return watcher;
+    return installed;
   }
   stop(gen: string, reason: string, actor?: string) {
     this.store.db
@@ -229,7 +171,7 @@ export class BoardWatchers {
     this.queue.schedule();
   }
   private async tick(w: ManagedWatcher) {
-    this.store.db.query('UPDATE board_space_watchers SET due=? WHERE gen=?').run(Date.now() + idle, w.gen);
+    this.store.db.query('UPDATE board_space_watchers SET due=? WHERE gen=?').run(Date.now() + watcherIdle, w.gen);
     try {
       const delay = await this.run(w);
       this.retryDelay.delete(w.gen);
@@ -248,175 +190,17 @@ export class BoardWatchers {
   close() {
     return this.queue.close();
   }
-  async remind(w: ManagedWatcher, actor: string, request: string, text: string, when: string, api: Api) {
-    if (!text.trim() || text.length > 2000 || !/^\d+(?:\.\d+)?[smhd]$/.test(when))
-      throw Error('Supply a message and a relative delay such as 30m.');
-    const signature = sha256Json([when, text]);
-    const db = this.store.db;
-    db.query(
-      'INSERT OR IGNORE INTO board_space_watch_reminders(gen,actor,request,digest,marker) VALUES(?,?,?,?,?)'
-    ).run(w.gen, actor, request, signature, randomUUID());
-    const saved = db
-      .query<
-        { marker: string; id: string | null; digest: string },
-        string[]
-      >('SELECT marker,id,digest FROM board_space_watch_reminders WHERE gen=? AND actor=? AND request=?')
-      .get(w.gen, actor, request)!;
-    if (saved.digest !== signature) throw Error('This reminder confirmation was used with different input.');
-    if (saved.id) return { id: saved.id };
-    const schedules = await api<{ schedules: { id: string; labels: Record<string, string>; by: { actor: string } }[] }>(
-      '/schedules?all=1&channel=' + encodeURIComponent(w.channel)
-    );
-    let id = schedules.schedules.find(
-      (s) => s.by.actor === watcherProfile(w) && s.labels?.['discordex.wake'] === saved.marker
-    )?.id;
-    if (!id) {
-      const spec: WatchSpec = JSON.parse(w.spec);
-      const labels: Record<string, string> = {};
-      if (spec.label) {
-        const [k, v] = spec.label.split('=');
-        labels[k!] = v!;
-      }
-      labels['discordex.wake'] = saved.marker;
-      const result = await api<{ schedule: { id: string } }>(
-        '/schedules',
-        { channel: w.channel, text, in: when, labels, noSync: true },
-        w.name
-      );
-      id = result.schedule.id;
-    }
-    db.query('UPDATE board_space_watch_reminders SET id=? WHERE marker=?').run(id, saved.marker);
-    return { id };
+  remind(w: ManagedWatcher, reminder: Reminder, api: Api) {
+    return remindWatcher(this.store.db, w, reminder, api);
   }
-  // Recover effects before leasing more work. Their client IDs and destinations were reserved before sending.
-  async deliver(
-    w: ManagedWatcher,
-    api: Api,
-    changed: () => void,
-    resolveParent: (m: MessageView) => Promise<WatchEffect | null | 'unknown'>,
-    sourceAvailable: (id: string) => Promise<boolean>
-  ) {
-    const db = this.store.db;
-    const pending = db
-      .query<
-        WatchEffect,
-        [string]
-      >('SELECT * FROM board_space_watch_effects WHERE gen=? AND acked=0 ORDER BY rowid LIMIT 1')
-      .get(w.gen);
-    let job = pending;
-    if (!job) {
-      const { matches } = await api<{ matches: MatchView[] }>('/watchers/matches?limit=1');
-      if (!matches.length) return idle;
-      const match = matches[0]!,
-        m = match.event.message;
-      const spec: WatchSpec = JSON.parse(w.spec);
-      let chain: string[] = [];
-      let state = 'prepared',
-        parent: WatchEffect | null = null;
-      if (!m || m.deleted || m.channel !== w.channel || match.event.type !== spec.event || match.watcher !== w.name)
-        state = 'filtered';
-      else if (match.event.type === 'message.posted' && !m.schedule) {
-        const found = await resolveParent(m);
-        if (found === 'unknown') state = 'unknown-origin';
-        else if (found) {
-          parent = found;
-          chain = readChain(found.chain);
-          if (chain.includes(w.name)) state = 'cycle';
-          else if (chain.length >= maxDepth) state = 'depth';
-        }
-      }
-      const origin = parent?.origin ?? w.space + '/' + match.event.cursor;
-      const key = 'dx-effect-' + sha256Json([w.gen, match.id]);
-      db.transaction(() => {
-        if (state === 'prepared') {
-          const used = db
-            .query<
-              { n: number },
-              [string]
-            >("SELECT count(*) AS n FROM board_space_watch_effects WHERE origin=? AND state IN ('prepared','sent','unavailable','declined','failed')")
-            .get(origin)!.n;
-          if (used >= 8) state = 'budget';
-        }
-        db.query(
-          `INSERT INTO board_space_watch_effects(gen,matchId,lease,source,cursor,root,origin,sourceActor,eventKind,parent,chain,effect,state) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
-          ON CONFLICT(gen,matchId) DO UPDATE SET lease=excluded.lease,acked=0`
-        ).run(
-          w.gen,
-          match.id,
-          match.lease,
-          m?.id ?? '',
-          match.event.cursor,
-          m?.re ?? m?.id ?? '',
-          origin,
-          match.event.actor?.id ?? m?.by.actor ?? '',
-          match.event.type,
-          parent?.effect ?? null,
-          JSON.stringify([...chain, w.name]),
-          key,
-          state
-        );
-      }).immediate();
-      job = db
-        .query<WatchEffect, [string, string]>('SELECT * FROM board_space_watch_effects WHERE gen=? AND matchId=?')
-        .get(w.gen, match.id)!;
-    }
-    if (job.state === 'prepared') {
-      try {
-        const spec: WatchSpec = JSON.parse(w.spec);
-        let message: MessageView | undefined;
-        // A native write can have landed just before a kill or before its source disappeared.
-        try {
-          message = (await api<{ message: MessageView }>('/posts/' + job.effect, undefined, w.name)).message;
-        } catch (e) {
-          if (!(e instanceof WatchRequestError) || e.status !== 404) throw e;
-        }
-        if (!message) {
-          if (!(await sourceAvailable(job.source))) throw new WatchRequestError(404, 'source_unavailable', 'source');
-          message = (
-            await api<{ message: MessageView }>(
-              '/messages',
-              { re: job.source, id: job.effect, text: spec.reply, noSync: true },
-              w.name
-            )
-          ).message;
-        }
-        if (
-          message.channel !== w.channel ||
-          message.by.actor !== watcherProfile(w) ||
-          message.re !== job.root ||
-          !message.noSync
-        )
-          throw Error('Unexpected watcher receipt.');
-        db.query("UPDATE board_space_watch_effects SET nativeId=?,state='sent' WHERE effect=?").run(
-          message.id,
-          job.effect
-        );
-        changed();
-      } catch (e) {
-        if (!(e instanceof WatchRequestError) || ![400, 403, 404, 409, 422].includes(e.status)) throw e;
-        db.query('UPDATE board_space_watch_effects SET state=?,reason=? WHERE effect=?').run(
-          e.code === 'dropped' ? 'declined' : [403, 404].includes(e.status) ? 'unavailable' : 'failed',
-          e.reason || e.code,
-          job.effect
-        );
-      }
-    }
-    let acked = 1;
-    try {
-      await api('/watchers/matches/' + encodeURIComponent(job.matchId) + '/ack', { lease: job.lease });
-    } catch (e) {
-      if (!(e instanceof WatchRequestError) || !['stale_lease', 'no_match'].includes(e.code)) throw e;
-      if (e.code === 'stale_lease') acked = -1; // Await the native queue's new lease, retaining the committed output.
-    }
-    db.query('UPDATE board_space_watch_effects SET acked=? WHERE effect=?').run(acked, job.effect);
-    return 0;
+  deliver(w: ManagedWatcher, hooks: DeliverHooks) {
+    return deliverEffect(this.store.db, w, hooks);
   }
   async parent(space: string, m: MessageView, lookup: (w: ManagedWatcher, key: string) => Promise<string | null>) {
-    // A user-supplied label or a lookalike display name cannot establish a causal parent.
     const plus = m.by.actor.indexOf('+');
     if (plus < 0) return null;
-    const base = m.by.actor.slice(0, plus),
-      gen = managedGeneration(base);
+    const base = m.by.actor.slice(0, plus);
+      const gen = managedGeneration(base);
     if (!gen) return null;
     const owner = this.get(gen);
     if (!owner || owner.space !== space || watcherProfile(owner) !== m.by.actor) return 'unknown' as const;
@@ -440,7 +224,4 @@ export class BoardWatchers {
     }
     return 'unknown' as const;
   }
-}
-export function managedGeneration(base: string) {
-  return /^watcher:([0-9a-f-]{36})$/.exec(canonicalBoardActor(base) ?? '')?.[1];
 }

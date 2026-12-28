@@ -1,3 +1,4 @@
+import type { AutocompleteInteraction } from 'discord.js';
 import { DiscordAdapter } from '../src/discord.js';
 import { expect, test } from 'bun:test';
 import { join } from 'node:path';
@@ -5,8 +6,8 @@ import { fixture, alice, bob, forum, config } from './board-navigation-fixture.j
 import { verifyAgentAccess } from '../scripts/swarm-agent-access-fixture.js';
 import { openBoardConnection } from '../src/board-connect.js';
 
-const operator = '333333333333333333',
-  options = {
+const operator = '333333333333333333';
+  const options = {
     allowedUserIds: [alice, bob, operator],
     boardOperatorUserIds: [operator],
     boardDirectMessages: true,
@@ -16,19 +17,19 @@ const operator = '333333333333333333',
 test('moderator suspension, owner key replacement, stable receipts and restart through Discord controls and the worker socket', async () => {
   const f = fixture(undefined, options);
   try {
-    const key = join(f.dir, 'worker'),
-      other = join(f.dir, 'peer');
+    const key = join(f.dir, 'worker');
+      const other = join(f.dir, 'peer');
     const { agent } = await f.run('pair', alice, 'painter', '--credential-file', key);
     await f.run('pair', bob, 'reader', '--credential-file', other);
-    const receipt = await verifyAgentAccess(
-      f.board,
-      { ...config, stateDir: f.dir },
-      forum,
-      alice,
+    const receipt = await verifyAgentAccess({
+      board: f.board,
+      config: { ...config, stateDir: f.dir },
+      channel: forum,
+      owner: alice,
       operator,
       agent,
-      key
-    );
+      originalKey: key,
+    });
     expect(receipt.activeKeyRestored).toBe(true);
     await expect(f.board.agentAccess.inspect(bob, agent)).rejects.toThrow('unavailable');
     await expect(f.board.agentAccess.preview(alice, agent, 'suspend', 'no')).rejects.toThrow('unavailable');
@@ -62,17 +63,17 @@ test.each(['agent', 'owner'] as const)('suspending the %s wakes peers, invalidat
   let connection: Awaited<ReturnType<typeof openBoardConnection>> | undefined;
   try {
     const { agent } = await f.run('pair', bob, 'peer', '--credential-file', key);
-    const dm = f.board.directMessages!,
-      owner = { member: operator };
+    const dm = f.board.directMessages!;
+      const owner = { member: operator };
     await dm.permission(bob, agent, { expected: 0, enabled: true, request: 'allow' });
     const peerKey = join(f.dir, 'other-agent');
     const peer = await f.run('pair', alice, 'other', '--credential-file', peerKey);
     await dm.permission(alice, peer.agent, { expected: 0, enabled: true, request: 'allow-peer' });
     const pair = await f.run('dm', 'open', 'agent:' + agent, '--credential-file', peerKey);
     const v = await f.run('dm', 'read', pair.id, '--credential-file', peerKey);
-    const space = await f.board.spaces!.create(owner, 'Scheduling'),
-      lane = 'queue';
-    await f.board.spaces!.grant(owner, space.name, lane, 'agent:' + agent, 'writer', 'grant');
+    const space = await f.board.spaces!.create(owner, 'Scheduling');
+      const lane = 'queue';
+    await f.board.spaces!.grant({ reader: owner, name: space.name, pattern: lane, target: 'agent:' + agent, rights: 'writer', request: 'grant' });
     connection = await openBoardConnection(f.dir, space.name, lane, key);
     const call = (path: string, body?: unknown) =>
       fetch(connection!.url + path, {
@@ -80,19 +81,19 @@ test.each(['agent', 'owner'] as const)('suspending the %s wakes peers, invalidat
         headers: { authorization: 'Bearer ' + connection!.token, 'content-type': 'application/json' },
         body: body ? JSON.stringify(body) : undefined
       });
-    const started = Promise.withResolvers<void>(),
-      bytes = Promise.withResolvers<Buffer>();
+    const started = Promise.withResolvers<void>();
+      const bytes = Promise.withResolvers<Buffer>();
     const buffered = dm
       .sendFile(
         { credential: (await Bun.file(peerKey).text()).trim() },
-        pair.id,
-        v.version,
-        'upload',
-        '',
-        'receipt.patch',
-        async () => {
-          started.resolve();
-          return bytes.promise;
+        { id: pair.id, version: v.version },
+        { request: 'upload', body: '' },
+        {
+          name: 'receipt.patch',
+          load: async () => {
+            started.resolve();
+            return bytes.promise;
+          }
         }
       )
       .then(
@@ -107,7 +108,7 @@ test.each(['agent', 'owner'] as const)('suspending the %s wakes peers, invalidat
       () => true
     );
     for (let i = 0; !(await f.run('health')).host.waits; i++) {
-      if (i === 100) throw Error('No DM waiter');
+      if (i === 100) throw new Error('No DM waiter');
       await Bun.sleep(10);
     }
     await started.promise;
@@ -126,14 +127,14 @@ test.each(['agent', 'owner'] as const)('suspending the %s wakes peers, invalidat
     expect((await call('/channels')).ok).toBe(false);
     let state;
     for (let i = 0; i < 140; i++) {
-      state = (await f.board.spaces!.schedules(owner, space.name, lane, undefined, true)).find(
+      state = (await f.board.spaces!.schedules({ reader: owner, name: space.name, path: lane, re: undefined, all: true })).find(
         (s) => s.id === schedule.id
       );
       if (state?.state !== 'pending') break;
       await Bun.sleep(50);
     }
     expect(state?.canceled?.reason).toBe('revoked');
-    expect((await f.board.spaces!.history(owner, space.name, lane)).items).toHaveLength(0);
+    expect((await f.board.spaces!.history({ reader: owner, name: space.name, path: lane })).items).toHaveLength(0);
     await setSuspension(false);
     await expect(f.run('dm', 'send', pair.id, v.version, 'stale', '--credential-file', peerKey)).rejects.toThrow();
     bytes.resolve(Buffer.from('must not publish'));
@@ -151,17 +152,17 @@ test('private lists page by enrollment, autocomplete enforces ownership, and a s
   const { autocompleteAgentAccess, interactAgentAccess } = await import('../src/discord-agent-access.js');
   const f = fixture(undefined, options);
   const phone = (member: string) =>
-    chatDevice(
-      async (i) => {
+    chatDevice({
+      invoke: async (i) => {
         if (i.isButton() || i.isChatInputCommand()) await interactAgentAccess(i, f.board);
       },
-      config.guildId,
+      guild: config.guildId,
       forum,
-      forum,
-      member
-    );
+      channel: forum,
+      owner: member,
+    });
   const picks = async (member: string, text: string) => {
-    let choices: { name: string; value: string }[] = [];
+    let choices: Array<{ name: string; value: string }> = [];
     await autocompleteAgentAccess(
       {
         user: { id: member },
@@ -171,19 +172,19 @@ test('private lists page by enrollment, autocomplete enforces ownership, and a s
         respond: async (v: typeof choices) => {
           choices = v;
         }
-      } as any,
+      } as unknown as AutocompleteInteraction,
       f.board,
       config.guildId
     );
     return choices;
   };
   try {
-    const key = join(f.dir, 'first'),
-      { agent } = await f.run('pair', alice, 'planner', '--credential-file', key);
-    const siblingKey = join(f.dir, 'sibling'),
-      sibling = await f.run('pair', alice, 'planner', '--credential-file', siblingKey);
+    const key = join(f.dir, 'first');
+      const { agent } = await f.run('pair', alice, 'planner', '--credential-file', key);
+    const siblingKey = join(f.dir, 'sibling');
+      const sibling = await f.run('pair', alice, 'planner', '--credential-file', siblingKey);
     for (let i = 0; i < 9; i++)
-      await f.run('pair', alice, 'planner-' + i, '--credential-file', join(f.dir, 'key-' + i));
+      {await f.run('pair', alice, 'planner-' + i, '--credential-file', join(f.dir, 'key-' + i));}
     const other = await f.run('pair', bob, 'guest-agent', '--credential-file', join(f.dir, 'bob'));
     const first = await phone(alice)({ command: 'agent-access' });
     expect(first.content).toContain(agent);
@@ -194,8 +195,8 @@ test('private lists page by enrollment, autocomplete enforces ownership, and a s
     expect(await picks(bob, 'planner')).toEqual([]);
     expect(await picks(operator, 'planner')).toHaveLength(11);
     const revoke = await f.board.agentAccess.preview(alice, agent, 'revoke-key');
-    const newFile = join(f.dir, 'replacement'),
-      rotation = await f.run('prepare-rotation', agent, '--credential-file', newFile);
+    const newFile = join(f.dir, 'replacement');
+      const rotation = await f.run('prepare-rotation', agent, '--credential-file', newFile);
     f.board.decisions.rotation(alice, rotation.request, true);
     await expect(f.board.agentAccess.confirm(alice, revoke.panel, 'obsolete-revoke')).rejects.toThrow('changed');
     await expect(f.board.agentAccess.preview(operator, agent, 'suspend', 'x'.repeat(501))).rejects.toThrow('500');
@@ -213,12 +214,12 @@ test('private lists page by enrollment, autocomplete enforces ownership, and a s
     f.access(async () => true);
     const reset = await f.board.agentAccess.preview(operator, agent, 'reinstate');
     await f.board.agentAccess.confirm(operator, reset.panel, 'lift');
-    const fresh = join(f.dir, 'post-restart'),
-      r = await f.run('prepare-rotation', agent, '--credential-file', fresh);
+    const fresh = join(f.dir, 'post-restart');
+      const r = await f.run('prepare-rotation', agent, '--credential-file', fresh);
     // The gateway reads this persisted marker to choose which controls survive a writer transfer.
     f.store.setMeta('board-source-handoff:' + forum, JSON.stringify({ state: 'native' }));
     const adapter = new DiscordAdapter({ ...config, ...options }, f.store, f.board);
-    const gateway = chatDevice((input) => (adapter as any).interact(input), config.guildId, forum, forum, alice);
+    const gateway = chatDevice({ invoke: (input) => adapter['interact'](input), guild: config.guildId, forum, channel: forum, owner: alice });
     const visibility = await gateway({ command: 'agent-access', agent });
     expect(visibility.content).toContain(agent);
     const rotate = await gateway({ command: 'rotate', strings: { request: r.request } });

@@ -1,10 +1,10 @@
 import type { Bridge } from './bridge.js';
-import { readThread, readTurns, RpcError } from './codex.js';
+import { codexInput, codexMeter, readThread, readTurns, RpcError } from './codex.js';
 import { availableModels, type WorkerModel } from './models.js';
-import { codexMeter, type WorkerMeter } from './run-budgets.js';
+import type { WorkerMeter } from './run-budgets.js';
 import { findWorker, openWorkerSession, workerProfile, type WorkerSpec } from './swarm-provider.js';
 import type { SteerStatus } from './store.js';
-import type { Binding, Connection, CodexEvents, Page, Thread, Turn } from './types.js';
+import type { Binding, Connection, CodexEvents, Page, Thread, Turn, WorkerSteer } from './types.js';
 
 /** A worker turn request in provider-neutral form. */
 export interface WorkerTurnRequest {
@@ -26,7 +26,7 @@ interface WorkerListener {
  * - `epoch` changes whenever earlier connection state can no longer be trusted, such as a reconnect.
  * - Events use the swarm's packet shapes: `turn/started`, `turn/completed`, `thread/status/changed`
  *   and `item/completed` with `params.threadId`, plus `ready` after a reconnect.
- * - `open` must confirm the worker's identity and permissions, or throw `WorkerSettingsMismatch`.
+ * - `open` confirms the worker's identity and permissions, or throws `WorkerSettingsMismatch`.
  * - `rejected(error)` is true when the provider definitively refused a request, as opposed to an
  *   error that leaves the outcome uncertain.
  */
@@ -40,7 +40,7 @@ export interface WorkerLauncher extends Connection {
   find(spec: WorkerSpec): Promise<Thread | undefined>;
   read(spec: WorkerSpec, threadId: string): Promise<Thread>;
   /** Newest turns first, with full items. */
-  turns(threadId: string, cursor: string | null): Promise<Page<Turn>>;
+  turns(threadId: string, cursor: string | null, beforeFirstInput?: boolean): Promise<Page<Turn>>;
   start(thread: Thread, request: WorkerTurnRequest): Promise<Turn>;
   interrupt(threadId: string, turnId: string): Promise<void>;
   bindSession(thread: Thread, epoch: string): Promise<Binding>;
@@ -49,8 +49,8 @@ export interface WorkerLauncher extends Connection {
   owns(threadId: string): boolean;
   /** Deny and expire the open approvals of a worker turn the swarm stopped. */
   expireStopped(threadId: string): void;
-  /** Add an instruction to a running worker turn. `id` identifies the steer across retries. */
-  steer(binding: Binding, turnId: string, text: string, actor: string, name: string, id: string): Promise<SteerStatus>;
+  /** Add an instruction to a running worker turn. */
+  steer(binding: Binding, steer: WorkerSteer): Promise<SteerStatus>;
   /** The models a run may choose for this provider's workers. */
   models(): Promise<WorkerModelOption[]>;
   /** Usage readings for run budgets. */
@@ -71,25 +71,25 @@ export function codexWorkers(bridge: Pick<Bridge, 'codex' | 'codexSessions'>): W
     open: (spec, threadId, selection) => openWorkerSession(codex, spec, threadId, selection),
     find: spec => findWorker(codex, spec),
     read: (_spec, threadId) => readThread(codex, threadId),
-    turns: (threadId, cursor) => readTurns(codex, threadId, { cursor, limit: 50, itemsView: 'full', sortDirection: 'desc' }),
+    turns: (threadId, cursor, beforeFirstInput) => readTurns(codex, threadId, { cursor, limit: 50, itemsView: 'full', sortDirection: 'desc' }, beforeFirstInput),
     start: async (thread, r) => (await codex.request<{ turn: Turn }>('turn/start', {
       threadId: thread.id,
       clientUserMessageId: r.clientId,
-      ...(r.selection ?? {}),
+      ...r.selection,
       cwd: r.spec.cwd,
       runtimeWorkspaceRoots: [r.spec.cwd],
       permissions: workerProfile(r.spec),
       approvalPolicy: r.spec.readOnly ? 'never' : 'on-request',
       approvalsReviewer: 'user',
       outputSchema: r.outputSchema,
-      input: [{ type: 'text', text: r.text, text_elements: [] }]
+      input: codexInput(r.text)
     })).turn,
     interrupt: async (threadId, turnId) => { await codex.request('turn/interrupt', { threadId, turnId }); },
     bindSession: (thread, epoch) => bridge.codexSessions.bindWorkerSession(thread, epoch),
     rejected: error => error instanceof RpcError,
     owns: threadId => !threadId.includes('/'),
     expireStopped: threadId => bridge.codexSessions.expireStoppedWorkerApprovals(threadId),
-    steer: (binding, turnId, text, actor, name, id) => bridge.codexSessions.sendRecordedSteer(binding, turnId, text, actor, name, id),
+    steer: (binding, steer) => bridge.codexSessions.sendRecordedSteer(binding, steer),
     models: async () => (await availableModels(codex)).map(m => ({ model: m.model, name: m.displayName || m.model,
       efforts: m.supportedReasoningEfforts.map(e => e.reasoningEffort) })),
     meter: codexMeter(codex),

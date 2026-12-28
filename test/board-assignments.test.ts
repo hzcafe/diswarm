@@ -5,34 +5,44 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store } from '../src/store.js';
 import { BoardService } from '../src/board-service.js';
+import type { Interaction } from 'discord.js';
 import { DiscordAdapter } from '../src/discord.js';
 import type { Config } from '../src/config.js';
 import type { DecisionAccess } from '../src/board-decisions.js';
 import { runBoardWorker } from '../src/board-worker.js';
 
-const alice = '111111111111111111', bob = '222222222222222222';
-const config = {guildId:'guild',boardForumId:'forum',allowedUserIds:[alice,bob]} as Config;
+const alice = '111111111111111111'; const bob = '222222222222222222';
+const configFields: Partial<Config> = {guildId:'guild',boardForumId:'forum',allowedUserIds:[alice,bob]};
+const config = configFields as Config;
+type Option = { value: string };
+type Control = { label?: string; custom_id: string; options?: Option[] };
+type Row = { toJSON(): { components: Control[] } };
+type Reply = { content?: string; custom_id?: string; components: Row[] };
+type Form = { content?: string; custom_id: string; components: Array<{ components: Array<{ required?: boolean }> }> };
+const firstControl = (reply: Reply) => reply.components[0]!.toJSON().components[0]!;
+const buttonId = (message: Reply, name: string) => message.components[0]!.toJSON().components.find((x) => x.label === name)!.custom_id;
+const allowAll: DecisionAccess = async () => true;
 function fixture() {
-  const dir = mkdtempSync(join(tmpdir(),'board-assign-')), db = join(dir,'board.sqlite');
-  let store = new Store(db), access: DecisionAccess = async () => true;
+  const dir = mkdtempSync(join(tmpdir(),'board-assign-')); const db = join(dir,'board.sqlite');
+  let store = new Store(db); let access: DecisionAccess = allowAll;
   const start = () => {
-    const board = new BoardService(store,'forum',()=>{},{projectRoots:[dir]},(...args)=>access(...args));
+    const board = new BoardService({ store,forum: 'forum',flush: ()=>{},config: {projectRoots:[dir]},discordAccess: (...args)=>access(...args) });
     board.listen(dir); return board;
   };
   let board = start();
   const run = boardCommands(dir);
   let seq = 100;
   const mobile = async (kind:'open'|'pick'|'page', post:string, opt:{ user?:string; control?:string; choice?:string; request?:string }={}) => {
-    let reply:any;
+    let reply: Reply | undefined;
     const member = opt.user ?? alice;
-    const interaction:any = {commandName:'diswarm',guildId:'guild',channelId:post,channel:{id:post,parentId:'forum',guildId:'guild',isThread:()=>true},
+    const interaction = {deferred: undefined as boolean | undefined, commandName:'diswarm',guildId:'guild',channelId:post,channel:{id:post,parentId:'forum',guildId:'guild',isThread:()=>true},
       id:opt.request??String(++seq),user:{id:member},isChatInputCommand:()=>kind==='open',isButton:()=>kind==='page',isStringSelectMenu:()=>kind==='pick',isModalSubmit:()=>false,
       customId:opt.control,values:[opt.choice],options:{getSubcommandGroup:()=>'task',getSubcommand:()=>'assign'},
       deferUpdate:async()=>{interaction.deferred=true;},deferReply:async()=>{interaction.deferred=true;},
-      followUp:async(v:any)=>{reply=v;},editReply:async(v:any)=>{reply=v;},reply:async(v:any)=>{reply=v;}};
+      followUp:async(v:Reply)=>{reply=v;},editReply:async(v:Reply)=>{reply=v;},reply:async(v:Reply)=>{reply=v;}};
     const adapter = new DiscordAdapter(config,store,board);
-    await (adapter as any).interact(interaction);
-    return reply;
+    await adapter['interact'](interaction as unknown as Interaction);
+    return reply!;
   };
   return {dir,run,mobile,get board(){return board;},get store(){return store;},
     access(fn: DecisionAccess) {access=fn;},
@@ -46,9 +56,9 @@ function fixture() {
     async close() { await board.close(); store.close(); rmSync(dir,{recursive:true,force:true}); }
   };
 }
-const control = (reply:any) => reply.components[0].toJSON().components[0].custom_id;
+const control = (reply: Reply) => firstControl(reply).custom_id;
 test('assigned profiles take priority over older trusted work, reassignment preserves a lease and wakes the next eligible worker',async()=>{
-  const f=fixture(), run=(profile:string,...args:string[])=>f.run(...args,'--profile',profile);
+  const f=fixture(); const run=(profile:string,...args:string[])=>f.run(...args,'--profile',profile);
   try {
     const pool=await run('lead','create','Older shared work');
     const pending=await run('lead','create','Reserved','--for','reviewer');
@@ -82,13 +92,13 @@ test('assigned profiles take priority over older trusted work, reassignment pres
 test('a Discord assignment is independent of an Inbox grant, binds the exact owner and agent, and survives restart and credential rotation',async()=>{
   const f=fixture();
   try {
-    const a=await f.enroll('reviewer'), sibling=await f.enroll('reviewer'), foreign=await f.enroll('reviewer',bob);
-    const task=f.adopt('1010'), hidden=f.adopt('1011');
+    const a=await f.enroll('reviewer'); const sibling=await f.enroll('reviewer'); const foreign=await f.enroll('reviewer',bob);
+    const task=f.adopt('1010'); const hidden=f.adopt('1011');
     await f.board.decisions.link(alice,a.agent,'1010','link');
     await expect(a.run('show',task.id)).rejects.toThrow('unavailable');
     const menu=await f.mobile('open','1010');
-    const opts=menu.components[0].toJSON().components[0].options;
-    expect(opts.map((o:any)=>o.value)).toEqual(['pool','discord:'+alice,a.actor,sibling.actor]);
+    const opts=firstControl(menu).options!;
+    expect(opts.map((o)=>o.value)).toEqual(['pool','discord:'+alice,a.actor,sibling.actor]);
     expect((await f.mobile('pick','1010',{control:control(menu),choice:foreign.actor})).content).toContain('belonging');
     expect((await f.mobile('pick','1010',{control:control(menu),choice:a.actor,user:bob})).content).toContain('creator');
     expect((await f.mobile('pick','1010',{control:control(menu),choice:a.actor})).content).toContain(a.actor);
@@ -102,7 +112,7 @@ test('a Discord assignment is independent of an Inbox grant, binds the exact own
     const {epoch}=leases[0];
     await f.restart();
     expect(await a.run('claim','--ready','--request-id','receipt')).toEqual(leases[0]);
-    const replacement=join(f.dir,'new.key'), rotation=await f.run('prepare-rotation',a.agent,'--credential-file',replacement);
+    const replacement=join(f.dir,'new.key'); const rotation=await f.run('prepare-rotation',a.agent,'--credential-file',replacement);
     const agent = credentialCommands(f.run, replacement);
     const after=f.board.tasks.lastSequence();
     const listening=a.run('wait',String(after),task.id).then(()=>false,e=>String(e).includes('unavailable'));
@@ -131,14 +141,14 @@ test('a Discord assignment is independent of an Inbox grant, binds the exact own
 test('assigned workers recheck the original post and queued operations when membership, binding or the key changes',async()=>{
   const f=fixture();
   try {
-    const a=await f.enroll('reader'), first=f.adopt('2000'), second=f.adopt('2001');
+    const a=await f.enroll('reader'); const first=f.adopt('2000'); const second=f.adopt('2001');
     for(const t of [first,second]) f.board.act(t.owner,'assign-'+t.id,{action:'assign',id:t.id,assignee:a.actor});
     f.access(async(_owner,post)=>post==='2001');
     const picked=await a.run('claim','--ready');
     expect(picked.id).toBe(second.id);
     f.access(async()=>false);
     await expect(a.run('complete',second.id,String(picked.epoch))).rejects.toThrow('unavailable');
-    const checking=Promise.withResolvers<void>(), resume=Promise.withResolvers<void>();
+    const checking=Promise.withResolvers<void>(); const resume=Promise.withResolvers<void>();
     f.access(async()=>{checking.resolve();await resume.promise;return true;});
     const old=a.run('renew',second.id,String(picked.epoch)).then(()=>false,e=>String(e).includes('unavailable'));
     await checking.promise;
@@ -152,9 +162,9 @@ test('assigned workers recheck the original post and queued operations when memb
   } finally {await f.close();}
 });
 test('a reply tip loaded during reassignment stays private', async () => {
-  const f = fixture(), loaded = Promise.withResolvers<void>(), resume = Promise.withResolvers<void>();
+  const f = fixture(); const loaded = Promise.withResolvers<void>(); const resume = Promise.withResolvers<void>();
   try {
-    const worker = await f.enroll('reviewer'), task = f.adopt('2050');
+    const worker = await f.enroll('reviewer'); const task = f.adopt('2050');
     f.board.act(task.owner, 'assign-worker', { action: 'assign', id: task.id, assignee: worker.actor });
     const read = f.board.readReplyTip.bind(f.board);
     spyOn(f.board, 'readReplyTip').mockImplementation(async id => {
@@ -184,7 +194,7 @@ test('the Board socket validates option types and command scope before a mutatio
       [['post', 'task', 'body'], { after: '1' }, 'Use a positive --after entry with board post.'],
       [['claim-ready'], { waitSeconds: 2147484 }, 'Use a positive --wait-seconds'],
       [['dm', 'list'], { waitSeconds: 1 }, 'Use a positive --wait-seconds']
-    ] satisfies [string[], Record<string, unknown>, string][]) {
+    ] satisfies Array<[string[], Record<string, unknown>, string]>) {
       const response = await call(args, options);
       expect(response.status).toBe(400);
       expect((await response.json()).error).toContain(message);
@@ -217,7 +227,7 @@ test('a malformed worker credential cannot claim work from the local profile', a
 test('local and assigned commands reject trailing arguments before writing discussion entries', async () => {
   const f = fixture();
   try {
-    const worker = await f.enroll('writer'), task = f.adopt('2051');
+    const worker = await f.enroll('writer'); const task = f.adopt('2051');
     f.board.act(task.owner, 'assign-worker', { action: 'assign', id: task.id, assignee: worker.actor });
     const initial = await f.run('history', task.id);
     for (const args of [['post', task.id, 'body', 'extra'], ['react', task.id, '👍', 'extra']]) {
@@ -253,22 +263,22 @@ test('workers create and claim atomically, import assigned plans and stop bounde
   } finally {await f.close();}
 });
 test('two phones cannot lift each other’s holds with stale controls and completion records the claimant’s result',async()=>{
-  const f=fixture(), adapter=new DiscordAdapter(config,f.store,f.board);
+  const f=fixture(); const adapter=new DiscordAdapter(config,f.store,f.board);
   let seq=200;
   const thread={id:'1000',parentId:'forum',guildId:'guild',isThread:()=>true};
+  const task=f.adopt(thread.id);
   const click=async (customId:string,user=alice,fields?:Record<string,string>)=>{
-    let response:any;
-    await (adapter as any).interact({id:String(++seq),customId,guildId:'guild',channelId:thread.id,channel:thread,user:{id:user},
+    let response: Form | undefined;
+    await adapter['interact']({id:String(++seq),customId,guildId:'guild',channelId:thread.id,channel:thread,user:{id:user},
       isChatInputCommand:()=>false,isButton:()=>fields===undefined,isModalSubmit:()=>fields!==undefined,isFromMessage:()=>true,
-      deferUpdate:async()=>{},showModal:async(v:any)=>{response=v.toJSON();},reply:async(v:any)=>{response=v;},followUp:async(v:any)=>{response=v;},
-      fields:{getTextInputValue:(id:string)=>fields![id]??''}});
-    return response;
+      deferUpdate:async()=>{},showModal:async(v:{toJSON():Form})=>{response=v.toJSON();},reply:async(v:Form)=>{response=v;},followUp:async(v:Form)=>{response=v;},
+      fields:{getTextInputValue:(id:string)=>fields![id]??''}} as unknown as Interaction);
+    return response!;
   };
   const button=(label:string)=>{
     const card=JSON.parse(f.store.outgoing().find(row=>JSON.parse(row.payload).boardTask?.id===task.id)!.payload);
-    return card.buttons.find((b:any)=>b.label===label).id;
+    return card.buttons.find((b:{label:string;id:string})=>b.label===label).id;
   };
-  const task=f.adopt(thread.id);
   try {
     const gate=await f.run('create','Dependency');
     f.board.act(task.owner,'needs',{action:'needs',id:task.id,needs:[gate.id]});
@@ -288,7 +298,7 @@ test('two phones cannot lift each other’s holds with stale controls and comple
     expect(f.board.tasks.get(task.id).state).toBe('ready');
     await click(button('Claim'),bob);
     const result=await click(button('Complete'),bob);
-    expect(result.components[0].components[0].required).toBe(false);
+    expect(result.components[0]!.components[0]!.required).toBe(false);
     expect((await click(result.custom_id,alice,{reason:'unverified'})).content).toContain('no longer yours');
     await click(result.custom_id,bob,{reason:'Accepted the turquoise version'});
     expect(f.board.tasks.get(task.id)).toMatchObject({state:'completed',result:'Accepted the turquoise version',holder:'discord:'+bob});
@@ -300,7 +310,7 @@ test('two phones cannot lift each other’s holds with stale controls and comple
 test('waiting credentialed agents wake on assignment, and queued posts retain their author and original audience',async()=>{
   const f=fixture();
   try {
-    const worker=await f.enroll('review'), task=f.adopt('811');
+    const worker=await f.enroll('review'); const task=f.adopt('811');
     const waiting=worker.run('claim','--ready','--wait-seconds','3');
     await Bun.sleep(25);
     const picker=await f.mobile('open','811');
@@ -330,8 +340,8 @@ test('lease expiry returns a reserved task only to the current assignee',async()
   const {TaskBoard}=await import('../src/board.js');
   const store=new Store(':memory:');
   let now=100;
-  const board=new TaskBoard(store,'forum',()=>{},()=>now);
-  const owner='local:42+owner', first='local:42+one', next='local:42+two';
+  const board=new TaskBoard(store, 'forum', ()=>{}, { now: ()=>now });
+  const owner='local:42+owner'; const first='local:42+one'; const next='local:42+two';
   const key='a'.repeat(43);
   try {
     const created=board.execute(owner,'create',{action:'create',text:'Assigned work',needs:[],assignee:'one'});
@@ -340,8 +350,8 @@ test('lease expiry returns a reserved task only to the current assignee',async()
     now=old.until!;
     expect(()=>board.execute(first,'late',{action:'complete',id:created.id,epoch:old.epoch,token:key})).toThrow('no longer yours');
     expect(board.get(created.id)).toMatchObject({state:'ready',assignee:next});
-    expect(board.claimReady(first,'late-next',[owner],()=>key)).toBeUndefined();
-    expect(board.claimReady(next,'new',[],()=>key)).toMatchObject({id:created.id,epoch:2,holder:next});
+    expect(board.claimReady({ actor: first, request: 'late-next' }, { owners: [owner], credential: ()=>key })).toBeUndefined();
+    expect(board.claimReady({ actor: next, request: 'new' }, { owners: [], credential: ()=>key })).toMatchObject({id:created.id,epoch:2,holder:next});
   } finally {store.close();}
 });
 
@@ -356,8 +366,8 @@ test('socket label edits, plan filters and ready claims survive replay and a reb
     const plan=await run('lead','plan','release','--file',file);
     expect((await run('lead','show',plan.tasks[0].id)).labels).toEqual({role:'review',lane:'ship'});
     const opts=['--label','role=review','--label','lane=media','--label','lane=ship','--label','board.task=ready'];
-    expect((await run('lead','list',...opts,'--by',ready.owner,'--state','ready')).map((t:any)=>t.id)).toEqual([ready.id,plan.tasks[0].id]);
-    expect((await run('lead','list','--for','pool','--label','lane=media')).map((t:any)=>t.id)).toEqual([ready.id]);
+    expect((await run('lead','list',...opts,'--by',ready.owner,'--state','ready')).map((t:{id:string})=>t.id)).toEqual([ready.id,plan.tasks[0].id]);
+    expect((await run('lead','list','--for','pool','--label','lane=media')).map((t:{id:string})=>t.id)).toEqual([ready.id]);
     const held=await run('worker','claim','--ready','--from',ready.owner,...opts,'--request-id','next');
     expect(held.id).toBe(plan.tasks[0].id);
     const reply=await run('worker','post',ready.id,'Evidence attached');
@@ -370,7 +380,7 @@ test('socket label edits, plan filters and ready claims survive replay and a reb
     expect(f.board.tasks.lastSequence()).toBe(observed);
     await expect(run('lead','label',ready.id,'lane=other','role=changed','--if-unset','lane')).rejects.toThrow('changed');
     for (const invalid of ['board.task=completed','constructor=x','forged=a\nb'])
-      await expect(run('lead','label',ready.id,invalid)).rejects.toThrow();
+      {await expect(run('lead','label',ready.id,invalid)).rejects.toThrow();}
     await f.restart();
     expect(await run('lead','labels',ready.id)).toEqual({role:'review',lane:'media','board.task':'ready'});
     expect(await run('worker','labels',ready.id,'--entry',String(reply.seq))).toEqual({result:'pass'});
@@ -385,13 +395,13 @@ test('socket label edits, plan filters and ready claims survive replay and a reb
 });
 
 test('private Discord queue binds the candidate, owner and origin across restart, simultaneous clicks and revocation',async()=>{
-  const f=fixture(),actor='discord:'+alice;
+  const f=fixture(); const actor='discord:'+alice;
   const open=(member=alice)=>f.board.browser.page(member,'1110',{ready:true,owners:[actor],filter:{labels:{lane:['qa']}},after:0,rank:0});
   const make=(post:string)=>f.board.act(actor,post,{action:'create',text:'Check '+post,needs:[],channel:post,recordAfter:post,labels:{lane:'qa'}});
   try {
-    const hidden=make('1109'), task=make('1110'), later=make('1111');
+    const hidden=make('1109'); const task=make('1110'); const later=make('1111');
     f.access(async(_user,post)=>post!==hidden.channel);
-    const first=await open(), rival=await open(bob);
+    const first=await open(); const rival=await open(bob);
     expect(first.tasks.map(t=>t.id)).toEqual([task.id,later.id]);
     await f.restart();
     await expect(f.board.browser.take(bob,'1110',first.token)).rejects.toThrow('unavailable');
@@ -413,17 +423,17 @@ test('private Discord queue binds the candidate, owner and origin across restart
 });
 
 test('message labels follow source edits and refuse deleted messages, stale forms and detached plan origins',async()=>{
-  const f=fixture(),actor='discord:'+alice;
+  const f=fixture(); const actor='discord:'+alice;
   try {
-    const task=f.adopt('1200'), channel=task.channel!;
+    const task=f.adopt('1200'); const channel=task.channel!;
     const input={channel,message:'5000'};
-    const reply=f.board.post('discord:'+bob,'one',input,task.id,{text:'choose one',source:input});
-    const edited=f.board.post('discord:'+bob,'two',{...input,editedAt:1},task.id,{text:'choose two',source:{...input,editedAt:1}});
-    const edit1=await f.board.browser.editor(bob,channel,edited.seq), edit2=await f.board.browser.editor(bob,channel,reply.seq);
-    await f.board.browser.edit(bob,channel,edit1.token,'set','item','one');
-    await expect(f.board.browser.edit(bob,channel,edit2.token,'stale','item','two')).rejects.toThrow('changed');
-    await f.board.browser.edit(bob,channel,edit2.token,'different','format','image');
-    await expect(f.board.browser.edit(bob,channel,edit2.token,'reserved','board.task','completed')).rejects.toThrow('reserved');
+    const reply=f.board.post({ actor: 'discord:'+bob,request: 'one',input,id: task.id,entry: {text:'choose one',source:input} });
+    const edited=f.board.post({ actor: 'discord:'+bob,request: 'two',input: {...input,editedAt:1},id: task.id,entry: {text:'choose two',source:{...input,editedAt:1}} });
+    const edit1=await f.board.browser.editor(bob,channel,edited.seq); const edit2=await f.board.browser.editor(bob,channel,reply.seq);
+    await f.board.browser.edit(bob,channel,edit1.token,{request:'set',key:'item',value:'one'});
+    await expect(f.board.browser.edit(bob,channel,edit2.token,{request:'stale',key:'item',value:'two'})).rejects.toThrow('changed');
+    await f.board.browser.edit(bob,channel,edit2.token,{request:'different',key:'format',value:'image'});
+    await expect(f.board.browser.edit(bob,channel,edit2.token,{request:'reserved',key:'board.task',value:'completed'})).rejects.toThrow('reserved');
     const origin={task:task.id,channel,recordAfter:task.recordAfter!};
     const doc=[{text:'Private plan child',labels:{role:'review'}}];
     const preview=f.board.plans.preview(actor,'plan',origin,doc);
@@ -436,7 +446,7 @@ test('message labels follow source edits and refuse deleted messages, stale form
     await f.restart();
     expect(await f.run('labels',task.id,'--entry',String(edited.seq))).toEqual({format:'image',item:'one'});
     f.board.tasks.removeMessage(channel,input.message);
-    await expect(f.board.browser.edit(bob,channel,edit1.token,'later','item','reopen')).rejects.toThrow('removed');
+    await expect(f.board.browser.edit(bob,channel,edit1.token,{request:'later',key:'item',value:'reopen'})).rejects.toThrow('removed');
     f.access(async(_member,post)=>post!==channel);
     await expect(f.board.browser.take(alice,'1201',visible.token)).rejects.toThrow('no longer');
     expect((await f.board.browser.page(alice,'1201',query)).tasks).toEqual([]);
@@ -448,13 +458,15 @@ test('message labels follow source edits and refuse deleted messages, stale form
 });
 
 test('filtered ready pages keep assigned priority and FIFO across private posts and both cursor ranks',async()=>{
-  const f=fixture(), actor='discord:'+alice;
+  const f=fixture(); const actor='discord:'+alice;
   try {
     f.access(async(_user,channel)=>channel!=='hidden');
     const make=(text:string,assignee?:string,channel?:string)=>f.board.act(actor,text,{action:'create',text,needs:[],channel,recordAfter:channel ? '100' : undefined,assignee,labels:{role:'review'}});
     const pool=Array.from({length:13},(_,i)=>make('shared '+i));
-    make('only visible to others',undefined,'hidden');
-    const mine=Array.from({length:12},(_,i)=>make('assigned '+i,'me'));
+    const hidden=make('only visible to others',undefined,'hidden');
+    const mine=Array.from({length:101},(_,i)=>make('assigned '+i,'me'));
+    const scan = f.board.tasks.scan({}, 0, { actor, owners: [actor], rank: 0 });
+    expect(Array.from(scan, task => task.id)).toEqual([...mine, ...pool, hidden].map(task => task.id));
     const first=await f.board.browser.page(alice,'forum',{ready:true,filter:{labels:{role:['review']}},owners:[actor],rank:0,after:0});
     const tasks=[...first.tasks]; let token=first.token;
     for (;;) {
@@ -466,7 +478,7 @@ test('filtered ready pages keep assigned priority and FIFO across private posts 
     expect(tasks.map(t=>t.id)).toEqual([...mine,...pool].map(t=>t.id));
     expect(f.board.tasks.list(0,100,{post:'hidden'}).map(t=>t.text)).toEqual(['only visible to others']);
     const [pending]=first.tasks;
-    f.board.transaction(()=>f.board.tasks.label(actor,'relabel',pending!.id,undefined,{role:'other'},{}));
+    f.board.transaction(()=>f.board.tasks.label({ actor, request: 'relabel' }, pending!.id, { changes: {role:'other'}, expected: {} }));
     await expect(f.board.browser.take(alice,'forum',first.token)).rejects.toThrow('no longer');
     expect(f.board.tasks.get(mine[1]!.id).state).toBe('ready');
   } finally {await f.close();}
@@ -492,34 +504,33 @@ test('the mobile claim receipt renews, releases and finishes unlinked tasks usin
   const checks:string[]=[];
   const owner='local:'+process.getuid!()+'+operator';
   const interact=async(command:string,customId?:string,modal=false)=>{
-    let response:any;
-    const input:any={guildId:'guild',channelId:'forum',channel:{id:'forum',isThread:()=>false},commandName:'diswarm',
+    let response: Reply | undefined;
+    const input={deferred: undefined as boolean | undefined, guildId:'guild',channelId:'forum',channel:{id:'forum',isThread:()=>false},commandName:'diswarm',
       user:{id:alice},id:crypto.randomUUID(),isChatInputCommand:()=>!customId,isButton:()=>!!customId&&!modal,
       isModalSubmit:()=>modal,isFromMessage:()=>modal,customId,options:{getSubcommandGroup:()=>'task',getSubcommand:()=>command,
         getInteger:()=>null,getBoolean:()=>true,getString:(key:string)=>key==='from'?owner:null},
       fields:{getTextInputValue:()=> 'Checked the final image'},
-      showModal:async(v:any)=>{response=v.toJSON();},deferUpdate:async()=>{input.deferred=true;},
-      deferReply:async(v:any)=>{checks.push(String(v.flags));input.deferred=true;},
-      editReply:async(v:any)=>{response=v;},reply:async(v:any)=>{response=v;},followUp:async(v:any)=>{response=v;}};
-    await (new DiscordAdapter(config,f.store,f.board) as any).interact(input);
-    return response;
+      showModal:async(v:{toJSON():Reply})=>{response=v.toJSON();},deferUpdate:async()=>{input.deferred=true;},
+      deferReply:async(v:{flags?:number})=>{checks.push(String(v.flags));input.deferred=true;},
+      editReply:async(v:Reply)=>{response=v;},reply:async(v:Reply)=>{response=v;},followUp:async(v:Reply)=>{response=v;}};
+    await new DiscordAdapter(config,f.store,f.board)['interact'](input as unknown as Interaction);
+    return response!;
   };
-  const button=(message:any,name:string)=>message.components[0].toJSON().components.find((x:any)=>x.label===name).custom_id;
   try {
     const pending=await f.run('create','Examine media','--profile','operator');
     const open=await interact('list');
-    const first=await interact('list',button(open,'Take next'));
-    const oldComplete=await interact('list',button(first,'Complete'));
+    const first=await interact('list',buttonId(open,'Take next'));
+    const oldComplete=await interact('list',buttonId(first,'Complete'));
     await f.restart();
-    const renewed=await interact('list',button(first,'Renew'));
+    const renewed=await interact('list',buttonId(first,'Renew'));
     expect(renewed.content).toContain('epoch 1');
-    const released=await interact('list',button(first,'Release'));
+    const released=await interact('list',buttonId(first,'Release'));
     expect(released.content).toContain('ready');
-    const again=await interact('list',button(released,'Open ready queue'));
-    const second=await interact('list',button(again,'Take next'));
+    const again=await interact('list',buttonId(released,'Open ready queue'));
+    const second=await interact('list',buttonId(again,'Take next'));
     expect(second.content).toContain('epoch 2');
     expect((await interact('list',oldComplete.custom_id,true)).content).toContain('no longer');
-    const final=await interact('list',button(second,'Complete'));
+    const final=await interact('list',buttonId(second,'Complete'));
     expect((await interact('list',final.custom_id,true)).content).toContain('completed');
     expect(f.board.tasks.get(pending.id)).toMatchObject({state:'completed',epoch:2,result:'Checked the final image'});
     expect(checks).toEqual(['64']);

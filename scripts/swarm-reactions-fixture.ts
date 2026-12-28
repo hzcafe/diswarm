@@ -6,8 +6,10 @@ import { DiscordBoardReactions, discordReactionSnapshot } from '../src/discord-r
 import type { Store } from '../src/store.js';
 import type { Config } from '../src/config.js';
 
-export async function verifyForumReactions(board:BoardService,store:Store,config:Config,rest:REST,member:string,agent:string,
-  channel:string,task:string,entry:number,message:string) {
+export async function verifyForumReactions({board,store,config,rest,member,agent,channel,task,entry,message}:{
+  board:BoardService;store:Store;config:Config;rest:REST;member:string;agent:string;
+  channel:string;task:string;entry:number;message:string;
+}) {
   assert.equal(board.tasks.inThread(channel)?.id,task);
   const makeMirror=()=>new DiscordBoardReactions(store,board,config,discordReactionSnapshot(rest,new Set(config.allowedUserIds)));
   let mirror=makeMirror();

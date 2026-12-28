@@ -5,7 +5,7 @@ import { discordMediaURL, inboundLimits, MediaRetryError, prepareIncomingMedia }
 const cdn = 'https://cdn.discordapp.com/attachments/channel/id/photo.png';
 const imageBytes = () => sharp({ create: { width: 24, height: 12, channels: 3, background: '#cc3344' } }).png().toBuffer();
 const attachment = (overrides = {}) => ({ name: 'photo.png', url: cdn, size: 50, contentType: 'image/png', ...overrides });
-const files = (...items: ReturnType<typeof attachment>[]) => new Map(items.map((a, i) => [String(i), a]));
+const files = (...items: Array<ReturnType<typeof attachment>>) => new Map(items.map((a, i) => [String(i), a]));
 const respond = (body: BodyInit, init?: ResponseInit) => (async () => new Response(body, init));
 
 test('uploaded images become native image inputs with metadata removed and stable labels', async () => {

@@ -1,3 +1,4 @@
+import { matchesFields } from './validation.js';
 import type { BoardService } from './board-service.js';
 import type { RunSteerTarget } from './board-browser.js';
 import type { Store } from './store.js';
@@ -22,10 +23,13 @@ type Receipt = {
   role: string;
 };
 
+export interface SteerRequest { id: string; interaction: string; member: string; digest: string; target: RunSteerTarget }
+const missingReceipt = (): never => { throw new Error('This steer has no receipt.'); };
+
 export class RunSteerHistory {
   constructor(
-    private store: Store,
-    private board: BoardService
+    private readonly store: Store,
+    private readonly board: BoardService
   ) {
     store.db.exec(`CREATE TABLE IF NOT EXISTS board_run_steers(
       id TEXT PRIMARY KEY,forum TEXT NOT NULL,interaction TEXT NOT NULL,run TEXT NOT NULL,worker TEXT NOT NULL,actor TEXT NOT NULL,
@@ -38,27 +42,18 @@ export class RunSteerHistory {
     const row = this.store.db
       .query<Receipt, string[]>('SELECT * FROM board_run_steers WHERE forum=? AND id=?')
       .get(this.board.tasks.forum, id);
-    if (!row) return;
-    if (
-      row.run !== target.run ||
-      row.worker !== target.worker ||
-      row.thread !== target.thread ||
-      row.turn !== target.turn ||
-      row.actor !== member ||
-      row.digest !== digest
-    )
-      throw new Error('This form already submitted a different steer.');
+    if (!row) return undefined;
+    const { run, worker, thread, turn } = target;
+    if (!matchesFields(row, { run, worker, thread, turn, actor: member, digest }))
+      {throw new Error('This form already submitted a different steer.');}
     return row.outcome;
   }
-  // The run receipt and daemon correlation must either both commit or both roll back.
+  // One transaction writes the run receipt and the daemon correlation.
   reserve(
-    id: string,
-    interaction: string,
-    member: string,
-    digest: string,
-    target: RunSteerTarget,
+    request: SteerRequest,
     checkTarget: () => { binding: Binding; post: string; boundary: string }
   ) {
+    const { id, interaction, member, digest, target } = request;
     return this.store.db
       .transaction(() => {
         const prior = this.prior(id, target, member, digest);
@@ -68,7 +63,7 @@ export class RunSteerHistory {
             .query('SELECT 1 FROM board_run_steers WHERE forum=? AND interaction=?')
             .get(this.board.tasks.forum, interaction)
         )
-          throw new Error('This Discord interaction already submitted a different steer.');
+          {throw new Error('This Discord interaction already submitted a different steer.');}
         const { binding, post, boundary } = checkTarget();
         this.store.db
           .query(
@@ -92,7 +87,7 @@ export class RunSteerHistory {
             Date.now() + 5000
           );
         if (!this.store.beginSteer(id, binding, target.turn, { runSteer: true }))
-          throw new Error('This steer already has a daemon correlation.');
+          {throw new Error('This steer already has a daemon correlation.');}
         return { binding } as const;
       })
       .immediate();
@@ -111,7 +106,7 @@ export class RunSteerHistory {
             { outcome: SteerOutcome },
             string[]
           >('UPDATE board_run_steers SET nextAttempt=0 WHERE id=? RETURNING outcome')
-          .get(id)!.outcome;
+          .get(id)?.outcome ?? missingReceipt();
       })
       .immediate();
   }
@@ -121,7 +116,7 @@ export class RunSteerHistory {
         { due: number | null },
         string[]
       >('SELECT MIN(nextAttempt) AS due FROM board_run_steers WHERE forum=? AND outcome IS NOT published')
-      .get(this.board.tasks.forum)!.due;
+      .get(this.board.tasks.forum)?.due ?? null;
   }
   async publish(allowed: (member: string) => boolean, closed: () => boolean) {
     const rows = this.store.db
@@ -139,29 +134,29 @@ export class RunSteerHistory {
           !(await this.board.postAccess(row.actor, row.origin, 'write')) ||
           !(await this.board.postAccess(row.actor, row.post, 'write'))
         )
-          throw new Error('The steering receipt audience is unavailable.');
+          {throw new Error('The steering receipt audience is unavailable.');}
         if (
           closed() ||
           !allowed(row.actor) ||
           !this.board.boundTask(row.originTask, row.origin, row.originBoundary) ||
           !this.board.boundTask(row.task, row.post, row.boundary)
         )
-          throw new Error('The steering receipt post changed.');
+          {throw new Error('The steering receipt post changed.');}
         return work();
       };
       try {
         const text = 'Run ' + row.run + ' · ' + row.role + ' ' + row.worker + ' · Steer active turn · ' + row.outcome;
-        await this.board.postLocal('discord:' + row.actor, 'run-audit-' + row.id + '-' + row.outcome, row.task, text, {
+        await this.board.postLocal({ actor: 'discord:' + row.actor, request: 'run-audit-' + row.id + '-' + row.outcome, id: row.task, text, options: {
           withAccess: guard,
           audit: { member: row.actor, recordAfter: row.boundary }
-        });
+        } });
         this.store.db.query('UPDATE board_run_steers SET published=? WHERE id=?').run(row.outcome, row.id);
       } catch (error) {
         if (closed()) return;
         this.store.db
           .query('UPDATE board_run_steers SET nextAttempt=? WHERE id=? AND outcome=?')
           .run(Date.now() + 30000, row.id, row.outcome);
-        console.error('Run steering receipt', row.id, (error as Error).message);
+        console.error('Run steering receipt', row.id, error instanceof Error ? error.message : String(error));
       }
     }
   }

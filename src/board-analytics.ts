@@ -7,11 +7,16 @@ import type { BoardService } from './board-service.js';
 import type { AnalyticsQuery, AnalyticsRead, AnalyticsScope, ReaderJob, ReaderReply } from './board-analytics-reader.js';
 import type { Store } from './store.js';
 
+function recordedChannel(task: Task): string {
+  if (task.channel === null) throw new Error(`Task ${task.id} has no Discord post to analyze.`);
+  return task.channel;
+}
+
 export class BoardAnalytics {
   constructor(
-    private store: Store,
-    private board: BoardService,
-    private operators: readonly string[]
+    private readonly store: Store,
+    private readonly board: BoardService,
+    private readonly operators: readonly string[]
   ) {
     store.db.exec(
       'CREATE INDEX IF NOT EXISTS board_chat_analytics ON board_chat_messages(forum,owner,agent,at,position)'
@@ -22,11 +27,11 @@ export class BoardAnalytics {
     if (args[2] === 'space') {
       const [, member, , name, path, ...bounds] = args;
       if (!member || !name || !path || !this.board.spaces)
-        throw Error(
+        {throw new Error(
           'Use board analytics OPERATOR_ID space BOARD CHANNEL|* [FROM_UTC TO_UTC] on an enabled named Board.'
-        );
+        );}
       const { from, to } = analyticsCommandWindow(['analytics', member, ...bounds], 7);
-      return this.board.spaces.analytics(member, name, path === '*' ? undefined : path, from, to, signal);
+      return this.board.spaces.analytics({ member, name, path: path === '*' ? undefined : path, from, to, signal });
     }
     const { member, from, to } = analyticsCommandWindow(args, 7);
     return this.report(member, from, to, signal);
@@ -36,7 +41,7 @@ export class BoardAnalytics {
       forum: this.board.tasks.forum,
       partition: this.board.discussionPartition(),
       tasks: tasks.map(task => ({
-        id: task.id, channel: task.channel!, cursor: task.cursor, snapshot: this.board.snapshotDiscussion(task)
+        id: task.id, channel: recordedChannel(task), cursor: task.cursor, snapshot: this.board.snapshotDiscussion(task)
       }))
     };
   }
@@ -49,40 +54,40 @@ export class BoardAnalytics {
     return this.queue.run(scoped => this.board.browser.withRecordedTasks(member, tasks => read(tasks, scoped), scoped), signal);
   }
   async report(member: string, from: number, to: number, signal?: AbortSignal) {
-    if (!this.operators.includes(member)) throw Error('Board analytics require a configured operator.');
+    if (!this.operators.includes(member)) throw new Error('Board analytics require a configured operator.');
     checkAnalyticsWindow(from, to);
     return this.memberRead(member, signal, async (tasks, scoped) => {
       const scope = this.scope(tasks);
       const data = await this.readSnapshot({ ...scope, kind: 'report', member, from, to }, scoped);
-      if (!('report' in data)) throw Error('Unexpected analytics result.');
+      if (!('report' in data)) throw new Error('Unexpected analytics result.');
       return () => {
         const consent = this.store.db.query(
           'SELECT 1 FROM board_chats WHERE forum=? AND owner=? AND agent=? AND generation=? AND enabled=1'
         );
         if (data.chats.some(c => !consent.get(scope.forum, member, c.agent, c.generation)) || this.discussionChanged(scope))
-          throw Error('The recorded conversation changed during this report. Reopen analytics.');
+          {throw new Error('The recorded conversation changed during this report. Reopen analytics.');}
         return data.report;
       };
     });
   }
   private async participantRead(tasks: Task[], viewer: string, target: string, signal: AbortSignal) {
-    if (!profileActor(target)) throw Error('This participant profile is unavailable.');
+    if (!profileActor(target)) throw new Error('This participant profile is unavailable.');
     const scope = this.scope(tasks);
     const data = await this.readSnapshot({ ...scope, kind: 'profile', target }, signal);
-    if (!('target' in data) || data.target !== target) throw Error('Unexpected profile result.');
+    if (!('target' in data) || data.target !== target) throw new Error('Unexpected profile result.');
     const authors = new Set(data.authors);
     const label = await this.board.profiles.visibleName(viewer, target, authors);
     return () => {
       if (this.board.discussionPartition() !== scope.partition || this.board.writerHandoff()?.state === 'sealed' || this.discussionChanged(scope))
-        throw Error('The recorded conversation changed. Reopen the profile.');
+        {throw new Error('The recorded conversation changed. Reopen the profile.');}
       signal.throwIfAborted();
-      return this.board.profiles.view(viewer, target, authors, data.activity, label);
+      return this.board.profiles.view(viewer, target, { authors, activity: data.activity, label });
     };
   }
   profile(member: string, context: string, target: string, signal?: AbortSignal) {
     return this.memberRead(member, signal, async (tasks, scoped) => {
       const checkAccess = async () => {
-        if (!(await this.board.postAccess(member, context, 'read'))) throw Error('This participant profile is unavailable here.');
+        if (!(await this.board.postAccess(member, context, 'read'))) throw new Error('This participant profile is unavailable here.');
       };
       await checkAccess();
       const result = await this.participantRead(tasks, 'discord:' + member, target, scoped);
@@ -94,7 +99,7 @@ export class BoardAnalytics {
     return this.queue.run(async (scoped) => {
       const before = await this.board.assigned.withActivity(credential, id, (actor, scope) => ({ actor, scope }));
       const task = this.board.scopedTask(id);
-      if (!task.channel || !task.recordAfter) throw Error('This assignment has no recorded discussion.');
+      if (!task.channel || !task.recordAfter) throw new Error('This assignment has no recorded discussion.');
       const read = await this.participantRead(
         [task],
         before.actor,
@@ -108,7 +113,7 @@ export class BoardAnalytics {
           task.recordAfter !== scope.boundary ||
           !this.board.assigned.presenceBindingCurrent(actor.slice(6), id, before.scope)
         )
-          throw Error('The assignment changed. Reopen the profile.');
+          {throw new Error('The assignment changed. Reopen the profile.');}
         return read();
       });
     }, signal);
@@ -124,10 +129,10 @@ export class BoardAnalytics {
       this.active?.reject(error);
     };
     worker.on('error', stopped);
-    worker.on('exit', () => stopped(Error('The Board analytics reader stopped.')));
+    worker.on('exit', () => stopped(new Error('The Board analytics reader stopped.')));
     worker.on('message', (reply: ReaderReply) => {
       if (this.worker !== worker) return;
-      if ('error' in reply) this.active?.reject(Error(reply.error));
+      if ('error' in reply) this.active?.reject(new Error(reply.error));
       else this.active?.resolve(reply.data);
     });
     this.worker = worker;
@@ -136,8 +141,8 @@ export class BoardAnalytics {
   private async readSnapshot(query: AnalyticsQuery, signal: AbortSignal) {
     signal.throwIfAborted();
     this.board.checkOpen();
-    const db = this.store.db,
-      reader = this.reader();
+    const db = this.store.db;
+      const reader = this.reader();
     // Each job uses a fresh read-only snapshot. Only one response is pending per reader.
     const job: ReaderJob = {
       query,
@@ -153,7 +158,7 @@ export class BoardAnalytics {
     try {
       return await new Promise<AnalyticsRead>((resolve, reject) => {
         this.active = { resolve, reject };
-        reader.postMessage(job);
+        reader.postMessage(job, []);
       });
     } finally {
       signal.removeEventListener('abort', interrupt);

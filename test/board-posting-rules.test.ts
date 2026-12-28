@@ -2,20 +2,22 @@ import { credentialCommands } from '../scripts/board-cli-fixture.js';
 import { expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { fixture, alice, bob, config } from './board-navigation-fixture.js';
-import { openBoardConnection } from '../src/board-connect.js';
+import { connectBoard, openBoardConnection } from '../src/board-connect.js';
 import { verifyForumPostingRules } from '../scripts/swarm-posting-rules-fixture.js';
+
+const digest = (value: string) => new Bun.CryptoHasher('sha256').update(value).digest('hex');
 
 async function setup() {
   const options = { boardSpaces: true, boardOperatorUserIds: [alice] };
-  const f = fixture(undefined, options),
-    owner = { member: alice },
-    lane = 'team/review';
+  const f = fixture(undefined, options);
+    const owner = { member: alice };
+    const lane = 'team/review';
   const { name } = await f.board.spaces!.create(owner, 'Rules');
   const key = join(f.dir, 'agent.key');
   const { agent } = await f.run('pair', bob, 'reviewer', '--credential-file', key);
-  const connections: Awaited<ReturnType<typeof openBoardConnection>>[] = [];
+  const connections: Array<Awaited<ReturnType<typeof openBoardConnection>>> = [];
   async function connect(installation?: string) {
-    const conn = await openBoardConnection(f.dir, name, lane, key, installation);
+    const conn = await connectBoard(f.dir, { board: name, channel: lane, keyFile: key, integration: installation });
     connections.push(conn);
     return async (path: string, data?: unknown) => {
       const r = await fetch(conn.url + path, {
@@ -46,20 +48,20 @@ async function setup() {
 test('mobile rule preview, simulation, atomic confirmation, SDK posts, edits and label routing share the same policy', async () => {
   const x = await setup();
   try {
-    const receipt = await verifyForumPostingRules(
-      x.f.board,
-      x.config,
-      '81',
-      alice,
-      x.agent,
-      x.key,
-      x.name,
-      'fixture-task',
-      'sample-patch'
-    );
+    const receipt = await verifyForumPostingRules({
+      board: x.f.board,
+      config: x.config,
+      channel: '81',
+      owner: alice,
+      agent: x.agent,
+      keyFile: x.key,
+      name: x.name,
+      task: 'fixture-task',
+      sha256: 'sample-patch',
+    });
     expect(receipt).toMatchObject({ revision: 3, label: 'verified', declined: 422 });
     await x.f.restart();
-    const policy = await x.f.board.spaces!.rules(x.owner, x.name, receipt.lane);
+    const policy = await x.f.board.spaces!.rules({ reader: x.owner, name: x.name, path: receipt.lane });
     expect(policy.rules.map((r) => r.id)).toEqual(['private-draft', 'review-prefix', 'review-label']);
     expect(policy.history.map((r) => r.version)).toEqual([3, 2, 1]);
     await expect(x.cli('rules', x.name, receipt.lane)).rejects.toThrow('unavailable');
@@ -72,15 +74,15 @@ test('exact-channel manager previews only visible messages, confirms once across
   const x = await setup();
   const { f, owner, name, lane, agent, cli } = x;
   const change = { id: 'draft', source: 'all', prefix: 'DRAFT:', action: 'reject', value: 'Publish a finished note.' };
-  const edit = { ...change, id: 'trim', action: 'strip', value: '' },
-    remove = { id: 'draft', action: 'remove' };
+  const edit = { ...change, id: 'trim', action: 'strip', value: '' };
+    const remove = { id: 'draft', action: 'remove' };
   const spaces = () => f.board.spaces!;
   try {
-    await spaces().channel(owner, name, lane, true, 'lane');
-    await spaces().channel(owner, name, 'other', true, 'other');
-    const grant = await spaces().grant(owner, name, lane, 'agent:' + agent, 'manager', 'delegate');
-    const old = await spaces().post(owner, name, lane, 'DRAFT: historical', 'historical');
-    await spaces().post(owner, name, 'other', 'DRAFT: hidden', 'other-post');
+    await spaces().channel({ reader: owner, name, path: lane, privateChannel: true, request: 'lane' });
+    await spaces().channel({ reader: owner, name, path: 'other', privateChannel: true, request: 'other' });
+    const grant = await spaces().grant({ reader: owner, name, pattern: lane, target: 'agent:' + agent, rights: 'manager', request: 'delegate' });
+    const old = await spaces().post({ reader: owner, name, path: lane, text: 'DRAFT: historical', request: 'historical' });
+    await spaces().post({ reader: owner, name, path: 'other', text: 'DRAFT: hidden', request: 'other-post' });
     const preview = await cli('preview-rule', name, lane, JSON.stringify(change));
     expect(preview.samples).toEqual([
       { id: old.id, matched: ['draft'], rejected: true, normalized: false, labels: {} }
@@ -102,8 +104,8 @@ test('exact-channel manager previews only visible messages, confirms once across
     await expect(apply(0, change, 'stale')).rejects.toThrow('fresh preview');
     await expect(apply(2, remove, req)).rejects.toThrow('different input');
     await apply(2, edit, 'strip');
-    const stored = await spaces().post(owner, name, lane, 'DRAFT: persist after normalization', 'posted');
-    expect((await spaces().message(owner, name, lane, stored.id)).text).toBe('persist after normalization');
+    const stored = await spaces().post({ reader: owner, name, path: lane, text: 'DRAFT: persist after normalization', request: 'posted' });
+    expect((await spaces().message({ reader: owner, name, path: lane, id: stored.id })).text).toBe('persist after normalization');
     // Simulate loss of the local receipt after the native commit, then change the policy and retry.
     f.store.db
       .query('UPDATE board_space_requests SET result=NULL WHERE digest=?')
@@ -115,10 +117,10 @@ test('exact-channel manager previews only visible messages, confirms once across
     await apply(3, { id: 'trim', action: 'remove' }, 'clear-strip');
     await apply(4, change, 'reject');
     await f.restart();
-    expect(await spaces().post(owner, name, lane, 'DRAFT: persist after normalization', 'posted')).toEqual(stored);
-    await spaces().revoke(owner, name, grant.id, 'remove-manager');
+    expect(await spaces().post({ reader: owner, name, path: lane, text: 'DRAFT: persist after normalization', request: 'posted' })).toEqual(stored);
+    await spaces().revoke({ reader: owner, name, id: grant.id, request: 'remove-manager' });
     await expect(apply(0, first, req)).rejects.toThrow('unavailable');
-    expect((await spaces().rules(owner, name, 'other')).version).toBe(0);
+    expect((await spaces().rules({ reader: owner, name, path: 'other' })).version).toBe(0);
   } finally {
     await x.close();
   }
@@ -128,19 +130,19 @@ test('a due schedule consults the current policy after restart and reports a dur
   const x = await setup();
   const { f, owner, name, lane } = x;
   try {
-    await f.board.spaces!.grant(owner, name, lane, 'agent:' + x.agent, 'writer', 'write');
+    await f.board.spaces!.grant({ reader: owner, name, pattern: lane, target: 'agent:' + x.agent, rights: 'writer', request: 'write' });
     const call = await x.connect();
     const send = { channel: lane, text: 'Draft: due later', in: '2s', noSync: true };
     const { schedule } = (await call('/schedules', send)).data;
     expect(schedule.state).toBe('pending');
-    await f.board.spaces!.applyRule(
-      owner,
+    await f.board.spaces!.applyRule({
+      reader: owner,
       name,
-      lane,
-      0,
-      { id: 'timed', source: 'schedule', prefix: 'Draft:', action: 'reject', value: 'This reminder needs review.' },
-      'activate'
-    );
+      path: lane,
+      version: 0,
+      input: { id: 'timed', source: 'schedule', prefix: 'Draft:', action: 'reject', value: 'This reminder needs review.' },
+      request: 'activate'
+    });
     await f.restart();
     const normal = await call('/messages', { channel: lane, text: send.text });
     expect(normal.status).toBe(201);
@@ -153,7 +155,7 @@ test('a due schedule consults the current policy after restart and reports a dur
     } while (Date.now() < until);
     expect(state.canceled.reason).toBe('dropped');
     expect(state.sent).toBe(0);
-    expect((await call('/messages?channel=' + lane)).data.messages.map((m: any) => m.id)).toEqual([
+    expect((await call('/messages?channel=' + lane)).data.messages.map((m: { id: string }) => m.id)).toEqual([
       normal.data.message.id
     ]);
   } finally {
@@ -166,12 +168,12 @@ test('provider imports receive an explanation at origin and edits and retries ob
   const { f, owner, name, lane } = x;
   const spaces = f.board.spaces!;
   try {
-    await spaces.install(
-      owner,
+    await spaces.install({
+      reader: owner,
       name,
-      { key: 'desk', platform: 'tickets', agent: x.agent, channel: lane, destination: '-' },
-      'approve'
-    );
+      spec: { key: 'desk', platform: 'tickets', agent: x.agent, channel: lane, destination: '-' },
+      request: 'approve'
+    });
     const provider = await x.connect('desk');
     expect((await provider('/watchers', { watch: {}, sync: [{ key: 'desk', platform: 'tickets' }] })).status).toBe(200);
     const author = { id: 'desk:user:17', handle: 'editor', name: 'Editor', avatar: null, isBot: false };
@@ -179,52 +181,52 @@ test('provider imports receive an explanation at origin and edits and retries ob
     const origin = { thread: 'desk:issues:2', message: 'm2', subthread: null, context: null };
     const draft = { op: 'post', channel: lane, text: 'Draft: notes', id: 'source-2', origin, noSync: true, ...from };
     const reason = 'Finish the draft before sharing.';
-    await spaces.applyRule(
-      owner,
+    await spaces.applyRule({
+      reader: owner,
       name,
-      lane,
-      0,
-      { id: 'draft', source: 'sync', prefix: 'Draft:', action: 'reject', value: reason },
-      'rule'
-    );
+      path: lane,
+      version: 0,
+      input: { id: 'draft', source: 'sync', prefix: 'Draft:', action: 'reject', value: reason },
+      request: 'rule'
+    });
     expect((await provider('/sync/imports', draft)).data).toMatchObject({ message: null, dropped: [reason] });
     expect((await provider('/messages?channel=' + lane)).data.messages).toHaveLength(0);
-    await spaces.applyRule(
-      owner,
+    await spaces.applyRule({
+      reader: owner,
       name,
-      lane,
-      1,
-      { id: 'draft', source: 'sync', prefix: 'Draft:', action: 'strip' },
-      'replace'
-    );
+      path: lane,
+      version: 1,
+      input: { id: 'draft', source: 'sync', prefix: 'Draft:', action: 'strip' },
+      request: 'replace'
+    });
     const imported = (await provider('/sync/imports', draft)).data.message;
     expect(typeof imported).toBe('string');
     // Neither the sender on the remote service nor the local installation is a participating Discord identity.
-    expect((await spaces.members(owner, name, lane)).items).toHaveLength(0);
+    expect((await spaces.members({ reader: owner, name, path: lane })).items).toHaveLength(0);
     expect((await provider('/messages/' + imported)).data.message.text).toBe('notes');
-    await spaces.applyRule(
-      owner,
+    await spaces.applyRule({
+      reader: owner,
       name,
-      lane,
-      2,
-      { id: 'draft', source: 'sync', prefix: 'Draft:', action: 'reject', value: reason },
-      'recover'
-    );
+      path: lane,
+      version: 2,
+      input: { id: 'draft', source: 'sync', prefix: 'Draft:', action: 'reject', value: reason },
+      request: 'recover'
+    });
     expect((await provider('/sync/imports', draft)).data.message).toBe(imported);
     expect(
       (await provider('/sync/imports', { op: 'edit', message: imported, text: 'Draft: new notes', ...from })).data
     ).toMatchObject({ message: null, dropped: [reason] });
     expect((await provider('/messages/' + imported)).data.message.text).toBe('notes');
-    await spaces.post(owner, name, lane, 'Draft: API body', 'mobile');
-    expect((await provider('/messages?channel=' + lane)).data.messages.map((m: any) => m.text)).toEqual([
+    await spaces.post({ reader: owner, name, path: lane, text: 'Draft: API body', request: 'mobile' });
+    expect((await provider('/messages?channel=' + lane)).data.messages.map((m: { text: string }) => m.text)).toEqual([
       'notes',
       'Draft: API body'
     ]);
-    await spaces.changeArchive(owner, name, lane, 0, true, 'archive-provider');
+    await spaces.changeArchive({ reader: owner, name, path: lane, expected: 0, archived: true, request: 'archive-provider' });
     const edit = { op: 'edit', message: imported, text: 'Revised notes', ...from };
     expect(await provider('/sync/imports', edit)).toMatchObject({status:409,data:{error:{code:'channel_archived'}}});
     expect((await provider('/messages/' + imported)).data.message.text).toBe('notes');
-    await spaces.changeArchive(owner, name, lane, 1, false, 'reopen-provider');
+    await spaces.changeArchive({ reader: owner, name, path: lane, expected: 1, archived: false, request: 'reopen-provider' });
     expect((await provider('/sync/imports', edit)).status).toBe(200);
     expect((await provider('/messages/' + imported)).data.message.text).toBe('Revised notes');
   } finally {
@@ -237,10 +239,9 @@ test('normalized post recovery can replay an interrupted request created by the 
   const { f, owner, name, lane, agent, cli } = x;
   try {
     const spaces = f.board.spaces!;
-    await spaces.grant(owner, name, lane, 'agent:' + agent, 'writer', 'writer');
+    await spaces.grant({ reader: owner, name, pattern: lane, target: 'agent:' + agent, rights: 'writer', request: 'writer' });
     const { id: space } = await spaces.info(owner, name);
-    const actor = 'agent:' + agent,
-      digest = (value: string) => new Bun.CryptoHasher('sha256').update(value).digest('hex');
+    const actor = 'agent:' + agent;
     const call = await x.connect();
     const legacy = async (request: string, text: string, landed?: string) => {
       const id = 'dx-' + digest(JSON.stringify([space, actor, request]));
@@ -248,19 +249,20 @@ test('normalized post recovery can replay an interrupted request created by the 
         .query('INSERT INTO board_space_requests(space,actor,request,digest) VALUES(?,?,?,?)')
         .run(space, actor, digest(request), digest(JSON.stringify(['post', lane, text])));
       if (landed !== undefined)
-        return (await call('/messages', { channel: lane, text: landed, id, noSync: true })).data.message.id;
+        {return (await call('/messages', { channel: lane, text: landed, id, noSync: true })).data.message.id;}
+      return undefined;
     };
     const first = await legacy('before', 'Accepted bytes', 'Accepted bytes');
     await legacy('mismatch', 'Expected', 'Different');
     await legacy('missing', 'Prefix: normalized');
-    await spaces.applyRule(
-      owner,
+    await spaces.applyRule({
+      reader: owner,
       name,
-      lane,
-      0,
-      { id: 'strip', prefix: 'Prefix:', source: 'all', action: 'strip' },
-      'strip'
-    );
+      path: lane,
+      version: 0,
+      input: { id: 'strip', prefix: 'Prefix:', source: 'all', action: 'strip' },
+      request: 'strip'
+    });
     await f.restart();
     const post = (request: string, text: string) => cli('post', name, lane, text, '--request-id', request);
     expect((await post('before', 'Accepted bytes')).id).toBe(first);
@@ -278,8 +280,8 @@ test('two managers race a preview, a rejected root leaves the entire task batch 
   const { f, owner, name, lane, agent } = x;
   try {
     const spaces = f.board.spaces!;
-    await spaces.grant(owner, name, lane, 'agent:' + agent, 'manager', 'manager');
-    const status = await spaces.rules(owner, name, lane);
+    await spaces.grant({ reader: owner, name, pattern: lane, target: 'agent:' + agent, rights: 'manager', request: 'manager' });
+    const status = await spaces.rules({ reader: owner, name, path: lane });
     const rule = {
       id: 'draft',
       source: 'all',
@@ -288,11 +290,11 @@ test('two managers race a preview, a rejected root leaves the entire task batch 
       value: 'This batch contains a draft.'
     };
     const edits = await Promise.allSettled([
-      spaces.applyRule(owner, name, lane, status.version, rule, 'human'),
+      spaces.applyRule({ reader: owner, name, path: lane, version: status.version, input: rule, request: 'human' }),
       x.cli('apply-rule', name, lane, '0', JSON.stringify(rule), '--request-id', 'agent')
     ]);
     expect(edits.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
-    expect((await spaces.rules(owner, name, lane)).history).toHaveLength(1);
+    expect((await spaces.rules({ reader: owner, name, path: lane })).history).toHaveLength(1);
     const call = await x.connect();
     const result = await call('/tasks/batch', {
       channel: lane,
@@ -305,22 +307,22 @@ test('two managers race a preview, a rejected root leaves the entire task batch 
     expect(result.status).toBe(422);
     expect(result.data.error.message).toBe(rule.value);
     expect((await call('/messages?channel=' + lane)).data.messages).toHaveLength(0);
-    await spaces.applyRule(
-      owner,
+    await spaces.applyRule({
+      reader: owner,
       name,
-      lane,
-      1,
-      { id: 'prefix', source: 'all', prefix: 'Review:', action: 'strip' },
-      'normalize'
-    );
-    await spaces.applyRule(
-      owner,
+      path: lane,
+      version: 1,
+      input: { id: 'prefix', source: 'all', prefix: 'Review:', action: 'strip' },
+      request: 'normalize'
+    });
+    await spaces.applyRule({
+      reader: owner,
       name,
-      lane,
-      2,
-      { id: 'tag', source: 'all', prefix: 'Proof:', action: 'label', value: 'stage=approved' },
-      'tag'
-    );
+      path: lane,
+      version: 2,
+      input: { id: 'tag', source: 'all', prefix: 'Proof:', action: 'label', value: 'stage=approved' },
+      request: 'tag'
+    });
     const posted = (await call('/messages', { channel: lane, text: 'original', labels: { stage: 'draft' } })).data
       .message;
     const changed = await call('/messages/' + posted.id + '/edit', { text: 'Review: Proof: updated' });
@@ -329,14 +331,14 @@ test('two managers race a preview, a rejected root leaves the entire task batch 
     expect(saved.text).toBe('Proof: updated');
     expect(saved.labels.stage).toBe('draft');
     await expect(
-      spaces.applyRule(
-        owner,
+      spaces.applyRule({
+        reader: owner,
         name,
-        lane,
-        3,
-        { id: 'tag', source: 'all', prefix: 'Proof:', action: 'label', value: 'board.task=ready' },
-        'reserved'
-      )
+        path: lane,
+        version: 3,
+        input: { id: 'tag', source: 'all', prefix: 'Proof:', action: 'label', value: 'board.task=ready' },
+        request: 'reserved'
+      })
     ).rejects.toThrow('reserved');
     const empty = await call('/messages', { channel: lane, text: 'Review:' });
     expect(empty.status).toBe(422);
@@ -356,7 +358,7 @@ test('two managers race a preview, a rejected root leaves the entire task batch 
     } finally {
       await uploads.close();
     }
-    await expect(spaces.post(owner, name, lane, 'Draft: literal', 'declined')).rejects.toThrow(rule.value);
+    await expect(spaces.post({ reader: owner, name, path: lane, text: 'Draft: literal', request: 'declined' })).rejects.toThrow(rule.value);
   } finally {
     await x.close();
   }

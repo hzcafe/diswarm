@@ -9,21 +9,46 @@ import { interactDecisions } from '../src/discord-decisions.js';
 import { interactAgentChat } from '../src/discord-agent-chat.js';
 import { chatDevice } from './swarm-chat-fixture.js';
 
-/** Exercise the Discord command handler as the pilot bot. Discord member clicks are never synthesized on the network. */
-export async function answerPilotDecision(board: BoardService, root: string, owner: string, forum: string,
-  guild: string, post: string, task: string, source: number, message: string, rich = false) {
+interface DecisionControl {
+  label?: string;
+  custom_id: string;
+  max_values?: number;
+  options: Array<{ value: string; label: string }>;
+}
+interface DecisionReply {
+  content: string;
+  embeds: Array<{ description: string }>;
+  components: Array<{ toJSON(): { components: DecisionControl[] } }>;
+}
+const buttonId = (panel: DecisionReply, label: string) => panel.components
+  .flatMap((row) => row.toJSON().components).find((c) => c.label === label)?.custom_id;
+
+/** Exercise the Discord command handler as the pilot bot. A member's click is a local call into the handler, with no network request as that member. */
+export async function answerPilotDecision({ board, root, owner, forum, guild, post, task, source, message, rich = false }: {
+  board: BoardService;
+  root: string;
+  owner: string;
+  forum: string;
+  guild: string;
+  post: string;
+  task: string;
+  source: number;
+  message: string;
+  rich?: boolean;
+}) {
   let path = join(root, 'fixture-agent.key');
   const worker = (...args: string[]) => boardCli(root, [...args, '--credential-file', path]).then(JSON.parse);
   const interact = async (kind: 'command' | 'select' | 'modal' | 'button', params: Record<string, unknown>) => {
-    let response: any, modal: any;
+    let response: DecisionReply | undefined;
+    let modal: { custom_id: string } | undefined;
     await interactDecisions({
       guildId: guild, channelId: post, id: randomUUID(), user: { id: owner }, isChatInputCommand: () => kind === 'command',
       isStringSelectMenu: () => kind === 'select', isModalSubmit: () => kind === 'modal', isButton: () => kind === 'button',
       deferReply: async (opts: { flags: number }) => { assert.equal(opts.flags, MessageFlags.Ephemeral); },
-      deferUpdate: async () => { }, editReply: async (opts: any) => { response = opts; },
-      showModal: async (value: any) => { modal = value.toJSON(); }, ...params
+      deferUpdate: async () => { }, editReply: async (opts: DecisionReply) => { response = opts; },
+      showModal: async (value: { toJSON(): { custom_id: string } }) => { modal = value.toJSON(); }, ...params
     } as unknown as Parameters<typeof interactDecisions>[0], board.decisions, forum);
-    return { response, modal };
+    return { response: response!, modal: modal! };
   };
   const { agent } = await worker('pair', owner, 'fixture-reader');
   const slash = (name: string) => interact('command', { options: { getSubcommand: () => name, getString: (key: string) => key === 'agent' ? agent : null } });
@@ -34,7 +59,7 @@ export async function answerPilotDecision(board: BoardService, root: string, own
   const privateMarkers = [question];
   const evidenceArgs: string[] = [];
   if (rich) {
-    const mobile = chatDevice(input => interactAgentChat(input, board), guild, forum, post, owner);
+    const mobile = chatDevice({ invoke: input => interactAgentChat(input, board), guild, forum, channel: post, owner });
     const chat = await mobile({ agent });
     await mobile({ button: chat.control('Enable chat') });
     const quote = 'Private sketch ' + randomUUID();
@@ -59,28 +84,26 @@ export async function answerPilotDecision(board: BoardService, root: string, own
   path = join(root, 'replacement-agent.key');
   const rotation = await worker('prepare-rotation', agent);
   const preview = (await interact('command', { options: { getSubcommand: () => 'rotate', getString: () => rotation.request } })).response;
-  const activate = preview.components[0].toJSON().components[0];
+  const activate = preview.components[0]!.toJSON().components[0]!;
   assert.equal(activate.label, 'Replace credential');
   const confirmation = (await interact('button', { customId: activate.custom_id })).response;
   assert(confirmation.content.includes(agent));
   await assert.rejects(boardCli(root, ['decision', task, 'receipt-source', '--credential-file', oldPath]), /unavailable/);
   assert.equal((await worker('decision', task, 'receipt-source')).id, item.id);
   const list = (await slash('inbox')).response;
-  const picker = list.components[0].toJSON().components[0];
+  const picker = list.components[0]!.toJSON().components[0]!;
   assert(picker.options.some((option: { value: string; label: string }) => option.value === String(item.id) && option.label.includes(question)));
   let detail = (await interact('select', { customId: picker.custom_id, values: [String(item.id)] })).response;
   assert(detail.content.includes('/' + post + '/' + message));
   let evidencePages = 0;
   if (rich) {
-    const button = (panel: any, label: string) => panel.components
-      .flatMap((row: any) => row.toJSON().components).find((c: any) => c.label === label)?.custom_id;
     const click = async (id: string) => (await interact('button', { customId: id })).response;
-    let page = await click(button(detail, 'Read evidence'));
+    let page = await click(buttonId(detail, 'Read evidence')!);
     const pages: string[] = [];
     for (;;) {
-      pages.push(page.embeds[0].description);
+      pages.push(page.embeds[0]!.description);
       assert(pages.length <= 20, 'Evidence navigation repeated a page');
-      const next = button(page, 'Next evidence');
+      const next = buttonId(page, 'Next evidence');
       if (!next) break;
       page = await click(next);
     }
@@ -94,11 +117,11 @@ export async function answerPilotDecision(board: BoardService, root: string, own
     }
     assert(pages.length >= 2);
     evidencePages = pages.length;
-    detail = await click(button(page, 'Question'));
+    detail = await click(buttonId(page, 'Question')!);
   }
-  const choose = detail.components[0].toJSON().components[0];
+  const choose = detail.components[0]!.toJSON().components[0]!;
   assert.equal(choose.max_values, 2);
-  const { modal } = await interact('select', { customId: choose.custom_id, values: choose.options.map((o: { value: string }) => o.value) });
+  const { modal } = await interact('select', { customId: choose.custom_id, values: choose.options.map((o) => o.value) });
   const submit = { customId: modal.custom_id, fields: { getTextInputValue: () => '' } };
   const [first, second] = await Promise.all([interact('modal', submit), interact('modal', submit)]);
   assert.equal(first.response.content, second.response.content);

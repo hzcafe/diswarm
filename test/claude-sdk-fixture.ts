@@ -14,14 +14,14 @@ export class FakeQuery {
   commands: string[] = [];
   /** What the live usage query answers. Unset, the query has no such method, as on an older SDK. */
   liveUsage?: () => Promise<unknown>;
-  private queue: SDKMessage[] = [];
+  private readonly queue: SDKMessage[] = [];
   private wake?: () => void;
   private ended = false;
   private failure?: Error;
   constructor(readonly options: Options, prompt: AsyncIterable<SDKUserMessage>) {
     void (async () => { for await (const m of prompt) this.received.push(m); })();
   }
-  emit(message: Partial<SDKMessage> & { type: string }) { this.queue.push(message as SDKMessage); this.wake?.(); }
+  emit(message: Record<string, unknown> & { type: string }) { this.queue.push(message as unknown as SDKMessage); this.wake?.(); }
   fail(error: Error) { this.failure = error; this.wake?.(); }
   async *messages(): AsyncGenerator<SDKMessage, void> {
     for (;;) {
@@ -58,11 +58,18 @@ export function fakeSdk() {
   const open = new Set<string>();
   /** Message uuids the saved session history holds. */
   const history = new Set<string>();
+  const forks: Array<{ from: string; cwd: string; title: string }> = [];
   const port: ClaudeSdkPort = {
     async query(prompt, options) { const q = new FakeQuery(options, prompt); queries.push(q); return q.asQuery(); },
     async listSessions() { return sessions; },
     async openElsewhere(id) { return open.has(id); },
     async received() { return history; },
+    async fork(id, cwd, title) {
+      const forked = id.slice(0, -4) + String(forks.length).padStart(4, '0');
+      forks.push({ from: id, cwd, title });
+      sessions.push({ sessionId: forked, summary: title, lastModified: Date.now(), cwd });
+      return forked;
+    },
   };
-  return { port, queries, sessions, open, history };
+  return { port, queries, sessions, open, history, forks };
 }

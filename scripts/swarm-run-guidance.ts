@@ -18,9 +18,9 @@ type Step =
   | { modal: string; text: string };
 type Component = {
   data: { custom_id?: string; placeholder?: string; label?: string };
-  options?: { data: { value: string } }[];
+  options?: Array<{ data: { value: string } }>;
 };
-type Panel = { content?: string; data?: { custom_id: string }; components?: { components: Component[] }[]; files?: {name:string; attachment:Buffer}[] };
+type Panel = { content?: string; data?: { custom_id: string }; components?: Array<{ components: Component[] }>; files?: Array<{name:string; attachment:Buffer}> };
 
 // Script the Discord member interaction only. The adapter, Board writer, card delivery and daemon reviewer stay live.
 type Receive = (input: Parameters<typeof interactRun>[0]) => Promise<void>;
@@ -69,7 +69,9 @@ function runId(response: Panel) {
   assert(button && button.startsWith('dx:run:view:'), response.content ?? 'Start returned no run card.');
   return button.split(':')[3]!;
 }
-export async function startPilotPipeline(ctx: Context, agent?: string, automatic=false, publish?:string, workerModel?:WorkerModel) {
+export async function startPilotPipeline(ctx: Context, { agent, automatic = false, publish, workerModel }: {
+  agent?: string; automatic?: boolean; publish?: string; workerModel?: WorkerModel;
+} = {}) {
   const panel=await press(ctx, { command: automatic ? 'plan' : 'start', agent, publish, ...workerModel });
   if(workerModel)assert(panel.content?.includes(workerModel.model) && panel.content.includes(workerModel.effort!));
   return runId(panel);
@@ -77,7 +79,7 @@ export async function startPilotPipeline(ctx: Context, agent?: string, automatic
 // Use the same live autocomplete route as a phone client. Only the Discord interaction is scripted.
 export async function choosePilotModel(ctx:Context):Promise<WorkerModel>{
   const choices=async(name:string,value:string,model?:string)=>{
-    let reply:{name:string;value:string}[]|undefined;
+    let reply:Array<{name:string;value:string}>|undefined;
     const input={isAutocomplete:()=>true, commandName:'diswarm',guildId:ctx.forum.guild,channelId:ctx.task.channel!,user:{id:ctx.forum.bot},
       channel:{isThread:()=>true,parentId:ctx.forum.forum},options:{getSubcommandGroup:()=>'run',getSubcommand:()=>'plan',
         getFocused:()=>({name,value}),getString:()=>model??null},respond:async(items:typeof reply)=>{reply=items;}};
@@ -105,8 +107,8 @@ export async function readPilotReview(ctx:Context,button:string) {
   return Buffer.concat(panel.files.map(f=>f.attachment));
 }
 export async function guidePilotReviewer(ctx: Context, run: string) {
-  const post = ctx.task.channel!,
-    key = 'board-run:' + ctx.forum.forum + ':' + run;
+  const post = ctx.task.channel!;
+    const key = 'board-run:' + ctx.forum.forum + ':' + run;
   const card = ctx.store.messageId(key);
   assert(card, 'Missing published run card.');
   const published = await ctx.forum.read(post, card);
@@ -146,10 +148,7 @@ export async function guidePilotReviewer(ctx: Context, run: string) {
 // The pilot's session transport creates local smoke-<thread> channels. Only the selected reviewer's binding is writable.
 export async function steerPilotReviewer(
   ctx: Context,
-  run: string,
-  runs: SwarmRuns,
-  config: Config,
-  signal: AbortSignal
+  { run, runs, config, signal }: { run: string; runs: SwarmRuns; config: Config; signal: AbortSignal }
 ) {
   const selected = ctx.store.db.query<{ id: string; thread: string; turn: string }, string[]>(`
     SELECT w.id,w.thread,w.turn FROM board_workers w JOIN board_worker_reviews r ON r.reviewer=w.id
@@ -204,7 +203,7 @@ export async function steerPilotReviewer(
     digest: Bun.SHA256.hash(text, 'hex'),
     outcome: 'Accepted'
   });
-  return { ...row[0]!, run, marker, sessionTransport: 'scripted local worker session' };
+  return { ...row[0], run, marker, sessionTransport: 'scripted local worker session' };
 }
 export async function readPilotSteer(
   ctx: Context,
@@ -213,7 +212,7 @@ export async function readPilotSteer(
   signal: AbortSignal
 ) {
   const audit = 'Run ' + steer.run + ' · Reviewer ' + steer.worker + ' · Steer active turn · Accepted';
-  while (true) {
+  for (;;) {
     signal.throwIfAborted();
     const history = await board.history(0, ctx.task.id);
     const entries = history.filter((e) => e.text === audit && e.actor === 'discord:' + ctx.forum.bot);

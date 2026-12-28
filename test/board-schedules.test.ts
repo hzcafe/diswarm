@@ -8,8 +8,8 @@ import { Store } from '../src/store.js';
 test('recovered timers with the same deadline deliver serially in insertion order', async () => {
   const store = new Store(':memory:');
   store.db.exec('CREATE TABLE board_spaces(forum TEXT,id TEXT,ready INTEGER)');
-  const started = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
-  const finished = Promise.withResolvers<void>(), seen: string[] = [];
+  const started = Promise.withResolvers<void>(); const release = Promise.withResolvers<void>();
+  const finished = Promise.withResolvers<void>(); const seen: string[] = [];
   const start = () => new BoardScheduleTimers(store, 'forum', async space => {
     seen.push(space);
     if (space === 'z') {
@@ -22,7 +22,7 @@ test('recovered timers with the same deadline deliver serially in insertion orde
   try {
     await timers.close();
     for (const space of ['z', 'a', 'c'])
-      store.db.query("INSERT INTO board_space_timers(forum,space,key,due) VALUES('forum',?,'recover',0)").run(space);
+      {store.db.query("INSERT INTO board_space_timers(forum,space,key,due) VALUES('forum',?,'recover',0)").run(space);}
     timers = start();
     await started.promise;
     await Bun.sleep(10);
@@ -39,14 +39,40 @@ test('recovered timers with the same deadline deliver serially in insertion orde
   }
 });
 
+test('a timer rereads moved deadlines and shutdown finishes the active delivery before stopping', async () => {
+  const store = new Store(':memory:');
+  store.db.exec("CREATE TABLE board_spaces(forum TEXT,id TEXT,ready INTEGER);" +
+    "INSERT INTO board_spaces VALUES('forum','moved',1),('forum','active',1),('forum','next',1)");
+  const started = Promise.withResolvers<string>(); const release = Promise.withResolvers<void>();
+  const timers = new BoardScheduleTimers(store, 'forum', async space => {
+    started.resolve(space);
+    await release.promise;
+  });
+  try {
+    store.db.query("UPDATE board_space_timers SET due=? WHERE space='moved'").run(Date.now() + 60_000);
+    expect(await started.promise).toBe('active');
+    let closed = false;
+    const closing = timers.close().then(() => { closed = true; });
+    await Bun.sleep(1);
+    expect(closed).toBe(false);
+    release.resolve();
+    await closing;
+    expect(store.db.query('SELECT space FROM board_space_timers ORDER BY space').values()).toEqual([['moved'], ['next']]);
+  } finally {
+    release.resolve();
+    await timers.close();
+    store.close();
+  }
+});
+
 async function setup() {
   const f = fixture(undefined, { boardSpaces: true, boardOperatorUserIds: [alice] });
-  const owner = { member: alice },
-    lane = 'reviews/patch';
+  const owner = { member: alice };
+    const lane = 'reviews/patch';
   const key = join(f.dir, 'worker.key');
   const { agent } = await f.run('pair', bob, 'planner', '--credential-file', key);
   const { name } = await f.board.spaces!.create(owner, 'Scheduling');
-  const grant = await f.board.spaces!.grant(owner, name, lane, 'agent:' + agent, 'writer', 'grant');
+  const grant = await f.board.spaces!.grant({ reader: owner, name, pattern: lane, target: 'agent:' + agent, rights: 'writer', request: 'grant' });
   const connection = await openBoardConnection(f.dir, name, lane, key);
   const call = async (path: string, body?: unknown, headers?: Record<string, string>) => {
     const r = await fetch(connection.url + path, {
@@ -55,7 +81,7 @@ async function setup() {
       body: body === undefined ? undefined : JSON.stringify(body)
     });
     const x = await r.json();
-    if (!r.ok) throw Error(r.status + ' ' + JSON.stringify(x));
+    if (!r.ok) throw new Error(r.status + ' ' + JSON.stringify(x));
     return x;
   };
   return {
@@ -77,7 +103,7 @@ async function until<T>(read: () => Promise<T>, done: (v: T) => boolean, ms = 70
   for (;;) {
     const value = await read();
     if (done(value)) return value;
-    if (Date.now() > end) throw Error('Timed out, last read: ' + JSON.stringify(value));
+    if (Date.now() > end) throw new Error('Timed out, last read: ' + JSON.stringify(value));
     await Bun.sleep(60);
   }
 }
@@ -95,14 +121,14 @@ test('a due schedule keeps native attribution and noSync, wakes the feed, and su
     const head = (await x.call('/events')).cursor;
     const events = await until(
       () => x.call('/events?after=' + head + '&wait=2'),
-      (p) => p.events.some((e: any) => e.message?.text === 'scheduled review')
+      (p) => p.events.some((e: { message?: { text: string } }) => e.message?.text === 'scheduled review')
     );
-    const sent = events.events.find((e: any) => e.message?.text === 'scheduled review').message;
+    const sent = events.events.find((e: { message?: { text: string } }) => e.message?.text === 'scheduled review').message;
     expect(sent.schedule).toEqual({ id: schedule.id, n: 0 });
     expect(sent.by.actor).toBe(schedule.by.actor);
     expect(sent.noSync).toBe(true);
     const { schedules } = await x.call('/schedules?all=1');
-    expect(schedules.find((s: any) => s.id === schedule.id)).toMatchObject({ state: 'done', sent: 1, last: sent.id });
+    expect(schedules.find((s: { id: string }) => s.id === schedule.id)).toMatchObject({ state: 'done', sent: 1, last: sent.id });
   } finally {
     await x.close();
   }
@@ -114,7 +140,7 @@ test('schedule delivery rechecks native grants and Discord membership, and a tra
     const { call, lane, f, owner, name } = x;
     const schedule = async (text: string) => (await call('/schedules', { channel: lane, text, in: '0.6s' })).schedule;
     const state = async (id: string) =>
-      (await f.board.spaces!.schedules(owner, name, lane, undefined, true)).find((s) => s.id === id)!;
+      (await f.board.spaces!.schedules({ reader: owner, name, path: lane, re: undefined, all: true })).find((s) => s.id === id)!;
     const denied = await schedule('this must never appear');
     f.access(async (id) => id !== bob);
     expect(
@@ -129,7 +155,7 @@ test('schedule delivery rechecks native grants and Discord membership, and a tra
     const recover = await schedule('retry delivery');
     let attempts = 0;
     f.access(async (id) => {
-      if (id === bob && attempts++ === 0) throw Error('temporary membership lookup');
+      if (id === bob && attempts++ === 0) throw new Error('temporary membership lookup');
       return true;
     });
     expect(
@@ -143,7 +169,7 @@ test('schedule delivery rechecks native grants and Discord membership, and a tra
     ).toBe(1);
     expect(attempts).toBeGreaterThan(1);
     const withdrawn = await schedule('native grant removed');
-    await f.board.spaces!.revoke(owner, name, x.grant.id, 'withdraw');
+    await f.board.spaces!.revoke({ reader: owner, name, id: x.grant.id, request: 'withdraw' });
     expect(
       (
         await until(
@@ -152,7 +178,7 @@ test('schedule delivery rechecks native grants and Discord membership, and a tra
         )
       ).canceled?.reason
     ).toBe('revoked');
-    expect((await f.board.spaces!.history(owner, name, lane)).items.map((m) => m.text)).toEqual(['retry delivery']);
+    expect((await f.board.spaces!.history({ reader: owner, name, path: lane })).items.map((m) => m.text)).toEqual(['retry delivery']);
   } finally {
     await x.close();
   }
@@ -165,20 +191,20 @@ test('mobile schedules have a stable preview and receipt, an exact thread audien
     const { chatDevice } = await import('../scripts/swarm-chat-fixture.js');
     const { interactSpaces } = await import('../src/discord-spaces.js');
     const { config, forum } = await import('./board-navigation-fixture.js');
-    const device = chatDevice(
-      (i) => interactSpaces(i, f.board, { ...config, boardSpaces: true, boardOperatorUserIds: [alice] }),
-      '6',
+    const device = chatDevice({
+      invoke: (i) => interactSpaces(i, f.board, { ...config, boardSpaces: true, boardOperatorUserIds: [alice] }),
+      guild: '6',
       forum,
-      '81',
-      alice
-    );
-    const { id } = await f.board.spaces!.post(owner, name, lane, 'Please review', 'review');
+      channel: '81',
+      owner: alice,
+    });
+    const { id } = await f.board.spaces!.post({ reader: owner, name, path: lane, text: 'Please review', request: 'review' });
     const home = await device({ command: 'space', strings: { board: name, path: lane } });
     const thread = await device({ select: home.control('Open a message'), values: ['0'] });
     const pending = await device({ button: thread.control('Schedules') });
     const form = await device({ button: pending.control('Schedule a message') });
     const preview = await device({
-      submit: form.modal.custom_id,
+      submit: form.modal!.custom_id,
       fields: { body: 'review reminder', first: '10m', every: '1d', end: '3 sends' }
     });
     expect(JSON.stringify(preview.embeds)).toContain('3 sends');
@@ -210,7 +236,7 @@ test('separate connections on the same enrollment cannot list, cancel, attach a 
   try {
     const { f, owner, name, agent, lane } = x;
     const other = 'private/other';
-    await f.board.spaces!.grant(owner, name, other, 'agent:' + agent, 'writer', 'other-grant');
+    await f.board.spaces!.grant({ reader: owner, name, pattern: other, target: 'agent:' + agent, rights: 'writer', request: 'other-grant' });
     const conn = await openBoardConnection(f.dir, name, other, join(f.dir, 'worker.key'));
     try {
       const headers = { authorization: 'Bearer ' + conn.token, 'content-type': 'application/json' };
@@ -249,7 +275,7 @@ test('separate connections on the same enrollment cannot list, cancel, attach a 
         () => x.call('/schedules', { channel: lane, attachments: [file], in: '1h' }),
         () => x.call('/schedules/' + schedule.id + '/cancel', {})
       ])
-        await expect(action()).rejects.toThrow();
+        {await expect(action()).rejects.toThrow();}
       const ok = (
         await (
           await fetch(conn.url + '/schedules/' + schedule.id + '/cancel', { method: 'POST', headers, body: '{}' })
@@ -266,16 +292,16 @@ test('separate connections on the same enrollment cannot list, cancel, attach a 
 });
 
 test('disabling named Boards suspends timed delivery, reopening catches up once, and a deleted reply thread ends its schedule', async () => {
-  const options = { boardSpaces: true, boardOperatorUserIds: [alice] },
-    f = fixture(undefined, options);
-  const owner = { member: alice },
-    lane = 'work',
-    name = 'timers';
+  const options = { boardSpaces: true, boardOperatorUserIds: [alice] };
+    const f = fixture(undefined, options);
+  const owner = { member: alice };
+    const lane = 'work';
+    const name = 'timers';
   try {
     await f.board.spaces!.create(owner, name);
     const { scheduleDraft } = await import('../src/board-schedule-form.js');
-    const make = (text: string, first: string) => scheduleDraft(text, first, '', '', 'board');
-    const scheduled = await f.board.spaces!.schedule(owner, name, lane, undefined, make('catch up', '1s'), 'overdue');
+    const make = (text: string, first: string) => scheduleDraft({ text, first, repeat: '', end: '', delivery: 'board' });
+    const scheduled = await f.board.spaces!.schedule({ reader: owner, name, path: lane, re: undefined, draft: make('catch up', '1s'), request: 'overdue' });
     options.boardSpaces = false;
     await f.restart();
     await Bun.sleep(1150);
@@ -290,14 +316,14 @@ test('disabling named Boards suspends timed delivery, reopening catches up once,
     options.boardSpaces = true;
     await f.restart();
     const overdue = await until(
-      () => f.board.spaces!.schedules(owner, name, lane, undefined, true),
+      () => f.board.spaces!.schedules({ reader: owner, name, path: lane, re: undefined, all: true }),
       (list) => list.some((s) => s.id === scheduled.id && s.state === 'done')
     );
     expect(overdue[0]?.sent).toBe(1);
-    expect((await f.board.spaces!.history(owner, name, lane)).items.map((m) => m.text)).toEqual(['catch up']);
+    expect((await f.board.spaces!.history({ reader: owner, name, path: lane })).items.map((m) => m.text)).toEqual(['catch up']);
     const key = join(f.dir, 'deleter.key');
     const { agent } = await f.run('pair', alice, 'deleter', '--credential-file', key);
-    await f.board.spaces!.grant(owner, name, lane, 'agent:' + agent, 'writer', 'deleter-grant');
+    await f.board.spaces!.grant({ reader: owner, name, pattern: lane, target: 'agent:' + agent, rights: 'writer', request: 'deleter-grant' });
     const conn = await openBoardConnection(f.dir, name, lane, key);
     try {
       const put = async (path: string, body: unknown) => {
@@ -310,17 +336,17 @@ test('disabling named Boards suspends timed delivery, reopening catches up once,
         return r.json();
       };
       const root = (await put('/messages', { channel: lane, text: 'temporary root' })).message;
-      const second = await f.board.spaces!.schedule(
-        owner,
+      const second = await f.board.spaces!.schedule({
+        reader: owner,
         name,
-        lane,
-        root.id,
-        make('will end', '0.7s'),
-        'reply-timer'
-      );
+        path: lane,
+        re: root.id,
+        draft: make('will end', '0.7s'),
+        request: 'reply-timer'
+      });
       await put('/messages/' + root.id + '/delete', {});
       const ended = await until(
-        () => f.board.spaces!.schedules(owner, name, lane, undefined, true),
+        () => f.board.spaces!.schedules({ reader: owner, name, path: lane, re: undefined, all: true }),
         (list) => list.find((s) => s.id === second.id)?.state === 'canceled'
       );
       expect(ended.find((s) => s.id === second.id)?.canceled?.reason).toBe('thread_deleted');
@@ -349,7 +375,7 @@ test('stock vb schedules a labeled repeat with a file, lists it by thread, and c
         new Response(child.stderr).text(),
         child.exited
       ]);
-      if (code) throw Error(err || out);
+      if (code) throw new Error(err || out);
       return JSON.parse(out);
     };
     const file = join(x.f.dir, 'review.txt');
@@ -407,8 +433,8 @@ test('a saved scheduling confirmation reconciles interrupted writes even when an
   try {
     const { f, owner, name, lane, call } = x;
     const { scheduleDraft } = await import('../src/board-schedule-form.js');
-    const draft = scheduleDraft('overlapping confirmations', '1h', '', '', 'board');
-    const create = () => f.board.spaces!.schedule(owner, name, lane, undefined, draft, 'confirmed');
+    const draft = scheduleDraft({ text: 'overlapping confirmations', first: '1h', repeat: '', end: '', delivery: 'board' });
+    const create = () => f.board.spaces!.schedule({ reader: owner, name, path: lane, re: undefined, draft, request: 'confirmed' });
     f.access(
       async (user, _post, mode) =>
         !(

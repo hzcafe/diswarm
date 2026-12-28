@@ -1,7 +1,31 @@
-/** Only an explicit Discord 404 identifies deletion; access/network failures do not. */
+import type { ThreadChannel } from 'discord.js';
+
+export async function* messagesAfter(
+  channel: ThreadChannel, after: string, { cache = false, active = () => true }: { cache?: boolean; active?: () => boolean } = {}
+) {
+  while (active()) {
+    const page = await channel.messages.fetch({ after, limit: 100, cache });
+    const start = BigInt(after);
+    const ordered = [...page.values()].toSorted((a, b) => Number(BigInt(a.id) - BigInt(b.id)));
+    for (const message of ordered) {
+      if (BigInt(message.id) <= start) continue;
+      after = message.id;
+      yield message;
+    }
+    if (page.size < 100) return;
+    if (BigInt(after) === start) throw new Error('Discord message history did not advance.');
+  }
+}
+
+/** True for an explicit Discord 404 with this code. An access or network failure says nothing about deletion. */
 export function discordNotFound(error: unknown, code: number): boolean {
   return typeof error === 'object' && error !== null && 'code' in error && error.code === code
     && 'status' in error && error.status === 404;
+}
+
+/** The HTTP status a Discord REST error carries, when it carries one. */
+export function discordStatus(error: unknown): number | undefined {
+  return typeof error === 'object' && error !== null && 'status' in error && typeof error.status === 'number' ? error.status : undefined;
 }
 
 /** Discord reports generic invalid forms for both JSON and multipart requests. */
@@ -17,8 +41,7 @@ export function invalidDelivery(error: unknown): boolean {
     && 'code' in error && [50006, 50035].includes(Number(error.code)));
 }
 
-/** Known temporary upload failures can deliver text now and retry files separately. */
-export function temporaryUploadFailure(error: unknown): boolean {
+export function temporaryDiscordFailure(error: unknown): boolean {
   if (typeof error !== 'object' || error === null) return false;
   if ('status' in error && (error.status === 429 || Number(error.status) >= 500)) return true;
   if ('code' in error && ['ECONNRESET', 'ECONNREFUSED', 'EPIPE', 'ETIMEDOUT', 'EAI_AGAIN',

@@ -8,24 +8,24 @@ import { alice, bob, config, fixture, forum } from './board-navigation-fixture.j
 
 const options = { boardSpaces: true, boardOperatorUserIds: [alice] };
 test('two mobile devices group a later channel, preserve collapse, and lose access on the same task', async () => {
-  const f = fixture(undefined, options),
-    name = 'groups';
+  const f = fixture(undefined, options);
+    const name = 'groups';
   try {
     const task = f.root('Review private navigation', '81');
     await f.board.spaces!.create({ member: alice }, name);
     const { agent } = await f.run('pair', alice, 'review', '--credential-file', join(f.dir, 'replacement-agent.key'));
     const rest = { get: async () => [{ id: '1', content: 'public' }] } as unknown as REST;
-    const result = await verifyForumChannelGroups(
-      f.board,
-      f.store,
-      { ...config, ...options, stateDir: f.dir },
+    const result = await verifyForumChannelGroups({
+      board: f.board,
+      store: f.store,
+      config: { ...config, ...options, stateDir: f.dir },
       rest,
-      '81',
-      alice,
+      post: '81',
+      member: alice,
       agent,
       name,
-      task.id
-    );
+      task: task.id,
+    });
     expect(result).toMatchObject({
       nativePage: 2,
       homePage: 1,
@@ -46,15 +46,15 @@ test('two mobile devices group a later channel, preserve collapse, and lose acce
 });
 
 test('multi-page layouts preserve member order on restart and reject stale or cross-member controls', async () => {
-  const f = fixture(undefined, options),
-    viewer = { member: alice },
-    name = 'projects';
+  const f = fixture(undefined, options);
+    const viewer = { member: alice };
+    const name = 'projects';
   try {
     const space = () => f.board.spaces!;
     await space().create(viewer, name);
     const paths = Array.from({ length: 105 }, (_, index) => 'work/p' + String(index).padStart(3, '0'));
-    for (const path of paths) await space().channel(viewer, name, path, false, path);
-    await space().grant(viewer, name, '*', 'discord:' + bob, 'reader', 'bob-reader');
+    for (const path of paths) await space().channel({ reader: viewer, name, path, privateChannel: false, request: path });
+    await space().grant({ reader: viewer, name, pattern: '*', target: 'discord:' + bob, rights: 'reader', request: 'bob-reader' });
     const read = () => space().channelLayout(bob, name);
     const edit = async (change: import('../src/board-channel-groups.js').LayoutChange) =>
       space().channelLayout(bob, name, { change, version: (await read()).version, request: crypto.randomUUID() });
@@ -78,8 +78,8 @@ test('multi-page layouts preserve member order on restart and reject stale or cr
     expect(changed.filter((x) => x.status === 'fulfilled')).toHaveLength(1);
     await edit({ action: 'move-group', group: second.id, direction: -1 });
     expect((await read()).groups[0]?.id).toBe(second.id);
-    const tail = paths.at(-1)!,
-      neighbor = paths.at(-2)!;
+    const tail = paths.at(-1)!;
+      const neighbor = paths.at(-2)!;
     expect((await edit({ action: 'move-channel', path: tail, direction: -1 })).ungrouped.slice(-2)).toEqual([
       tail,
       neighbor
@@ -94,7 +94,7 @@ test('multi-page layouts preserve member order on restart and reject stale or cr
     const boardConfig = { ...config, ...options, stateDir: f.dir };
     const adapter = new DiscordAdapter(boardConfig, f.store, f.board);
     const device = (member: string) =>
-      chatDevice((i) => adapter['interact'](i), config.guildId, forum, forum, member);
+      chatDevice({ invoke: (i) => adapter['interact'](i), guild: config.guildId, forum, channel: forum, owner: member });
     const phone = device(bob);
     const panel = await phone({ command: 'space', strings: { board: name } });
     const main = await phone({ button: panel.control('My channels') });
@@ -131,13 +131,13 @@ test('moving a visible channel preserves hidden slots in a saved group and in un
     const saved = { groups: [{ id: 'g', name: 'Group', channels: ['a', 'b', 'c'], collapsed: false }], ranks: [] };
     f.store.db.query('INSERT INTO board_channel_layouts(space,member,version,data,request,operation) VALUES(?,?,?,?,?,?)')
       .run('older', bob, 1, JSON.stringify(saved), 'old', '');
-    const visible = new Set(['a', 'c', 'x', 'z', 'y']), archived = new Set(['y']);
+    const visible = new Set(['a', 'c', 'x', 'z', 'y']); const archived = new Set(['y']);
     const edit = (version: number, change: import('../src/board-channel-groups.js').LayoutChange) =>
-      personalChannels(f.store, 'older', bob, visible, { version, change, request: String(version) }, archived);
+      personalChannels(f.store, 'older', bob, { readable: visible, edit: { version, change, request: String(version) }, archived });
     edit(1, { action: 'archive-filter', hide: true });
     expect(edit(2, { action: 'move-channel', path: 'c', direction: -1 }).groups[0]?.channels).toEqual(['c', 'a']);
     expect(edit(3, { action: 'move-channel', path: 'z', direction: -1 }).ungrouped).toEqual(['z', 'x']);
-    const restored = personalChannels(f.store, 'older', bob, paths);
+    const restored = personalChannels(f.store, 'older', bob, { readable: paths });
     expect(restored.groups[0]?.channels).toEqual(['c', 'b', 'a']);
     expect(restored.ungrouped).toEqual(['z', 'y', 'x']);
   } finally {
@@ -151,14 +151,14 @@ test('group limits reject an edit atomically and group removal frees channel cap
   try {
     const paths = new Set(Array.from({ length: 1001 }, (_, i) => 'work/c' + i));
     const edit = (change: import('../src/board-channel-groups.js').LayoutChange, version: number) =>
-      personalChannels(f.store, 'size-fixture', bob, paths, { change, version, request: crypto.randomUUID() });
+      personalChannels(f.store, 'size-fixture', bob, { readable: paths, edit: { change, version, request: crypto.randomUUID() } });
     let version = 0;
     const group = edit({ action: 'create', name: 'Full group' }, version++).groups[0]!.id;
     for (let i = 1; i < 50; i++) edit({ action: 'create', name: 'Group ' + i }, version++);
     expect(() => edit({ action: 'create', name: 'Overflow' }, version)).toThrow('50 groups');
     for (let i = 0; i < 1000; i++) edit({ action: 'assign', path: 'work/c' + i, destination: group }, version++);
     expect(() => edit({ action: 'assign', path: 'work/c1000', destination: group }, version)).toThrow('1,000 channels');
-    const hidden = personalChannels(f.store, 'size-fixture', bob, new Set(['work/c1000']));
+    const hidden = personalChannels(f.store, 'size-fixture', bob, { readable: new Set(['work/c1000']) });
     expect(hidden.version).toBe(version);
     expect(hidden.groups[0]!.channels).toEqual([]);
     expect(hidden.ungrouped).toEqual(['work/c1000']);

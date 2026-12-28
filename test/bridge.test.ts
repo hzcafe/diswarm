@@ -16,39 +16,44 @@ import { artifactUploads } from '../src/artifacts.js';
 import { MissingMessageError, MissingThreadError } from '../src/chat.js';
 import { Store } from '../src/store.js';
 import type { Config } from '../src/config.js';
-import type { Binding, ChatPort, CodexPort, Delivery, ApprovalRequest, Thread, ThreadDescriptor, Turn } from '../src/types.js';
-import { approvalDelivery, message, turnDelivery } from '../src/render.js';
+import type { Binding, ChatPort, CodexPort, Delivery, ApprovalRequest, JsonObject, RequestId, Thread, ThreadDescriptor, Turn } from '../src/types.js';
+import type { ButtonInteraction } from 'discord.js';
+import { approvalDelivery } from '../src/approval-card.js';
+import { message, turnDelivery } from '../src/render.js';
 import type { AccountRateLimits } from '../src/types.js';
 
-const config: Config = { guildId: '1', channelId: 'index', allowedUserIds: ['alice', 'bob'], approverUserIds: ['alice'],
+const config: Config = { guildId: '1', channelId: 'index', sessionForumId: '300000000000000001', allowedUserIds: ['alice', 'bob'], approverUserIds: ['alice'],
   autoDiscover: false, projectRoots: ['/work'], socketPath: '/codex.sock', stateDir: '/unused' };
 const binding: Binding = { threadId: 't1', channelId: 'c1', parentThreadId: null, label: 'Project', cwd: '/work/project',
   since: 0, initialTurnId: null, checkpoint: null };
 
 class FakeCodex extends EventEmitter implements CodexPort {
   connected = true; epoch = 'connection-1';
-  calls: { method: string; params: any }[] = [];
-  responses: { id: string | number; result: any }[] = [];
+  calls: Array<{ method: string; params: JsonObject }> = [];
+  responses: Array<{ id: RequestId; result: unknown }> = [];
   thread: Thread = { id: 't1', cwd: '/work/project', status: { type: 'idle' }, canAcceptDirectInput: true };
   turns: Turn[] = [];
-  queue: { id: string; clientUserMessageId: string }[] = [];
+  queue: Array<{ id: string; clientUserMessageId: string }> = [];
   failAdd = false;
   rateLimits: AccountRateLimits = { rateLimits: { limitId: 'codex', primary: { usedPercent: 35, windowDurationMins: 10080, resetsAt: null } } };
   /** What `account/usage/read` reports for a thread. Null is an account without a billing route. */
   threadUsage: object | null | Error = null;
-  async request<T = any>(method: string, params: any = {}): Promise<T> {
+  async request<T>(method: string, params: JsonObject = {}): Promise<T> {
     this.calls.push({ method, params });
-    let result: any;
+    let result: unknown;
     if (method === 'thread/read') result = { thread: structuredClone(this.thread) };
     else if (method === 'thread/goal/get') result = { goal: null };
     else if (method === 'account/rateLimits/read') result = this.rateLimits;
     else if (method === 'account/usage/read') { if (this.threadUsage instanceof Error) throw this.threadUsage; result = { summary: {}, threadUsage: this.threadUsage }; }
     else if (method === 'thread/resume') result = { thread: this.thread };
     else if (method === 'thread/loaded/list') result = { data: [this.thread.id] };
-    else if (method === 'thread/turns/list') result = { data: [...this.turns].reverse() };
+    else if (method === 'thread/turns/list') {
+      const start = Number(params.cursor ?? 0); const end = start + Number(params.limit ?? 50);
+      result = { data: this.turns.toReversed().slice(start, end), nextCursor: end < this.turns.length ? String(end) : null };
+    }
     else if (method === 'thread/queue/list') result = { data: [...this.queue] };
     else if (method === 'thread/queue/add') {
-      const queuedSubmission = { id: `q${this.queue.length}`, clientUserMessageId: params.clientUserMessageId };
+      const queuedSubmission = { id: `q${this.queue.length}`, clientUserMessageId: params.clientUserMessageId as string };
       this.queue.push(queuedSubmission);
       if (this.failAdd) throw new Error('reply lost after commit');
       result = { queuedSubmission };
@@ -56,16 +61,16 @@ class FakeCodex extends EventEmitter implements CodexPort {
       this.queue = this.queue.filter(q => q.id !== params.queuedSubmissionId);
       this.thread.status = { type: 'active' }; result = { turn: { id: 'new-turn' } };
     } else result = {};
-    return result;
+    return result as T;
   }
-  async respond(id: string | number, result: any): Promise<void> { this.responses.push({ id, result }); }
+  async respond(id: RequestId, result: unknown): Promise<void> { this.responses.push({ id, result }); }
 }
 class FakeChat implements ChatPort {
-  sent: { channel: string; delivery: Delivery; nonce: string; id: string }[] = [];
-  edits: { channel: string; id: string; delivery: Delivery }[] = [];
+  sent: Array<{ channel: string; delivery: Delivery; nonce: string; id: string }> = [];
+  edits: Array<{ channel: string; id: string; delivery: Delivery }> = [];
   fail = false;
   missing = new Set<string>();
-  created: { thread: ThreadDescriptor; replacing?: string }[] = [];
+  created: Array<{ thread: ThreadDescriptor; replacing?: string }> = [];
   async checkThread(channel: string): Promise<void> { if (this.missing.has(channel)) throw new MissingThreadError(channel); }
   async createThread(thread: ThreadDescriptor, replacing?: string): Promise<string> {
     this.created.push({ thread, replacing }); return `created-${this.created.length}`;
@@ -79,12 +84,12 @@ class FakeChat implements ChatPort {
     await this.checkThread(channel); this.edits.push({ channel, id, delivery });
   }
 }
-const cleanup: (() => void | Promise<void>)[] = [];
-afterEach(async () => { for (const fn of cleanup.splice(0).reverse()) await fn(); });
+const cleanup: Array<() => void | Promise<void>> = [];
+afterEach(async () => { for (const fn of cleanup.splice(0).toReversed()) await fn(); });
 function fixture(store = new Store(':memory:'), settings = config) {
   store.saveBinding({ ...binding });
   const codex = new FakeCodex(); const chat = new FakeChat();
-  const bridge = new Bridge(settings, codex, store, chat, () => {});
+  const bridge = new Bridge({ config: settings, codex, store, chat, log: () => {} });
   cleanup.push(() => store.close()); cleanup.push(() => bridge.stop());
   return { bridge, codex, chat, store };
 }
@@ -94,13 +99,14 @@ function approval(id: string | number = 9): ApprovalRequest {
 
 test('discovery stops when the daemon cycles through previously visited pages', async () => {
   const { bridge, codex } = fixture();
-  const cursors: (string | null)[] = [];
+  const cursors: Array<string | null> = [];
   const request = codex.request.bind(codex);
-  codex.request = async <T>(method: string, params: Record<string, string | null> = {}) => {
+  codex.request = async <T>(method: string, params?: Record<string, string | null>) => {
     if (method !== 'thread/loaded/list') return request<T>(method, params);
-    cursors.push(params.cursor ?? null);
-    if (cursors.length > 3) throw Error('Requested a fourth page');
-    return { data: [], nextCursor: params.cursor === 'a' ? 'b' : 'a' } as T;
+    cursors.push(params?.cursor ?? null);
+    if (cursors.length > 3) throw new Error('Requested a fourth page');
+    const page = { data: [], nextCursor: params?.cursor === 'a' ? 'b' : 'a' };
+    return page as T;
   };
   await expect(bridge.codexSessions.sessions()).rejects.toThrow('repeated a page');
   expect(cursors).toEqual([null, 'a', 'b']);
@@ -109,7 +115,7 @@ test('discovery stops when the daemon cycles through previously visited pages', 
 test('discovery skips ephemeral sessions before requesting history or creating a Discord thread', async () => {
   const store = new Store(':memory:');
   const codex = new FakeCodex(); const chat = new FakeChat();
-  const bridge = new Bridge({ ...config, autoDiscover: true }, codex, store, chat);
+  const bridge = new Bridge({ config: { ...config, autoDiscover: true }, codex, store, chat });
   try {
     codex.thread.ephemeral = true;
     expect(await bridge.codexSessions.sessions()).toEqual([]);
@@ -126,24 +132,24 @@ test.each(['command', 'diff'])('late %s details repair the same pending prompt a
   const { bridge, codex, store } = fixture();
   const packet: ApprovalRequest = kind === 'command' ? approval() : { id: 7, method: 'item/fileChange/requestApproval',
     params: { threadId: 't1', turnId: 'turn1', itemId: 'patch' } };
-  if (kind === 'command') delete packet.params!.command;
+  if (kind === 'command') delete packet.params.command;
   await bridge.codexSessions.serverRequest(structuredClone(packet));
   await Bun.sleep(0); await bridge.flush();
   const prompt = store.pendingApprovals()[0]!;
   expect(prompt.reviewDelivery).toBe('unavailable');
   expect(approvalDelivery(prompt).buttons?.map(b => b.label)).toEqual(['Review privately']);
-  await expect(bridge.decide(prompt.token, 'accept', 'c1', 'alice')).rejects.toThrow('not offered');
+  await expect(bridge.decide({ token: prompt.token, action: 'accept', channelId: 'c1', userId: 'alice' })).rejects.toThrow('not offered');
   await bridge.codexSessions.notification({ method: 'item/started', params: { threadId: 't1', turnId: 'turn1', item: kind === 'command'
     ? { id: 'command1', type: 'commandExecution', command: 'git status', cwd: '/work/project' }
     : { id: 'patch', type: 'fileChange', changes: [{ path: '/work/file.txt', diff: '+actual diff' }] } } });
   expect(store.approval(prompt.token)!.reviewDelivery).toBe('pending');
-  await expect(bridge.decide(prompt.token, 'accept', 'c1', 'alice')).rejects.toThrow('not been delivered');
+  await expect(bridge.decide({ token: prompt.token, action: 'accept', channelId: 'c1', userId: 'alice' })).rejects.toThrow('not been delivered');
   await bridge.flush();
   expect(store.approval(prompt.token)!.reviewDelivery).toBe('ready');
   const repaired = store.approval(prompt.token)!.packet;
   await bridge.codexSessions.serverRequest(structuredClone(packet));
   expect(store.approval(prompt.token)!.packet).toBe(repaired);
-  await bridge.decide(prompt.token, 'accept', 'c1', 'alice');
+  await bridge.decide({ token: prompt.token, action: 'accept', channelId: 'c1', userId: 'alice' });
   expect(codex.responses).toHaveLength(1);
   await bridge.codexSessions.serverRequest(structuredClone(packet));
   expect(store.approval(prompt.token)!.state).toBe('submitted');
@@ -151,7 +157,7 @@ test.each(['command', 'diff'])('late %s details repair the same pending prompt a
 
 test('same-ID daemon replay can supply missing details without creating a second approval', async () => {
   const { bridge, store } = fixture();
-  const packet = approval(); delete packet.params!.command;
+  const packet = approval(); delete packet.params.command;
   await bridge.codexSessions.serverRequest(packet);
   const token = store.pendingApprovals()[0]!.token;
   await bridge.codexSessions.serverRequest(approval());
@@ -172,7 +178,7 @@ test('terminal completion survives history failure and later hydration repairs f
   expect(store.turnState('t1', 'turn1')!.turn.status).toBe('completed');
   expect(store.approval(prompt.token)!.state).toBe('resolved');
   expect(store.binding('t1')!.checkpoint).toBeNull();
-  await expect(bridge.decide(prompt.token, 'accept', 'c1', 'alice')).rejects.toThrow('no longer active');
+  await expect(bridge.decide({ token: prompt.token, action: 'accept', channelId: 'c1', userId: 'alice' })).rejects.toThrow('no longer active');
   codex.request = request;
   codex.turns = [{ id: 'turn1', status: 'completed', items: [{ id: 'answer', type: 'agentMessage', text: 'Recovered answer.' }] }];
   await bridge.codexSessions.sync();
@@ -185,19 +191,19 @@ test('sync brings a finished sub-agent up to date from its history when Codex wi
   store.saveBinding({ ...binding });
   store.saveBinding({ ...binding, threadId: 'child', parentThreadId: 't1', label: 'Pasteur' });
   const codex = new FakeCodex(); const chat = new FakeChat(); const logs: string[] = [];
-  const bridge = new Bridge(config, codex, store, chat, line => logs.push(line));
+  const bridge = new Bridge({ config, codex, store, chat, log: line => logs.push(line) });
   cleanup.push(() => store.close()); cleanup.push(() => bridge.stop());
   const request = codex.request.bind(codex);
   codex.request = async (method, params) => {
-    if (method === 'thread/resume' && params.threadId === 'child') throw new RpcError(-32600, 'cannot resume an unloaded multi-agent v2 sub-agent through its parent');
-    if (method === 'thread/turns/list' && params.threadId === 't1') return { data: [] } as never;
+    if (method === 'thread/resume' && params?.threadId === 'child') throw new RpcError(-32600, 'cannot resume an unloaded multi-agent v2 sub-agent through its parent');
+    if (method === 'thread/turns/list' && params?.threadId === 't1') { const empty = { data: [] }; return empty as never; }
     return request(method, params);
   };
   codex.turns = [{ id: 'turn9', status: 'completed', items: [{ id: 'answer', type: 'agentMessage', text: 'Sub-agent report.' }] }];
   await bridge.codexSessions.sync();
   expect(store.turnState('child', 'turn9')?.turn).toMatchObject({ status: 'completed', items: [{ text: 'Sub-agent report.' }] });
   expect(logs.filter(line => line.startsWith('Sync '))).toEqual([]);
-  // A session of its own that cannot be resumed is still reported.
+  // A session of its own that fails to resume is still reported.
   codex.request = async (method, params) => { if (method === 'thread/resume') throw new RpcError(-32600, 'thread not found'); return request(method, params); };
   (bridge.codexSessions as unknown as { subscribed: Set<string> }).subscribed.clear();
   await bridge.codexSessions.sync();
@@ -208,7 +214,7 @@ test('a sync that loses Codex stops there, since the next connection starts it a
   const store = new Store(':memory:');
   for (const id of ['t1', 't2', 't3']) store.saveBinding({ ...binding, threadId: id, channelId: 'c-' + id });
   const codex = new FakeCodex(); const chat = new FakeChat(); const logs: string[] = [];
-  const bridge = new Bridge(config, codex, store, chat, line => logs.push(line));
+  const bridge = new Bridge({ config, codex, store, chat, log: line => logs.push(line) });
   cleanup.push(() => store.close()); cleanup.push(() => bridge.stop());
   const request = codex.request.bind(codex);
   codex.request = async (method, params) => {
@@ -221,13 +227,13 @@ test('a sync that loses Codex stops there, since the next connection starts it a
 
   // The same holds while it attaches newly found sessions.
   const found = new Store(':memory:'); const lost = new FakeCodex(); const notes: string[] = [];
-  const discovering = new Bridge({ ...config, autoDiscover: true }, lost, found, new FakeChat(), line => notes.push(line));
+  const discovering = new Bridge({ config: { ...config, autoDiscover: true }, codex: lost, store: found, chat: new FakeChat(), log: line => notes.push(line) });
   cleanup.push(() => found.close()); cleanup.push(() => discovering.stop());
   const ask = lost.request.bind(lost);
   let reads = 0;
   lost.request = async (method, params) => {
-    if (method === 'thread/loaded/list') return { data: ['n1', 'n2', 'n3'] } as never;
-    if (method === 'thread/read') { if (++reads <= 3) return { thread: { ...lost.thread, id: params.threadId } } as never; lost.connected = false; throw new Error('Codex is disconnected'); }
+    if (method === 'thread/loaded/list') { const loaded = { data: ['n1', 'n2', 'n3'] }; return loaded as never; }
+    if (method === 'thread/read') { if (++reads <= 3) { const read = { thread: { ...lost.thread, id: params?.threadId } }; return read as never; } lost.connected = false; throw new Error('Codex is disconnected'); }
     return ask(method, params);
   };
   await discovering.codexSessions.sync();
@@ -241,24 +247,43 @@ test('an uncertain decision is not retried without fresh daemon evidence, and te
   const prompt = store.pendingApprovals()[0]!;
   const respond = codex.respond.bind(codex);
   codex.respond = async () => { throw new Error('Write outcome unknown'); };
-  await expect(bridge.decide(prompt.token, 'accept', 'c1', 'alice', undefined, 'old-click')).rejects.toThrow('Write outcome unknown');
+  await expect(bridge.decide({ token: prompt.token, action: 'accept', channelId: 'c1', userId: 'alice', interactionId: 'old-click' })).rejects.toThrow('Write outcome unknown');
   expect(store.approval(prompt.token)!.state).toBe('uncertain');
   codex.respond = respond;
-  await expect(bridge.decide(prompt.token, 'accept', 'c1', 'alice')).rejects.toThrow('no longer active');
+  await expect(bridge.decide({ token: prompt.token, action: 'accept', channelId: 'c1', userId: 'alice' })).rejects.toThrow('no longer active');
   await bridge.codexSessions.sync();
   expect(codex.responses).toHaveLength(0);
   await bridge.codexSessions.serverRequest(approval());
   await Bun.sleep(0); await bridge.flush();
   expect(store.approval(prompt.token)!.state).toBe('pending');
-  await expect(bridge.decide(prompt.token, 'accept', 'c1', 'alice', undefined, 'old-click')).rejects.toThrow('already handled');
+  await expect(bridge.decide({ token: prompt.token, action: 'accept', channelId: 'c1', userId: 'alice', interactionId: 'old-click' })).rejects.toThrow('already handled');
   expect(store.approval(prompt.token)!.state).toBe('pending');
-  await bridge.decide(prompt.token, 'decline', 'c1', 'alice', undefined, 'fresh-click');
+  await bridge.decide({ token: prompt.token, action: 'decline', channelId: 'c1', userId: 'alice', interactionId: 'fresh-click' });
   expect(codex.responses).toEqual([{ id: 9, result: { decision: 'decline' } }]);
   expect(store.db.query('SELECT interaction,actor,action FROM discord_approval_decisions WHERE token=? ORDER BY rowid').all(prompt.token))
     .toEqual([{ interaction: 'old-click', actor: 'alice', action: 'accept' }, { interaction: 'fresh-click', actor: 'alice', action: 'decline' }]);
   await bridge.codexSessions.notification({ method: 'serverRequest/resolved', params: { requestId: 9 } });
   await bridge.codexSessions.serverRequest(approval());
   expect(store.approval(prompt.token)!.state).toBe('resolved');
+});
+
+const commandItem = (id: string, command: string, status: string) => ({ id, type: 'commandExecution', command, status });
+
+test('live history replays keep completed items and apply the first completion of each new item in order', async () => {
+  const { bridge, codex, store } = fixture();
+  const linked = store.binding('t1')!;
+  codex.turns = [{ id: 'live', status: 'inProgress', items: [commandItem('first', 'original', 'completed')] }];
+  await bridge.codexSessions.reconcile(linked);
+  codex.turns[0]!.items = [
+    commandItem('first', 'stale', 'inProgress'), commandItem('next', 'starting', 'inProgress'),
+    commandItem('next', 'finished', 'completed'), commandItem('next', 'late', 'inProgress'),
+    { id: 'input', type: 'userMessage' },
+  ];
+  await bridge.codexSessions.reconcile(linked);
+  const saved = store.turnState('t1', 'live')!;
+  expect(saved.turn.items).toEqual([commandItem('first', 'original', 'completed'), commandItem('next', 'finished', 'completed'), { id: 'input', type: 'userMessage' }]);
+  expect(saved.completedItemIds).toEqual(['first', 'next']);
+  expect(saved.lastItemId).toBe('next');
 });
 
 test('terminal history without an item list preserves individual completion evidence', async () => {
@@ -322,13 +347,13 @@ test('oversized reviews explain the limit without retry loops; daemon replay aft
   const previous = config.artifacts;
   config.artifacts = { enabled: true, roots: [], maxFiles: 4, maxFileBytes: 10, maxTotalBytes: 12, cacheBytes: 1000, retentionDays: 7 };
   try {
-    const packet = approval(); packet.params!.reason = 'Review context. '.repeat(400);
+    const packet = approval(); packet.params.reason = 'Review context. '.repeat(400);
     await bridge.codexSessions.serverRequest(packet);
     await Bun.sleep(0); await bridge.flush();
     const prompt = store.pendingApprovals()[0]!;
     expect(prompt.reviewDelivery).toBe('unavailable');
     expect(chat.sent.find(s => s.delivery.approvalReview)?.delivery.buttons?.map(b => b.label)).toEqual(['Review privately']);
-    await expect(bridge.decide(prompt.token, 'accept', 'c1', 'alice')).rejects.toThrow('not been delivered');
+    await expect(bridge.decide({ token: prompt.token, action: 'accept', channelId: 'c1', userId: 'alice' })).rejects.toThrow('not been delivered');
     const delivered = chat.sent.length;
     await bridge.flush(); await bridge.flush();
     expect(chat.sent).toHaveLength(delivered);
@@ -339,7 +364,7 @@ test('oversized reviews explain the limit without retry loops; daemon replay aft
     await Bun.sleep(0); await bridge.flush();
     const replay = store.pendingApprovals().find(a => a.epoch === codex.epoch)!;
     expect(replay.reviewDelivery).toBe('ready');
-    await bridge.decide(replay.token, 'accept', 'c1', 'alice');
+    await bridge.decide({ token: replay.token, action: 'accept', channelId: 'c1', userId: 'alice' });
   } finally { config.artifacts = previous; }
 });
 
@@ -415,8 +440,8 @@ test('deleted threads move all agents, queued output and live controls without r
   expect(chat.sent.map(s => s.channel)).toEqual(Array(5).fill('created-1'));
   expect(chat.sent.some(s => s.delivery.content === 'Old delivered history')).toBe(false);
   expect(chat.sent.some(s => s.delivery.content === 'Reviewer working')).toBe(true);
-  await expect(bridge.decide(prompt.token, 'accept', 'c1', 'alice')).rejects.toThrow('no longer active');
-  await bridge.decide(prompt.token, 'accept', 'created-1', 'alice');
+  await expect(bridge.decide({ token: prompt.token, action: 'accept', channelId: 'c1', userId: 'alice' })).rejects.toThrow('no longer active');
+  await bridge.decide({ token: prompt.token, action: 'accept', channelId: 'created-1', userId: 'alice' });
   expect(codex.responses).toEqual([{ id: 9, result: { decision: 'accept' } }]);
 });
 
@@ -521,7 +546,7 @@ test('a final referenced file is snapshotted before delivery and survives retry 
   const dir = mkdtempSync(join(tmpdir(), 'discordex-file-delivery-'));
   cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
   const store = new Store(join(dir, 'state.sqlite')); const codex = new FakeCodex(); const chat = new FakeChat();
-  const bridge = new Bridge({ ...config, projectRoots: [dir] }, codex, store, chat, () => {});
+  const bridge = new Bridge({ config: { ...config, projectRoots: [dir] }, codex, store, chat, log: () => {} });
   cleanup.push(() => store.close()); cleanup.push(() => bridge.stop());
   store.saveBinding({ ...binding, cwd: dir }); codex.thread.cwd = dir;
   await Bun.write(join(dir, 'plan.md'), '# Original plan');
@@ -569,7 +594,7 @@ test('usage reads fresh account limits and remembers separate parent/subagent co
   codex.threadUsage = { threadId: 't1', estimatedUsageCreditsMicros: 1, estimatedUsageUsdMicros: 1_250_000, nativeUsageUsdMicros: 3_000_000, groups: [] };
   expect((await bridge.usage('c1', 'alice')).content).toContain('**Session cost · $3.00**');
   // A daemon without the request still shows the rest of the card.
-  codex.threadUsage = Error('Method not found');
+  codex.threadUsage = new Error('Method not found');
   const older = await bridge.usage('c1', 'alice');
   expect(older.content).toContain('60% left');
   expect(older.content).not.toContain('Session cost');
@@ -614,7 +639,7 @@ test('usage rejects unauthorized users, unknown channels, and excluded projects 
 
 test('reconnect recovers one final card and ignores replayed completed items', async () => {
   const { bridge, codex, chat, store } = fixture();
-  codex.thread.model = 'new-session-model'; // Must not be attributed to older history.
+  codex.thread.model = 'new-session-model'; // Older history carries no model, even though the session has one now.
   codex.turns = [{ id: 'turn1', status: 'completed', completedAt: 10, items: [
     { id: 'comment', type: 'agentMessage', phase: 'commentary', text: 'Working' },
     { id: 'private', type: 'reasoning', text: 'internal reasoning' },
@@ -629,6 +654,35 @@ test('reconnect recovers one final card and ignores replayed completed items', a
   expect(chat.sent[0]!.delivery.card?.footer).toBe('Codex · Complete');
   expect(chat.edits).toHaveLength(0);
   expect(store.binding('t1')!.checkpoint).toBe('turn1');
+});
+
+function historyTurn(i: number): Turn {
+  return { id: 'turn-' + i, status: 'completed', itemsView: 'full',
+    items: [{ id: 'item-' + i, type: 'agentMessage', text: 'Reply ' + i }] };
+}
+
+test('linked sessions poll a small page, recover the entire backlog in order and stop at the checkpoint', async () => {
+  const { bridge, codex, store, chat } = fixture();
+  codex.turns = Array.from({ length: 100 }, (_, i) => historyTurn(i));
+  store.saveBinding({ ...binding, checkpoint: 'turn-99' });
+  const poll = async () => {
+    codex.calls.length = 0;
+    await bridge.codexSessions.reconcile(store.binding('t1')!);
+    return codex.calls.map(c => [c.params.cursor, c.params.limit, c.params.itemsView]);
+  };
+  expect(await poll()).toEqual([[null, 2, 'full']]);
+  expect(store.outgoing()).toHaveLength(0);
+  codex.turns.push(historyTurn(100));
+  expect(await poll()).toEqual([[null, 2, 'full']]);
+  expect(store.binding('t1')!.checkpoint).toBe('turn-100');
+  codex.turns.push(...Array.from({ length: 53 }, (_, i) => historyTurn(i + 101)));
+  expect(await poll()).toEqual([[null, 2, 'full'], ['2', 50, 'full'], ['52', 50, 'full']]);
+  expect(store.binding('t1')!.checkpoint).toBe('turn-153');
+  await bridge.flush();
+  await bridge.flush();
+  expect(chat.sent.map(m => m.delivery.content)).toEqual(Array.from({ length: 54 }, (_, i) => 'Reply ' + (100 + i)));
+  expect(await poll()).toEqual([[null, 2, 'full']]);
+  expect(store.outgoing()).toHaveLength(0);
 });
 
 test('history before first attachment is not exported, but an already-active turn is', async () => {
@@ -691,13 +745,14 @@ test('an inbox containing only delivered inputs requires no thread or queue read
 test('concurrent friends are queued in order with attribution and duplicate Discord IDs are ignored', async () => {
   const { bridge, codex } = fixture();
   await Promise.all([
-    bridge.serial(() => bridge.submit('c1', 'm1', 'alice', 'Alice', 'Fix the bug')),
-    bridge.serial(() => bridge.submit('c1', 'm2', 'bob', 'Bob', 'Add coverage')),
-    bridge.serial(() => bridge.submit('c1', 'm1', 'alice', 'Alice', 'Fix the bug')),
+    bridge.serial(() => bridge.submit({ channelId: 'c1', id: 'm1', userId: 'alice', name: 'Alice', text: 'Fix the bug' })),
+    bridge.serial(() => bridge.submit({ channelId: 'c1', id: 'm2', userId: 'bob', name: 'Bob', text: 'Add coverage' })),
+    bridge.serial(() => bridge.submit({ channelId: 'c1', id: 'm1', userId: 'alice', name: 'Alice', text: 'Fix the bug' })),
   ]);
   const adds = codex.calls.filter(c => c.method === 'thread/queue/add');
   expect(adds.map(c => c.params.clientUserMessageId)).toEqual(['m1', 'm2']);
-  expect(adds[1]!.params.input[0].text).toContain('Bob; user ID: bob');
+  const bobInput = adds[1]!.params.input as Array<{ text: string }>;
+  expect(bobInput[0]!.text).toContain('Bob; user ID: bob');
   expect(codex.calls.filter(c => c.method === 'thread/queue/start')).toHaveLength(1);
   expect(codex.calls.some(c => c.method === 'turn/steer')).toBe(false);
 });
@@ -708,20 +763,20 @@ test('lost steering receipts recover once from matching history after restart wi
   const path = join(dir, 'state.sqlite');
   const firstStore = new Store(path); firstStore.saveBinding(binding);
   const firstCodex = new FakeCodex();
-  const before = new Bridge(config, firstCodex, firstStore, new FakeChat(), () => {});
+  const before = new Bridge({ config, codex: firstCodex, store: firstStore, chat: new FakeChat(), log: () => {} });
   const longText = 'Keep the complete instruction. '.repeat(150);
   firstCodex.turns = [{ id: 'active', status: 'inProgress' }];
   const request = firstCodex.request.bind(firstCodex);
-  firstCodex.request = async <T>(method: string, params?: any): Promise<T> => {
+  firstCodex.request = async <T>(method: string, params?: JsonObject): Promise<T> => {
     if (method === 'turn/steer') throw new Error('Response lost');
     return request<T>(method, params);
   };
   try {
-    expect(await before.control('c1', 'steer', longText, 'alice', 'Alice', 'interaction', 'original-response')).toBe('Unconfirmed');
+    expect(await before.control({ channelId: 'c1', action: 'steer', text: longText, userId: 'alice', name: 'Alice', interactionId: 'interaction', responseId: 'original-response' })).toBe('Unconfirmed');
     expect(firstStore.outgoing()).toHaveLength(0);
   } finally { await before.stop(); firstStore.close(); }
   const { codex, bridge, store, chat } = fixture(new Store(path));
-  await expect(bridge.control('c1', 'steer', 'ignored', 'alice', 'Alice', 'no-turn')).rejects.toThrow('no active turn');
+  await expect(bridge.control({ channelId: 'c1', action: 'steer', text: 'ignored', userId: 'alice', name: 'Alice', interactionId: 'no-turn' })).rejects.toThrow('no active turn');
   store.saveBinding({ ...binding, channelId: 'elsewhere', threadId: 'other' });
   const item = { type: 'userMessage', id: 'u', clientId: 'interaction' };
   for (const [threadId, turnId] of [['other', 'active'], ['t1', 'different']]) {
@@ -744,24 +799,25 @@ test('queued images use the native protocol and uncertain acceptance retains the
   const images = [{ type: 'image' as const, url: 'data:image/png;base64,c25hcHNob3Q=' }];
   codex.failAdd = true;
   codex.thread.status = { type: 'active' };
-  await bridge.submit('c1', 'image1', 'alice', 'Alice', '', images);
+  await bridge.submit({ channelId: 'c1', id: 'image1', userId: 'alice', name: 'Alice', text: '', images });
   expect(JSON.parse(store.inputs()[0]!.images)).toEqual(images);
   expect(store.inputs()[0]!.state).toBe('unknown');
   codex.failAdd = false;
   await bridge.codexSessions.sync();
   const adds = codex.calls.filter(c => c.method === 'thread/queue/add');
-  expect(adds).toHaveLength(1); expect(adds[0]!.params.input[1]).toEqual(images[0]);
+  const imageInput = adds[0]!.params.input as unknown[];
+  expect(adds).toHaveLength(1); expect(imageInput[1]).toEqual(images[0]);
   expect(store.inputs()[0]!.state).toBe('queued');
   expect(JSON.parse(store.inputs()[0]!.images)).toEqual(images);
   await bridge.codexSessions.notification({ method: 'item/started', params: { threadId: 't1', turnId: 'turn1', item: { id: 'u1', type: 'userMessage', clientId: 'image1' } } });
   expect(store.inputs()[0]!.state).toBe('delivered'); expect(store.inputs()[0]!.images).toBe('[]');
-  expect(await bridge.submit('c1', 'image1', 'alice', 'Alice', '', images)).toBe('duplicate');
+  expect(await bridge.submit({ channelId: 'c1', id: 'image1', userId: 'alice', name: 'Alice', text: '', images })).toBe('duplicate');
 });
 
 test('uncertain submission is reconciled by client ID instead of duplicated', async () => {
   const { bridge, codex, store } = fixture();
   codex.thread.status = { type: 'active' }; codex.failAdd = true;
-  expect(await bridge.submit('c1', 'm1', 'alice', 'Alice', 'Hello')).toBe('unknown');
+  expect(await bridge.submit({ channelId: 'c1', id: 'm1', userId: 'alice', name: 'Alice', text: 'Hello' })).toBe('unknown');
   codex.failAdd = false;
   await bridge.codexSessions.sync();
   expect(store.inputs()[0]!.state).toBe('queued');
@@ -781,7 +837,7 @@ test('uncertain input already consumed by Codex is recovered from history', asyn
 test('an accepted message leaving the queue before history arrives is not a delivery failure', async () => {
   const { bridge, codex, store, chat } = fixture();
   codex.thread.status = { type: 'active' };
-  await bridge.submit('c1', 'm1', 'alice', 'Alice', 'Hello');
+  await bridge.submit({ channelId: 'c1', id: 'm1', userId: 'alice', name: 'Alice', text: 'Hello' });
   codex.queue = []; // Another client consumed it; the user item has not been persisted yet.
   await bridge.codexSessions.sync(); await bridge.flush();
   expect(store.inputs()[0]!.state).toBe('queued');
@@ -795,12 +851,12 @@ test('an accepted message leaving the queue before history arrives is not a deli
 test('automatic consumption on queue/add does not trigger a second start', async () => {
   const { bridge, codex, store } = fixture();
   const request = codex.request.bind(codex);
-  codex.request = async (method, params) => {
-    const result = await request(method, params);
+  codex.request = async <T>(method: string, params?: JsonObject) => {
+    const result = await request<T>(method, params);
     if (method === 'thread/queue/add') { codex.queue = []; codex.thread.status = { type: 'active' }; }
     return result;
   };
-  await bridge.submit('c1', 'm1', 'alice', 'Alice', 'Hello');
+  await bridge.submit({ channelId: 'c1', id: 'm1', userId: 'alice', name: 'Alice', text: 'Hello' });
   expect(codex.calls.filter(c => c.method === 'thread/queue/start')).toHaveLength(0);
   expect(store.inputs()[0]!.state).toBe('queued');
 });
@@ -808,7 +864,7 @@ test('automatic consumption on queue/add does not trigger a second start', async
 test('another client winning the final queue/start race is reconciled without an error', async () => {
   const { codex, store, chat } = fixture();
   const logs: string[] = [];
-  const bridge = new Bridge(config, codex, store, chat, text => logs.push(text));
+  const bridge = new Bridge({ config, codex, store, chat, log: text => logs.push(text) });
   cleanup.push(() => bridge.stop());
   const request = codex.request.bind(codex);
   codex.request = async (method, params) => {
@@ -819,7 +875,7 @@ test('another client winning the final queue/start race is reconciled without an
     }
     return request(method, params);
   };
-  await bridge.submit('c1', 'm1', 'alice', 'Alice', 'Hello');
+  await bridge.submit({ channelId: 'c1', id: 'm1', userId: 'alice', name: 'Alice', text: 'Hello' });
   expect(logs).toEqual([]);
   expect(store.inputs()[0]!.state).toBe('delivered');
 });
@@ -829,7 +885,7 @@ test('a genuinely uncertain submission warning is corrected when delivery is lat
   store.addInput('m1', 't1', 'hello'); store.inputState('m1', 'submitting'); store.inputState('m1', 'unknown');
   codex.thread.status = { type: 'active' };
   await bridge.codexSessions.sync(); await bridge.flush();
-  // The notice is a reply to the message it is about, so nobody has to look up a message ID.
+  // The notice is a reply to the message it is about.
   expect(chat.sent[0]!.delivery).toMatchObject({ content: 'Could not confirm that Codex received this message. It may already have acted on it. Check its latest reply before sending it again.', replyTo: 'm1' });
   codex.turns = [{ id: 'turn1', status: 'inProgress', items: [{ id: 'u1', type: 'userMessage', clientId: 'm1' }] }];
   await bridge.codexSessions.sync(); await bridge.flush();
@@ -841,12 +897,12 @@ test('a genuinely uncertain submission warning is corrected when delivery is lat
 
 test('unauthorized users and projects cannot submit or approve', async () => {
   const { bridge, codex, store } = fixture();
-  await expect(bridge.submit('c1', 'm1', 'outsider', 'Eve', 'run it')).rejects.toThrow('not configured');
+  await expect(bridge.submit({ channelId: 'c1', id: 'm1', userId: 'outsider', name: 'Eve', text: 'run it' })).rejects.toThrow('not configured');
   await bridge.codexSessions.serverRequest(approval());
   const a = store.pendingApprovals()[0]!;
-  await expect(bridge.decide(a.token, 'accept', 'c1', 'bob')).rejects.toThrow('approver');
+  await expect(bridge.decide({ token: a.token, action: 'accept', channelId: 'c1', userId: 'bob' })).rejects.toThrow('approver');
   store.saveBinding({ ...binding, cwd: '/work-other/private' });
-  await expect(bridge.submit('c1', 'm2', 'alice', 'Alice', 'run it')).rejects.toThrow('outside');
+  await expect(bridge.submit({ channelId: 'c1', id: 'm2', userId: 'alice', name: 'Alice', text: 'run it' })).rejects.toThrow('outside');
   expect(codex.responses).toHaveLength(0);
 });
 
@@ -854,9 +910,9 @@ test('one approval decision is sent, only offered decisions are accepted, and lo
   const { bridge, codex, store, chat } = fixture();
   await bridge.codexSessions.serverRequest(approval()); await bridge.flush();
   const a = store.pendingApprovals()[0]!;
-  await expect(bridge.decide(a.token, 'acceptForSession', 'c1', 'alice')).rejects.toThrow('not offered');
-  await bridge.decide(a.token, 'accept', 'c1', 'alice');
-  await expect(bridge.decide(a.token, 'accept', 'c1', 'alice')).rejects.toThrow('no longer active');
+  await expect(bridge.decide({ token: a.token, action: 'acceptForSession', channelId: 'c1', userId: 'alice' })).rejects.toThrow('not offered');
+  await bridge.decide({ token: a.token, action: 'accept', channelId: 'c1', userId: 'alice' });
+  await expect(bridge.decide({ token: a.token, action: 'accept', channelId: 'c1', userId: 'alice' })).rejects.toThrow('no longer active');
   expect(codex.responses).toEqual([{ id: 9, result: { decision: 'accept' } }]);
   await bridge.codexSessions.notification({ method: 'serverRequest/resolved', params: { threadId: 't1', requestId: 9 } });
   await bridge.flush();
@@ -868,8 +924,8 @@ test('a subcommand callback without its own command cannot borrow the parent com
   const { bridge, store } = fixture();
   store.saveItem('t1', { id: 'command1', type: 'commandExecution', command: 'parent-command' });
   const packet = approval();
-  delete packet.params!.command;
-  packet.params!.approvalId = 'child-callback';
+  delete packet.params.command;
+  packet.params.approvalId = 'child-callback';
   await bridge.codexSessions.serverRequest(packet);
   const prompt = store.pendingApprovals()[0]!;
   expect(approvalDelivery(prompt).buttons?.map(b => b.label)).toEqual(['Review privately']);
@@ -880,12 +936,12 @@ test.each(['accept', 'cancel'])('terminal input shows the callback keystrokes an
   const { bridge, codex, store } = fixture();
   store.saveItem('t1', { id: 'command1', type: 'commandExecution', command: 'unrelated parent command' });
   const packet = approval('stdin-rpc');
-  Object.assign(packet.params!, { approvalId: 'stdin-callback', kind: 'writeStdin', command: undefined, availableDecisions: ['accept', 'cancel'] });
+  Object.assign(packet.params, { approvalId: 'stdin-callback', kind: 'writeStdin', command: undefined, availableDecisions: ['accept', 'cancel'] });
   await bridge.codexSessions.serverRequest(packet);
   await bridge.flush();
   const { token } = store.pendingApprovals()[0]!;
-  await expect(bridge.decide(token, 'accept', 'c1', 'alice')).rejects.toThrow();
-  packet.params!.command = "write_stdin --session-id 15815 '\f'";
+  await expect(bridge.decide({ token, action: 'accept', channelId: 'c1', userId: 'alice' })).rejects.toThrow();
+  packet.params.command = "write_stdin --session-id 15815 '\f'";
   await bridge.codexSessions.serverRequest(packet);
   await bridge.flush();
   const card = approvalDelivery(store.approval(token)!);
@@ -894,9 +950,9 @@ test.each(['accept', 'cancel'])('terminal input shows the callback keystrokes an
   expect(card.content).not.toContain('\f');
   expect(card.content).not.toContain('unrelated parent command');
   expect(card.buttons?.map(b => b.label)).toEqual(['Send input once', 'Cancel turn']);
-  await expect(bridge.decide(token, 'decline', 'c1', 'alice')).rejects.toThrow('not offered');
-  await expect(bridge.decide(token, action, 'c1', 'bob')).rejects.toThrow('approver');
-  await bridge.decide(token, action, 'c1', 'alice');
+  await expect(bridge.decide({ token, action: 'decline', channelId: 'c1', userId: 'alice' })).rejects.toThrow('not offered');
+  await expect(bridge.decide({ token, action, channelId: 'c1', userId: 'bob' })).rejects.toThrow('approver');
+  await bridge.decide({ token, action, channelId: 'c1', userId: 'alice' });
   expect(codex.responses).toEqual([{ id: 'stdin-rpc', result: { decision: action } }]);
 });
 
@@ -911,11 +967,11 @@ test('a client message ID observed on another thread cannot confirm local delive
 
 test('authorized approvers can decide requests containing machine paths from Discord', async () => {
   const { bridge, codex, store } = fixture();
-  const packet = approval(); packet.params!.command = 'rm /home/alice/private/report.md';
+  const packet = approval(); packet.params.command = 'rm /home/alice/private/report.md';
   await bridge.codexSessions.serverRequest(packet);
   const prompt = store.pendingApprovals()[0]!;
-  await expect(bridge.decide(prompt.token, 'accept', 'c1', 'bob')).rejects.toThrow('approver');
-  await bridge.decide(prompt.token, 'accept', 'c1', 'alice');
+  await expect(bridge.decide({ token: prompt.token, action: 'accept', channelId: 'c1', userId: 'bob' })).rejects.toThrow('approver');
+  await bridge.decide({ token: prompt.token, action: 'accept', channelId: 'c1', userId: 'alice' });
   expect(store.approval(prompt.token)!.state).toBe('submitted');
   expect(codex.responses).toEqual([{ id: 9, result: { decision: 'accept' } }]);
 });
@@ -925,12 +981,12 @@ test('reconnect invalidates old prompts even when a new connection reuses the sa
   await bridge.codexSessions.serverRequest(approval('9'));
   const old = store.pendingApprovals()[0]!;
   codex.epoch = 'connection-2';
-  await expect(bridge.decide(old.token, 'accept', 'c1', 'alice')).rejects.toThrow('no longer active');
+  await expect(bridge.decide({ token: old.token, action: 'accept', channelId: 'c1', userId: 'alice' })).rejects.toThrow('no longer active');
   await bridge.codexSessions.serverRequest(approval('9'));
   const fresh = store.pendingApprovals().find(a => a.epoch === 'connection-2')!;
   expect(fresh.token).not.toBe(old.token);
   await Bun.sleep(0); await bridge.flush();
-  await bridge.decide(fresh.token, 'decline', 'c1', 'alice');
+  await bridge.decide({ token: fresh.token, action: 'decline', channelId: 'c1', userId: 'alice' });
   expect(codex.responses).toEqual([{ id: '9', result: { decision: 'decline' } }]);
 });
 
@@ -940,7 +996,7 @@ test('permission approval grants exactly the requested scope for one turn', asyn
     threadId: 't1', turnId: 'turn1', permissions: { network: { enabled: true }, fileSystem: null },
   } });
   await Bun.sleep(0); await bridge.flush();
-  await bridge.decide(store.pendingApprovals()[0]!.token, 'accept', 'c1', 'alice');
+  await bridge.decide({ token: store.pendingApprovals()[0]!.token, action: 'accept', channelId: 'c1', userId: 'alice' });
   expect(codex.responses[0]!.result).toEqual({ permissions: { network: { enabled: true } }, scope: 'turn' });
 });
 
@@ -951,12 +1007,12 @@ test('multi-question responses keep question IDs, and secret questions use priva
   ] } };
   await bridge.codexSessions.serverRequest(packet);
   await Bun.sleep(0); await bridge.flush();
-  await bridge.decide(store.pendingApprovals()[0]!.token, 'answer', 'c1', 'alice', { a: 'First', b: 'Simpler' });
+  await bridge.decide({ token: store.pendingApprovals()[0]!.token, action: 'answer', channelId: 'c1', userId: 'alice', answers: { a: 'First', b: 'Simpler' } });
   expect(codex.responses[0]!.result).toEqual({ answers: { a: { answers: ['First'] }, b: { answers: ['Simpler'] } } });
   await bridge.codexSessions.serverRequest({ ...packet, id: 8, params: { ...packet.params, questions: [{ id: 's', question: 'Secret', isSecret: true }] } });
   const secret = store.pendingApprovals().find(a => a.rpcId === '8')!;
   expect(approvalDelivery(secret).buttons?.map(b => b.label)).toEqual(['Review privately']);
-  await expect(bridge.decide(secret.token, 'answer', 'c1', 'alice', { s: 'secret' })).rejects.toThrow('not offered');
+  await expect(bridge.decide({ token: secret.token, action: 'answer', channelId: 'c1', userId: 'alice', answers: { s: 'secret' } })).rejects.toThrow('not offered');
   expect(codex.responses).toHaveLength(1);
 });
 
@@ -965,11 +1021,11 @@ test('file approvals require the actual proposed diff', async () => {
   const packet = { id: 7, method: 'item/fileChange/requestApproval', params: { threadId: 't1', turnId: 'turn1', itemId: 'patch' } };
   await bridge.codexSessions.serverRequest(packet);
   expect(approvalDelivery(store.pendingApprovals()[0]!).buttons?.map(b => b.label)).toEqual(['Review privately']);
-  await expect(bridge.decide(store.pendingApprovals()[0]!.token, 'accept', 'c1', 'alice')).rejects.toThrow('not offered');
+  await expect(bridge.decide({ token: store.pendingApprovals()[0]!.token, action: 'accept', channelId: 'c1', userId: 'alice' })).rejects.toThrow('not offered');
   expect(codex.responses).toHaveLength(0);
   store.saveItem('t1', { id: 'patch', type: 'fileChange', changes: [{ path: '/work/a', diff: '+hello' }] });
   await bridge.codexSessions.serverRequest({ ...packet, id: 8 });
-  const a = store.pendingApprovals().find(a => a.rpcId === '8')!;
+  const a = store.pendingApprovals().find(p => p.rpcId === '8')!;
   expect(approvalDelivery(a).content).toContain('+hello');
   expect(approvalDelivery(a).buttons?.map(b => b.label)).toEqual(['Approve once', 'Decline', 'Cancel turn', 'Review privately']);
 });
@@ -979,9 +1035,9 @@ test('command approval controls and authorization honor restricted and structure
   await bridge.codexSessions.serverRequest({ ...approval(10), params: { ...approval().params, availableDecisions: ['decline', { acceptWithExecpolicyAmendment: { execpolicy_amendment: ['git'] } }] } });
   const restricted = store.pendingApprovals()[0]!;
   expect(approvalDelivery(restricted).buttons?.map(b => b.label)).toEqual(['Decline', 'Review privately']);
-  await expect(bridge.decide(restricted.token, 'accept', 'c1', 'alice')).rejects.toThrow('not offered');
-  await expect(bridge.decide(restricted.token, 'cancel', 'c1', 'alice')).rejects.toThrow('not offered');
-  await bridge.decide(restricted.token, 'decline', 'c1', 'alice');
+  await expect(bridge.decide({ token: restricted.token, action: 'accept', channelId: 'c1', userId: 'alice' })).rejects.toThrow('not offered');
+  await expect(bridge.decide({ token: restricted.token, action: 'cancel', channelId: 'c1', userId: 'alice' })).rejects.toThrow('not offered');
+  await bridge.decide({ token: restricted.token, action: 'decline', channelId: 'c1', userId: 'alice' });
   expect(codex.responses).toEqual([{ id: 10, result: { decision: 'decline' } }]);
 });
 
@@ -1030,7 +1086,7 @@ test('long output is preserved as an attachment and moderated/reasoning output i
 
 test('a plan Codex proposes in plan mode is the turn’s answer on its card', async () => {
   const { bridge, chat, store } = fixture();
-  const event = async (method: string, item: any) => bridge.codexSessions.notification({ method, params: { threadId: 't1', turnId: 'planning', item } });
+  const event = async (method: string, item: JsonObject) => bridge.codexSessions.notification({ method, params: { threadId: 't1', turnId: 'planning', item } });
   const tick = async () => { store.db.query('UPDATE outbox SET nextAttempt = 0').run(); await bridge.flush(); };
   await bridge.codexSessions.notification({ method: 'turn/started', params: { threadId: 't1', turn: { id: 'planning', status: 'inProgress' } } });
   await bridge.flush();
@@ -1047,7 +1103,7 @@ test('a plan Codex proposes in plan mode is the turn’s answer on its card', as
 
 test('one turn card changes from working to command and commentary to the final answer', async () => {
   const { bridge, chat, store } = fixture();
-  const event = async (method: string, item: any) => bridge.codexSessions.notification({ method, params: { threadId: 't1', turnId: 'live', item } });
+  const event = async (method: string, item: JsonObject) => bridge.codexSessions.notification({ method, params: { threadId: 't1', turnId: 'live', item } });
   const tick = async () => { store.db.query('UPDATE outbox SET nextAttempt = 0').run(); await bridge.flush(); };
   await bridge.codexSessions.notification({ method: 'turn/started', params: { threadId: 't1', turn: { id: 'live', status: 'inProgress' } } });
   await bridge.flush();
@@ -1079,7 +1135,7 @@ test('a restart recovers active progress then edits the original message with al
   const first = new Store(path); first.saveBinding({ ...binding });
   const oldCodex = new FakeCodex();
   oldCodex.thread.model = 'original-model'; oldCodex.thread.reasoningEffort = 'high';
-  const oldBridge = new Bridge(config, oldCodex, first, new FakeChat(), () => {});
+  const oldBridge = new Bridge({ config, codex: oldCodex, store: first, chat: new FakeChat(), log: () => {} });
   await oldBridge.codexSessions.notification({ method: 'turn/started', params: { threadId: 't1', turn: { id: 'live', status: 'inProgress' } } });
   await oldBridge.flush(); await oldBridge.stop(); first.close();
   const { bridge, codex, chat, store } = fixture(new Store(path));
@@ -1150,9 +1206,9 @@ test('progress updates preserve delivery backoff and coalesce before the retry',
   await bridge.codexSessions.notification({ method: 'turn/started', params: { threadId: 't1', turn: { id: 'live', status: 'inProgress' } } });
   chat.fail = true; await bridge.flush();
   const before = store.db.query<{ nextAttempt: number }, []>('SELECT nextAttempt FROM outbox').get()!.nextAttempt;
-  for (const command of ['first', 'second', 'latest']) await bridge.codexSessions.notification({ method: 'item/started', params: {
+  for (const command of ['first', 'second', 'latest']) {await bridge.codexSessions.notification({ method: 'item/started', params: {
     threadId: 't1', turnId: 'live', item: { id: command, type: 'commandExecution', command },
-  } });
+  } });}
   expect(store.db.query<{ nextAttempt: number }, []>('SELECT nextAttempt FROM outbox').get()!.nextAttempt).toBe(before);
   chat.fail = false; await bridge.flush();
   expect(chat.sent).toHaveLength(0);
@@ -1190,7 +1246,7 @@ test('progress edits leave pending approval controls on their separate card', as
   expect(prompt.delivery.buttons).toHaveLength(2);
   expect(chat.edits.find(e => e.id === prompt.id)).toBeUndefined();
   expect(chat.edits.at(-1)!.delivery.content).toBe('Waiting for your response…');
-  await bridge.decide(store.pendingApprovals()[0]!.token, 'accept', 'c1', 'alice');
+  await bridge.decide({ token: store.pendingApprovals()[0]!.token, action: 'accept', channelId: 'c1', userId: 'alice' });
   await bridge.codexSessions.notification({ method: 'serverRequest/resolved', params: { requestId: 9 } });
   store.db.query('UPDATE outbox SET nextAttempt = 0').run(); await bridge.flush();
   expect(chat.edits.find(e => e.id === prompt.id)?.delivery.buttons).toEqual([]);
@@ -1200,9 +1256,9 @@ test('progress edits leave pending approval controls on their separate card', as
 test('subagents have independent turn cards and terminal failure states survive late events', async () => {
   const { bridge, chat, store } = fixture();
   store.saveBinding({ ...binding, threadId: 'child', parentThreadId: 't1', label: 'Reviewer' });
-  for (const threadId of ['t1', 'child']) await bridge.codexSessions.notification({ method: 'turn/started', params: {
+  for (const threadId of ['t1', 'child']) {await bridge.codexSessions.notification({ method: 'turn/started', params: {
     threadId, turn: { id: 'same-id', status: 'inProgress' },
-  } });
+  } });}
   await bridge.flush();
   expect(chat.sent).toHaveLength(2);
   await bridge.codexSessions.notification({ method: 'turn/completed', params: { threadId: 'child', turn: { id: 'same-id', status: 'failed', error: { message: 'Connection lost' } } } });
@@ -1214,19 +1270,23 @@ test('subagents have independent turn cards and terminal failure states survive 
   expect(chat.sent).toHaveLength(2);
 });
 
+interface ReviewReply {
+  content: string; flags?: number; custom_id: string;
+  components: Array<{ toJSON(): { components: Array<{ custom_id: string }> } }>;
+}
 function reviewInteraction(views: DiscordApprovalReviews, bridge: Bridge, id: string, options: {actor?: string; channel?: string; fields?: string[]} = {}) {
-  let output: any;
+  let output!: ReviewReply;
+  const capture = async (p: ReviewReply) => { output = p; };
   const interaction = {
     id: crypto.randomUUID(), guildId: '1', channelId: options.channel ?? 'c1', user: {id: options.actor ?? 'alice'}, customId: id,
     isButton: () => !options.fields, isModalSubmit: () => !!options.fields, isFromMessage: () => true,
-    reply: async (p: any) => { output = p; }, update: async (p: any) => { output = p; },
-    editReply: async (p: any) => { output = p; }, followUp: async (p: any) => { output = p; },
-    deferUpdate: async () => {}, showModal: async (p: any) => { output = p.toJSON(); },
+    reply: capture, update: capture, editReply: capture, followUp: capture,
+    deferUpdate: async () => {}, showModal: async (p: { toJSON(): ReviewReply }) => { output = p.toJSON(); },
     fields: { getTextInputValue: (index: string) => options.fields![Number(index)] },
   };
-  return views.interact(bridge, interaction as any).then(() => output);
+  return views.interact(bridge, interaction as unknown as ButtonInteraction).then(() => output);
 }
-const reviewButtons = (p: any): string[] => p.components.flatMap((r: any) => r.toJSON().components.map((b: any) => b.custom_id));
+const reviewButtons = (p: ReviewReply): string[] => p.components.flatMap(r => r.toJSON().components.map(b => b.custom_id));
 
 test('Claude permissions keep both decisions with a rejected card, an oversized attachment or a paginated review', async () => {
   const { bridge, store, chat } = fixture(new Store(':memory:'), { ...config, projectRoots:[process.cwd()] });
@@ -1235,32 +1295,33 @@ test('Claude permissions keep both decisions with a rejected card, an oversized 
   sdk.sessions.push({ sessionId: sid, summary: 'Report', lastModified: 1, cwd: process.cwd() });
   bridge.runtimes.register(new ClaudeSdkSessions(bridge, sdk.port, { ownerUserId: 'alice' }, () => {}));
   const linked = await bridge.linkSession('claude-sdk/' + sid, 'alice');
-  await bridge.serial(() => bridge.submit(linked.channelId, '900', 'alice', 'Alice', 'Write the report'));
+  await bridge.serial(() => bridge.submit({ channelId: linked.channelId, id: '900', userId: 'alice', name: 'Alice', text: 'Write the report' }));
   await bridge.flush();
   const send = chat.send.bind(chat);
   chat.send = async (channel, delivery, nonce) => {
-    if (delivery.approvalReview && delivery.card) throw Object.assign(Error('Invalid card'), { code:50035 });
+    if (delivery.approvalReview && delivery.card) throw Object.assign(new Error('Invalid card'), { code:50035 });
     return send(channel, delivery, nonce);
   };
+  const permission = { signal: new AbortController().signal, toolUseID: 'req', title: 'Write a report' };
   const verdict = (sdk.queries[0]!.options.canUseTool as CanUseTool)('Write', { content: '[REDACTED]' + 'x'.repeat(4500) },
-    { signal: new AbortController().signal, toolUseID: 'req', title: 'Write a report' } as never);
+    permission as unknown as Parameters<CanUseTool>[2]);
   for (let i = 0; i < 200 && !store.pendingApprovals().length; i++) await Bun.sleep(5);
   await bridge.flush();
   await bridge.flush();
-  const approval = store.pendingApprovals()[0]!;
-  const fallback = chat.sent.find(m => m.delivery.approvalReview?.token === approval.token)!.delivery;
+  const pending = store.pendingApprovals()[0]!;
+  const fallback = chat.sent.find(m => m.delivery.approvalReview?.token === pending.token)!.delivery;
   expect(fallback.buttons?.map(b => b.label)).toEqual(['Approve once','Decline','Cancel turn','Review privately']);
-  expect(approval.reviewDelivery).toBe('unavailable');
-  const card = approvalDelivery(approval);
+  expect(pending.reviewDelivery).toBe('unavailable');
+  const card = approvalDelivery(pending);
   const limited = prepareUploads(card, [], { ...defaultArtifacts, maxFileBytes:100 });
   expect(limited.files).toHaveLength(0);
   expect(limited.delivery.buttons?.map(b => b.label)).toEqual(['Approve once','Decline','Cancel turn','Review privately']);
   const views = new DiscordApprovalReviews(); cleanup.push(() => views.close());
-  const channel = approval.channel;
-  const panel = await reviewInteraction(views, bridge, 'dx:review:' + approval.token, {channel});
+  const channel = pending.channel;
+  const panel = await reviewInteraction(views, bridge, 'dx:review:' + pending.token, {channel});
   const buttons = reviewButtons(panel);
   expect(buttons.map(id => id.split(':').at(-1))).toEqual(['accept','decline','cancel','next-0']);
-  expect(store.approval(approval.token)?.state).toBe('pending');
+  expect(store.approval(pending.token)?.state).toBe('pending');
   await reviewInteraction(views, bridge, buttons[0]!, {channel});
   expect(await verdict).toEqual({ behavior: 'allow', toolUseID: 'req' });
 });
@@ -1269,7 +1330,7 @@ test('private review pages recover a lost attachment and send only the chosen po
   const { bridge, store, codex } = fixture();
   const views = new DiscordApprovalReviews(); cleanup.push(() => views.close());
   const rule = { acceptWithExecpolicyAmendment: { execpolicy_amendment: ['git', 'status'] } };
-  const packet = approval(); Object.assign(packet.params!, {reason:'detail '.repeat(400), availableDecisions: [rule, 'cancel']});
+  const packet = approval(); Object.assign(packet.params, {reason:'detail '.repeat(400), availableDecisions: [rule, 'cancel']});
   await bridge.codexSessions.serverRequest(packet); await bridge.flush();
   const {token} = store.pendingApprovals()[0]!;
   store.db.query("update approvals set reviewDelivery='unavailable' where token=?").run(token);
@@ -1311,15 +1372,16 @@ test('seven questions including a secret are answered across private modals with
   const last = await reviewInteraction(views, bridge, answer);
   expect(last.components).toHaveLength(2);
   await reviewInteraction(views, bridge, last.custom_id, {fields:['5','6']});
-  expect(codex.responses[0]!.result.answers.q0).toEqual({answers:['private-value']});
-  expect(codex.responses[0]!.result.answers.q6).toEqual({answers:['6']});
+  expect(answers(0).q0).toEqual({answers:['private-value']});
+  expect(answers(0).q6).toEqual({answers:['6']});
+  function answers(index: number) { return (codex.responses[index]!.result as { answers: JsonObject }).answers; }
   expect(JSON.stringify([chat.sent, chat.edits, store.approval(token), store.db.query('select * from discord_approval_decisions').all()])).not.toContain('private-value');
 });
 
 test('MCP form validation, URL and verification decisions, legacy approvals and unknown callbacks honor their wire shapes', async () => {
   const {bridge, store, codex} = fixture();
   const views = new DiscordApprovalReviews(); cleanup.push(() => views.close());
-  const send = async (id: number, method: string, params: any) => {
+  const send = async (id: number, method: string, params: ApprovalRequest['params']) => {
     await bridge.codexSessions.serverRequest({id,method,params}); await bridge.flush();
     return store.pendingApprovals().find(a => a.rpcId === String(id))!;
   };
@@ -1338,17 +1400,17 @@ test('MCP form validation, URL and verification decisions, legacy approvals and 
     panel = await reviewInteraction(views,bridge,'dx:review:'+a.token);
     expect(JSON.stringify(panel)).not.toContain('private-proof-material');
     if (mode==='openai/userVerification') expect(reviewButtons(panel).filter(Boolean).some(k => k.endsWith(':accept'))).toBe(false);
-    await reviewInteraction(views,bridge,reviewButtons(panel).find(k => k?.endsWith(':'+action))!);
+    await reviewInteraction(views,bridge,reviewButtons(panel).find(k => k.endsWith(':'+action))!);
     expect(codex.responses.at(-1)?.result).toEqual({action,content:null,_meta:null});
   }
   const legacy = await send(34, 'execCommandApproval', {conversationId:'t1',command:['git','status'],cwd:'/work/project'});
-  await bridge.decide(legacy.token,'acceptForSession','c1','alice',undefined,'legacy',legacy.packet);
+  await bridge.decide({ token: legacy.token, action: 'acceptForSession', channelId: 'c1', userId: 'alice', interactionId: 'legacy', privateReview: legacy.packet });
   expect(codex.responses.at(-1)?.result).toEqual({decision:'approved_for_session'});
   const patch = await send(35,'applyPatchApproval',{conversationId:'t1',fileChanges:{'file.txt':{type:'add',content:'test'}}});
-  await bridge.decide(patch.token,'decline','c1','alice',undefined,'patch',patch.packet);
-  expect(codex.responses.at(-1)?.result.decision.denied).toBeDefined();
+  await bridge.decide({ token: patch.token, action: 'decline', channelId: 'c1', userId: 'alice', interactionId: 'patch', privateReview: patch.packet });
+  expect((codex.responses.at(-1)!.result as { decision: { denied?: unknown } }).decision.denied).toBeDefined();
   const future = await send(36,'future/requestApproval',{threadId:'t1',turnId:'other-turn'});
-  await bridge.decide(future.token,'interrupt','c1','alice',undefined,'future',future.packet);
+  await bridge.decide({ token: future.token, action: 'interrupt', channelId: 'c1', userId: 'alice', interactionId: 'future', privateReview: future.packet });
   expect(codex.calls.at(-1)).toEqual({method:'turn/interrupt', params:{threadId:'t1',turnId:'other-turn'}});
   expect(codex.responses.some(r => r.id === 36)).toBe(false);
   expect(approvalMenu({method:'item/permissions/requestApproval',params:{permissions:{network:{enabled:true}}}}).choices.find(o=>o.action==='acceptForSession')?.result)
@@ -1358,18 +1420,18 @@ test('MCP form validation, URL and verification decisions, legacy approvals and 
 test('a changed callback with the same RPC id invalidates the previous public button and private review', async () => {
   const {bridge,store,codex} = fixture();
   const views = new DiscordApprovalReviews(); cleanup.push(() => views.close());
-  const first = approval(); first.params!.availableDecisions = ['acceptForSession','cancel'];
+  const first = approval(); first.params.availableDecisions = ['acceptForSession','cancel'];
   await bridge.codexSessions.serverRequest(first); await bridge.flush();
   const old = store.pendingApprovals()[0]!;
   const panel = await reviewInteraction(views,bridge,'dx:review:'+old.token);
   const policy = reviewButtons(panel).find(id => id.endsWith(':acceptForSession'))!;
-  const replacement = structuredClone(first); replacement.params!.availableDecisions = ['cancel'];
+  const replacement = structuredClone(first); replacement.params.availableDecisions = ['cancel'];
   await bridge.codexSessions.serverRequest(replacement); await bridge.flush();
   expect(store.approval(old.token)!.state).toBe('expired');
   expect((await reviewInteraction(views,bridge,policy)).content).toContain('no longer active');
   const fresh = store.resolveApproval(codex.epoch,first.id)!;
   expect(fresh.token).not.toBe(old.token);
-  await expect(bridge.decide(old.token,'cancel','c1','alice')).rejects.toThrow('no longer active');
-  await bridge.decide(fresh.token,'cancel','c1','alice');
-  expect(codex.responses).toEqual([{id:first.id!,result:{decision:'cancel'}}]);
+  await expect(bridge.decide({ token: old.token, action: 'cancel', channelId: 'c1', userId: 'alice' })).rejects.toThrow('no longer active');
+  await bridge.decide({ token: fresh.token, action: 'cancel', channelId: 'c1', userId: 'alice' });
+  expect(codex.responses).toEqual([{id:first.id,result:{decision:'cancel'}}]);
 });

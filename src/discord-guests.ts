@@ -7,7 +7,8 @@ import {
   escapeMarkdown,
   type ChatInputCommandInteraction
 } from 'discord.js';
-import type { GuestAction } from './board-guests.js';
+import { guestActions, type GuestAction, type GuestPanel } from './board-guests.js';
+import type { BoardService } from './board-service.js';
 
 const effects: Record<GuestAction, string> = {
   restrict:
@@ -21,14 +22,57 @@ const effects: Record<GuestAction, string> = {
   withdraw:
     'Access to this channel ends. Withdrawing a member also withdraws this channel from their agents. Inviting the member again will not restore those agent invitations.'
 };
+type Spaces = NonNullable<BoardService['spaces']>;
+type GuestView = Awaited<ReturnType<Spaces['guestAccess']>>['view'];
+type Save = (control: GuestPanel | { kind: 'guestRoster'; name: string; target: string; after: number }) => string;
+
+function guestAction(value: string | null) {
+  if (value === null) return null;
+  const action = guestActions.find(known => known === value);
+  if (!action) throw new Error('Choose an invitation or withdrawal action for this channel.');
+  return action;
+}
+
 function guestOptions(options: ChatInputCommandInteraction['options'], member: string) {
-  const agent = options.getString('agent'), person = options.getUser('member');
-  if (agent && person) throw Error('Choose one member or agent.');
+  const agent = options.getString('agent'); const person = options.getUser('member');
+  if (agent && person) throw new Error('Choose one member or agent.');
   const name = options.getString('board', true).trim();
   const target = agent ? 'agent:' + agent : 'discord:' + (person?.id ?? member);
-  const action = options.getString('action') as GuestAction | null, path = options.getString('path') ?? '';
-  if (path && !action) throw Error('Choose an invitation or withdrawal action for this channel.');
+  const action = guestAction(options.getString('action')); const path = options.getString('path') ?? '';
+  if (path && !action) throw new Error('Choose an invitation or withdrawal action for this channel.');
   return { name, target, action, path };
+}
+
+function rosterPage(lines: string[], channels: GuestView['channels'], start: number) {
+  let end = start;
+  for (const item of channels.slice(start, start + 10)) {
+    const line = '`' + item.path + '` · ' + item.rights;
+    if (lines.join('\n').length + line.length > 3800 && end > start) break;
+    lines.push(line);
+    end++;
+  }
+  return end;
+}
+
+function rosterButtons(lines: string[], view: GuestView, { name, target, after, save }: { name: string; target: string; after: number; save: Save }) {
+  const end = rosterPage(lines, view.channels, after);
+  if (view.guest && !view.channels.length) lines.push('No channel invitations.');
+  if (end >= view.channels.length) return [];
+  return [discordButton(save({ kind: 'guestRoster', name, target, after: end }), 'More invitations')];
+}
+
+function actionButtons(lines: string[], { action, path, panel, save }: { action: GuestAction; path: string; panel: GuestPanel | undefined; save: Save }) {
+  if (path) lines.push('Channel `' + path + '`');
+  if (!panel) { lines.push('Confirmed · ' + labels[action]); return []; }
+  lines.push(effects[action]);
+  return [discordButton(save(panel), labels[action], ButtonStyle.Primary)];
+}
+
+function guestHeading(target: string, guest: boolean, name: string) {
+  return [
+    target.startsWith('discord:') ? '<@' + target.slice(8) + '>' : 'Agent `' + target.slice(6) + '`',
+    (guest ? 'Guest on ' : 'Member on ') + escapeMarkdown(name)
+  ];
 }
 
 export const interactGuests: BoardButtonHandler = savedForumPanel({
@@ -37,47 +81,14 @@ export const interactGuests: BoardButtonHandler = savedForumPanel({
 }, async (spaces, member, source, save) => {
   const selection = source.kind === 'command' ? guestOptions(source.options, member) : source.control;
   const { name, target } = selection;
-  const action = 'action' in selection ? selection.action : undefined, path = 'path' in selection ? selection.path : '';
+  const action = 'action' in selection ? selection.action : undefined; const path = 'path' in selection ? selection.path : '';
   const confirmation = source.kind === 'control' && source.control.kind === 'guestAccess'
     ? { panel: source.control, request: source.token } : undefined;
-  const result = await spaces.guestAccess(member, name, target, action ?? undefined, path, confirmation);
-  const view = result.view;
-  const lines = [
-    target.startsWith('discord:') ? '<@' + target.slice(8) + '>' : 'Agent `' + target.slice(6) + '`',
-    (view.guest ? 'Guest on ' : 'Member on ') + escapeMarkdown(name)
-  ];
-  const buttons: ButtonBuilder[] = [];
-  if (action) {
-    if (path) lines.push('Channel `' + path + '`');
-    if (result.panel) {
-      lines.push(effects[action]);
-      buttons.push(
-        discordButton(
-          save(result.panel),
-          labels[action],
-          ButtonStyle.Primary
-        )
-      );
-    } else lines.push('Confirmed · ' + labels[action]);
-  } else {
-    let end = 'after' in selection ? selection.after : 0;
-    const start = end;
-    while (end < view.channels.length && end < start + 10) {
-      const item = view.channels[end]!,
-        line = '`' + item.path + '` · ' + item.rights;
-      if (lines.join('\n').length + line.length > 3800 && end > start) break;
-      lines.push(line);
-      end++;
-    }
-    if (view.guest && !view.channels.length) lines.push('No channel invitations.');
-    if (end < view.channels.length)
-      buttons.push(
-        discordButton(
-          save({ kind: 'guestRoster', name, target, after: end }),
-          'More invitations'
-        )
-      );
-  }
+  const result = await spaces.guestAccess({ member, input: name, target, action: action ?? undefined, path, confirmation });
+  const lines = guestHeading(target, result.view.guest, name);
+  const buttons: ButtonBuilder[] = action
+    ? actionButtons(lines, { action, path, panel: result.panel, save })
+    : rosterButtons(lines, result.view, { name, target, after: 'after' in selection ? selection.after : 0, save });
   return {
     content: '', embeds: [{ title: 'Guest access', description: lines.join('\n') }],
     components: buttonRows(buttons)

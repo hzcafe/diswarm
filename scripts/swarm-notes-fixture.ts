@@ -6,16 +6,16 @@ import type { ThreadChannel } from 'discord.js';
 import { boardCli, type BoardService } from '../src/board-service.js';
 import { interactNotes } from '../src/discord-notes.js';
 
-export async function verifyForumNotes(
-  board: BoardService,
-  dir: string,
-  channel: ThreadChannel,
-  member: string,
-  task: string,
-  message: string,
-  bytes: Buffer,
-  file: InputAttachment & { id: string }
-) {
+export async function verifyForumNotes({ board, dir, channel, member, task, message, bytes, file }: {
+  board: BoardService;
+  dir: string;
+  channel: ThreadChannel;
+  member: string;
+  task: string;
+  message: string;
+  bytes: Buffer;
+  file: InputAttachment & { id: string };
+}) {
   const notes = board.notes;
   assert(notes);
   const scope = notes.member(member, channel.id);

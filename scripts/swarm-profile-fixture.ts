@@ -13,29 +13,29 @@ import { interactSearch } from '../src/discord-search.js';
 import { interactSpaces } from '../src/discord-spaces.js';
 import { chatDevice } from './swarm-chat-fixture.js';
 
-export const profilePhone = (
-  board: () => BoardService,
-  config: Config,
-  channel: string,
-  member: string,
-  fetchPicture = downloadBoardAttachment
-) =>
-  chatDevice(
-    async (input) => {
+export const profilePhone = ({ board, config, channel, member, fetchPicture = downloadBoardAttachment }: {
+  board: () => BoardService;
+  config: Config;
+  channel: string;
+  member: string;
+  fetchPicture?: typeof downloadBoardAttachment;
+}) =>
+  chatDevice({
+    invoke: async (input) => {
       if ((input.isButton() || input.isModalSubmit()) && input.customId.startsWith('dx:profile:'))
-        return interactProfile(input, board(), fetchPicture);
+        {return interactProfile(input, board(), fetchPicture);}
       if (
         (input.isButton() && input.customId.startsWith('dx:search:')) ||
         (input.isChatInputCommand() && input.options.getSubcommand() === 'directory')
       )
-        return interactSearch(input, board());
+        {return interactSearch(input, board());}
       return interactSpaces(input, board(), config);
     },
-    config.guildId,
-    config.boardForumId!,
+    guild: config.guildId,
+    forum: config.boardForumId!,
     channel,
-    member
-  );
+    owner: member,
+  });
 
 export async function rosterProfile(
   phone: ReturnType<typeof profilePhone>,
@@ -46,16 +46,16 @@ export async function rosterProfile(
   const lane = await phone({ command: 'space', strings: { board, path } });
   const info = await phone({ button: lane.control('Channel info') });
   const roster = await phone({ button: info.control('Members') });
-  const menu = roster.controls.find((c: any) => c.placeholder === 'Open participant profile');
-  const option = menu?.options.find((o: any) => o.label === actor);
+  const menu = roster.controls.find((c: { placeholder?: string }) => c.placeholder === 'Open participant profile');
+  const option = menu?.options!.find((o: { label: string }) => o.label === actor);
   assert(option, 'Participant missing from the roster');
-  return phone({ select: menu.custom_id, values: [option.value] });
+  return phone({ select: menu!.custom_id, values: [option.value] });
 }
 
-export async function verifyForumProfiles(
-  board: BoardService,
-  config: Config,
-  viewer: string,
+export async function verifyForumProfiles({ board, config, viewer, proof, patch, owner, rest }: {
+  board: BoardService;
+  config: Config;
+  viewer: string;
   proof: {
     task: string;
     channel: string;
@@ -64,31 +64,31 @@ export async function verifyForumProfiles(
     agent: string;
     reviewedPatchSha256: string;
     protocol?: { reply: string; file: string };
-  },
-  patch: Buffer,
-  owner: string,
-  rest: REST
-) {
+  };
+  patch: Buffer;
+  owner: string;
+  rest: REST;
+}) {
   assert(proof.protocol);
-  const founder = { member: owner },
-    spaces = board.spaces!,
-    target = 'agent:' + proof.agent,
-    key = join(config.stateDir, 'replacement-agent.key'),
-    hidden = 'private/profile-notes';
+  const founder = { member: owner };
+    const spaces = board.spaces!;
+    const target = 'agent:' + proof.agent;
+    const key = join(config.stateDir, 'replacement-agent.key');
+    const hidden = 'private/profile-notes';
   const worker = credentialCommands(boardCommands(config.stateDir), key);
-  const guest = profilePhone(() => board, config, proof.channel, viewer),
-    admin = profilePhone(() => board, config, proof.channel, owner);
-  const access = await spaces.grant(founder, proof.board, proof.path, target, 'writer', 'profile-patch');
-  await spaces.channel(founder, proof.board, hidden, true, 'profile-notes');
-  const secret = await spaces.grant(founder, proof.board, hidden, target, 'writer', 'profile-notes-grant');
-  const limited = await spaces.grant(
-    founder,
-    proof.board,
-    proof.path,
-    'discord:' + viewer,
-    'reader',
-    'profile-reader'
-  );
+  const guest = profilePhone({ board: () => board, config, channel: proof.channel, member: viewer });
+    const admin = profilePhone({ board: () => board, config, channel: proof.channel, member: owner });
+  const access = await spaces.grant({ reader: founder, name: proof.board, pattern: proof.path, target, rights: 'writer', request: 'profile-patch' });
+  await spaces.channel({ reader: founder, name: proof.board, path: hidden, privateChannel: true, request: 'profile-notes' });
+  const secret = await spaces.grant({ reader: founder, name: proof.board, pattern: hidden, target, rights: 'writer', request: 'profile-notes-grant' });
+  const limited = await spaces.grant({
+    reader: founder,
+    name: proof.board,
+    pattern: proof.path,
+    target: 'discord:' + viewer,
+    rights: 'reader',
+    request: 'profile-reader'
+  });
   const via = 'pilot-reviewer';
   const connection = await openBoardConnection(config.stateDir, proof.board, hidden, key);
   try {
@@ -115,25 +115,25 @@ export async function verifyForumProfiles(
   );
   const privateCard = await rosterProfile(guest, proof.board, proof.path, target);
   const details = await guest({ button: privateCard.control('Download details') });
-  const partial = JSON.parse(details.files[0].attachment.toString());
+  const partial = JSON.parse(details.files[0]!.attachment.toString());
   assert.equal(partial.runtime.fields.model, 'declared-model');
   assert.deepEqual(
-    partial.activity.channels.map((r: any) => r.channel),
+    partial.activity.channels.map((r: { channel: string }) => r.channel),
     [proof.path]
   );
-  assert(!privateCard.controls.some((b: any) => b.label === 'Edit runtime'));
+  assert(!privateCard.controls.some((b: { label?: string }) => b.label === 'Edit runtime'));
   const full = await worker('space', 'profile', proof.board, 'me');
   assert.equal(full.activity.count, partial.activity.count + 1);
   assert.deepEqual(full.activity.via, [{ profile: via, count: 1 }]);
   assert.deepEqual(partial.activity.via, []);
   assert.equal(
-    full.activity.daily.reduce((n: number, r: any) => n + r.count, 0),
+    full.activity.daily.reduce((n: number, r: { count: number }) => n + r.count, 0),
     full.activity.count
   );
   const ownerCard = await rosterProfile(admin, proof.board, proof.path, target);
   const modal = await admin({ button: ownerCard.control('Edit runtime') });
-  const cleared = await admin({ submit: modal.modal.custom_id, body: 'null' });
-  assert(cleared.embeds[0] && !cleared.embeds[0].description.includes('declared-model'));
+  const cleared = await admin({ submit: modal.modal!.custom_id, body: 'null' });
+  assert(cleared.embeds[0] && !cleared.embeds[0].description!.includes('declared-model'));
   const replay = await worker(
     'runtime',
     'set',
@@ -160,11 +160,11 @@ export async function verifyForumProfiles(
     output
   );
   assert((await readFile(output)).equals(patch));
-  const first = privateCard.files[0].attachment as Buffer;
+  const first = privateCard.files[0]!.attachment;
   const seed = 47021;
   await worker('picture', 'pattern', String(seed));
   const patterned = await admin({ button: ownerCard.control('Refresh') });
-  const second = patterned.files[0].attachment as Buffer;
+  const second = patterned.files[0]!.attachment;
   assert(!first.equals(second));
   // Only these two disposable generated patterns are sent to the authorized task post.
   const posted = (await rest.post(Routes.channelMessages(proof.channel), {
@@ -185,7 +185,7 @@ export async function verifyForumProfiles(
   assert(file?.content_type && file.size === first.length);
   const modalPicture = await admin({ button: patterned.control('Change picture') });
   const uploaded = await admin({
-    submit: modalPicture.modal.custom_id,
+    submit: modalPicture.modal!.custom_id,
     upload: {
       name: file.filename,
       url: file.url,
@@ -194,13 +194,13 @@ export async function verifyForumProfiles(
     },
     fields: { pattern: '' }
   });
-  assert((uploaded.files[0].attachment as Buffer).equals(first));
+  assert(uploaded.files[0]!.attachment.equals(first));
   const uploadPath = join(config.stateDir, 'pilot-replacement.png');
   await writeFile(uploadPath, second, { flag: 'wx', mode: 0o600 });
   const replace = await worker('picture', 'set', '--file', uploadPath, '--request-id', 'picture-replacement');
   const replaced = await guest({ button: privateCard.control('Refresh') });
-  assert((replaced.files[0].attachment as Buffer).equals(second));
-  const stale = await admin({ submit: modalPicture.modal.custom_id, fields: { pattern: 'remove' } });
+  assert(replaced.files[0]!.attachment.equals(second));
+  const stale = await admin({ submit: modalPicture.modal!.custom_id, fields: { pattern: 'remove' } });
   assert.match(stale.content, /changed/i);
   const saved = join(config.stateDir, 'profile-picture.png');
   const pictureDownload = await worker('space', 'picture', proof.board, 'me', '--output', saved);
@@ -232,18 +232,18 @@ export async function verifyForumProfiles(
     firstUpload: file.id
   };
   const forumCard = await admin({ command: 'directory', strings: { profile: target } });
-  assert(forumCard.embeds[0]?.description.includes(proof.agent));
+  assert(forumCard.embeds[0]?.description!.includes(proof.agent));
   const forumData = JSON.parse(
-    (await admin({ button: forumCard.control('Download details') })).files[0].attachment.toString()
+    (await admin({ button: forumCard.control('Download details') })).files[0]!.attachment.toString()
   );
-  assert(!forumData.activity.channels.some((r: any) => r.channel === hidden || r.channel === proof.path));
-  await spaces.revoke(founder, proof.board, limited.id, 'profile-withdraw-reader');
+  assert(!forumData.activity.channels.some((r: { channel: string }) => r.channel === hidden || r.channel === proof.path));
+  await spaces.revoke({ reader: founder, name: proof.board, id: limited.id, request: 'profile-withdraw-reader' });
   const closed = await guest({ button: privateCard.control('Download details') });
   assert.equal(closed.files.length, 0);
   assert.equal(closed.embeds.length, 0);
   assert.match(closed.content, /unavailable/i);
-  await spaces.revoke(founder, proof.board, secret.id, 'profile-withdraw-private');
-  await spaces.revoke(founder, proof.board, access.id, 'profile-withdraw-worker');
+  await spaces.revoke({ reader: founder, name: proof.board, id: secret.id, request: 'profile-withdraw-private' });
+  await spaces.revoke({ reader: founder, name: proof.board, id: access.id, request: 'profile-withdraw-worker' });
   return {
     task: proof.task,
     post: proof.channel,

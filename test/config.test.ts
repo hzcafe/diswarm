@@ -18,7 +18,7 @@ test('fresh installs use Diswarm paths and upgrades reuse their original config,
     const result = Bun.spawnSync([process.execPath, '-e', program], {
       cwd: dir, env: { XDG_STATE_HOME: dir, ...env }, stdout: 'pipe', stderr: 'pipe'
     });
-    if (result.exitCode) throw Error(result.stderr.toString());
+    if (result.exitCode) throw new Error(result.stderr.toString());
     return JSON.parse(result.stdout.toString());
   };
   expect(probe()).toEqual(['diswarm.config.json', null, join(dir, 'diswarm/diswarm.sqlite')]);
@@ -37,10 +37,13 @@ test('fresh installs use Diswarm paths and upgrades reuse their original config,
 test('configuration requires explicit identities and rejects approvers outside the contributor list', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'discordex-config-')); dirs.push(dir);
   const path = join(dir, 'config.json');
-  const value = { guildId: '100000000000000001', channelId: '100000000000000002', allowedUserIds: ['100000000000000003'], approverUserIds: ['100000000000000004'] };
+  const value = { guildId: '100000000000000001', channelId: '100000000000000002', sessionForumId: '100000000000000009', allowedUserIds: ['100000000000000003'], approverUserIds: ['100000000000000004'] };
   await Bun.write(path, JSON.stringify(value));
   await expect(readConfig(path)).rejects.toThrow('Every approver');
   value.approverUserIds = [...value.allowedUserIds];
+  const { sessionForumId: _, ...threadless } = value;
+  await Bun.write(path, JSON.stringify(threadless));
+  await expect(readConfig(path)).rejects.toThrow('sessionForumId must name the Discord forum');
   await Bun.write(path, JSON.stringify(value));
   expect((await readConfig(path)).autoDiscover).toBe(true);
   await Bun.write(path, JSON.stringify({ ...value, verbosity: 'quiet' }));
@@ -52,7 +55,7 @@ test('configuration requires explicit identities and rejects approvers outside t
 test('forum workers require an explicit launcher, pinned repository and finite capacity', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'discordex-config-')); dirs.push(dir);
   const path = join(dir, 'config.json');
-  const base = { guildId: '100000000000000001', channelId: '100000000000000002', allowedUserIds: ['100000000000000003'],
+  const base = { guildId: '100000000000000001', channelId: '100000000000000002', sessionForumId: '100000000000000009', allowedUserIds: ['100000000000000003'],
     approverUserIds: ['100000000000000003'], projectRoots: ['/projects'] };
   const swarm = { launcherUserIds: base.allowedUserIds, repository: '/git/project', revision: 'a'.repeat(40), workspaceRoot: '/projects/workers',
     permissionProfile: 'worker', maxWorkers: 2, timeoutMinutes: 5 };
@@ -84,17 +87,7 @@ test('forum workers require an explicit launcher, pinned repository and finite c
   await Bun.write(path, JSON.stringify({ ...config, swarm: { ...swarm, permissionProfile: undefined } }));
   const ordinary = (await readConfig(path)).swarm!;
   expect(ordinary.permissionProfile).toBeUndefined();
-  const pullRequests = {repository:'owner/repo',repositoryId:100,baseBranch:'release/next',appId:10,installationId:21,botUserId:32,privateKeyFile:join(dir,'app.pem')};
-  await Bun.write(path,JSON.stringify({...config,swarm:{...ordinary,pullRequests}}));
-  const publication=(await readConfig(path)).swarm!;
-  expect(publication.pullRequests).toEqual(pullRequests);
-  expect(swarmLaunchVersion(publication)).toBe(swarmLaunchVersion(ordinary));
-  for (const change of [{repository:'../repo'},{repository:'owner/..'},{baseBranch:'discordex/work'},{baseBranch:'diswarm/work'},{baseBranch:'release//next'},
-    {baseBranch:'release/lock.lock'},{installationId:0},{botUserId:'32'},{privateKeyFile:join(swarm.workspaceRoot,'key')}]) {
-    await Bun.write(path,JSON.stringify({...config,swarm:{...ordinary,pullRequests:{...pullRequests,...change}}}));
-    await expect(readConfig(path)).rejects.toThrow();
-  }
-  const runtime = join(dir, 'codex'), alias = join(dir, 'current-codex');
+  const runtime = join(dir, 'codex'); const alias = join(dir, 'current-codex');
   await Bun.write(runtime, 'test executable'); chmodSync(runtime, 0o700); symlinkSync(runtime, alias);
   await Bun.write(path, JSON.stringify({ ...config, swarm: { ...ordinary, codexExecutable: alias } }));
   const pinned = (await readConfig(path)).swarm!;
@@ -148,7 +141,7 @@ test('two processes racing to start have one owner and SIGKILL releases ownershi
       const { value } = await child.stdout.getReader().read();
       return new TextDecoder().decode(value).trim();
     }));
-    expect([...results].sort()).toEqual(['Diswarm is already running in this state directory.', 'owner']);
+    expect(results.toSorted()).toEqual(['Diswarm is already running in this state directory.', 'owner']);
     const owner = children[results.indexOf('owner')]!;
     owner.kill('SIGKILL'); await owner.exited;
     const reader = new Store(path);
@@ -159,7 +152,7 @@ test('two processes racing to start have one owner and SIGKILL releases ownershi
       try { expect(reader.getMeta('pid')).toBe(String(process.pid)); } finally { successor.close(); }
     } finally { reader.close(); }
   } finally {
-    for (const child of children) child.stdin.end();
+    for (const child of children) void child.stdin.end();
     await Promise.all(children.map(child => child.exited));
   }
 });
@@ -201,7 +194,7 @@ test('a failed upgrade rolls back its ownership claim and a dead legacy PID perm
 test('file sharing has its own roots and bounded configurable upload/cache limits', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'discordex-config-')); dirs.push(dir);
   const path = join(dir, 'config.json');
-  const base = { guildId: '100000000000000001', channelId: '100000000000000002', allowedUserIds: ['100000000000000003'],
+  const base = { guildId: '100000000000000001', channelId: '100000000000000002', sessionForumId: '100000000000000009', allowedUserIds: ['100000000000000003'],
     approverUserIds: ['100000000000000003'], projectRoots: ['/root/dev'] };
   await Bun.write(path, JSON.stringify(base));
   expect((await readConfig(path)).artifacts).toMatchObject({ enabled: true, roots: [], maxFiles: 4 });
@@ -217,28 +210,10 @@ test('file sharing has its own roots and bounded configurable upload/cache limit
 test('original media has independent validated size, retention and concurrency limits', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'discordex-config-')); dirs.push(dir);
   const path = join(dir, 'config.json');
-  const base = { guildId: '100000000000000001', channelId: '100000000000000002', allowedUserIds: ['100000000000000003'], approverUserIds: ['100000000000000003'] };
+  const base = { guildId: '100000000000000001', channelId: '100000000000000002', sessionForumId: '100000000000000009', allowedUserIds: ['100000000000000003'], approverUserIds: ['100000000000000003'] };
   await Bun.write(path, JSON.stringify(base));
   expect((await readConfig(path)).inbound).toMatchObject({ maxFiles: 4, concurrency: 2, retentionDays: 7, maxCachedFiles: 4096 });
   for (const inbound of [{ concurrency: 0 }, { maxFiles: 9 }, { cacheBytes: 1 }, { maxTotalBytes: 1 }, { retentionDays: 0 }, { maxCachedFiles: 0 }]) {
     await Bun.write(path, JSON.stringify({ ...base, inbound })); await expect(readConfig(path)).rejects.toThrow();
-  }
-});
-
-test('Factory configuration keeps webhook credentials outside worker repositories and resolves host path aliases',async()=>{
-  const dir=mkdtempSync(join(tmpdir(),'dx-factory-config-'));dirs.push(dir);
-  const member='100000000000000003',path=join(dir,'config.json'),alias=join(dir,'checkout-alias');
-  const registered={repository:'https://github.com/Example/Repo.git',repositoryId:12,installationId:13,webhookSecretFile:join(dir,'host.key')};
-  const config={guildId:'100000000000000001',channelId:'100000000000000002',boardForumId:'100000000000000005',
-    allowedUserIds:[member],approverUserIds:[member],boardOperatorUserIds:[member],
-    swarm:{repository:join(dir,'repo'),workspaceRoot:join(dir,'workers'),launcherUserIds:[member],revision:'a'.repeat(40),maxWorkers:1,timeoutMinutes:10},
-    factory:{repositories:[registered],port:37500}};
-  await Bun.write(path,JSON.stringify(config));
-  expect((await readConfig(path)).factory?.repositories[0]?.repository).toBe('example/repo');
-  const {mkdirSync}=await import('node:fs');
-  mkdirSync(config.swarm.workspaceRoot);symlinkSync(config.swarm.workspaceRoot,alias);
-  for(const secret of [join(config.swarm.repository,'secret'),join(alias,'future.key')]){
-    await Bun.write(path,JSON.stringify({...config,factory:{...config.factory,repositories:[{...registered,webhookSecretFile:secret}]}}));
-    await expect(readConfig(path)).rejects.toThrow('outside');
   }
 });

@@ -5,24 +5,24 @@ import { interactSpaces } from '../src/discord-spaces.js';
 import type { Config } from '../src/config.js';
 import { chatDevice } from './swarm-chat-fixture.js';
 
-export async function verifyForumWatchers(
-  board: BoardService,
-  config: Config,
-  channel: string,
-  owner: string,
-  agent: string,
-  key: string,
-  name: string,
-  task: string,
-  sha256: string
-) {
-  const lane = 'automation/watchers',
-    member = { member: owner },
-    marker = 'Private watcher review ' + task + ' ' + sha256;
-  const spaces = board.spaces!,
-    phone = chatDevice((i) => interactSpaces(i, board, config), config.guildId, config.boardForumId!, channel, owner);
-  await spaces.channel(member, name, lane, true, 'watch-channel');
-  const grant = await spaces.grant(member, name, lane, 'agent:' + agent, 'writer', 'watch-reader');
+export async function verifyForumWatchers({ board, config, channel, owner, agent, key, name, task, sha256 }: {
+  board: BoardService;
+  config: Config;
+  channel: string;
+  owner: string;
+  agent: string;
+  key: string;
+  name: string;
+  task: string;
+  sha256: string;
+}) {
+  const lane = 'automation/watchers';
+    const member = { member: owner };
+    const marker = 'Private watcher review ' + task + ' ' + sha256;
+  const spaces = board.spaces!;
+    const phone = chatDevice({ invoke: (i) => interactSpaces(i, board, config), guild: config.guildId, forum: config.boardForumId!, channel, owner });
+  await spaces.channel({ reader: member, name, path: lane, privateChannel: true, request: 'watch-channel' });
+  const grant = await spaces.grant({ reader: member, name, pattern: lane, target: 'agent:' + agent, rights: 'writer', request: 'watch-reader' });
   const client = await openBoardConnection(config.stateDir, name, lane, key);
   const controls = [];
   const watchers = async () => {
@@ -34,7 +34,7 @@ export async function verifyForumWatchers(
       const home = await watchers();
       const form = await phone({ button: home.control('Add watcher') });
       const preview = await phone({
-        submit: form.modal.custom_id,
+        submit: form.modal!.custom_id,
         fields: { id, event: 'message.posted', reply: id + ' checked the review' }
       });
       assert(JSON.stringify(preview.embeds).includes('Board only'));
@@ -58,27 +58,28 @@ export async function verifyForumWatchers(
         'reviewed-source'
       ])
     );
-    const generations = (await spaces.listWatchers(member, name, lane)).items.map((w) => w.generation);
+    const generations = (await spaces.listWatchers({ reader: member, name, path: lane })).items.map((w) => w.generation);
     assert.equal(generations.length, 2);
     const deadline = Date.now() + 360_000;
-    for (const gen of generations) {
+    const settle = async (gen: (typeof generations)[number]) => {
       for (;;) {
-        const w = await spaces.inspectWatcher(member, name, lane, gen);
-        if (w.effects.some((e) => e.state === 'cycle' && e.acked)) break;
+        const w = await spaces.inspectWatcher({ reader: member, name, path: lane, gen });
+        if (w.effects.some((e) => e.state === 'cycle' && e.acked)) return;
         if (Date.now() > deadline)
-          throw Error('Watcher effects did not settle in time: ' + w.state + ' ' + (w.detail ?? ''));
+          {throw new Error('Watcher effects did not settle in time: ' + w.state + ' ' + (w.detail ?? ''));}
         await Bun.sleep(1000);
       }
-    }
+    };
+    for (const gen of generations) await settle(gen);
     const feed = await fetch(client.url + '/messages?channel=' + lane, {
       headers: { authorization: 'Bearer ' + client.token }
     });
     assert(feed.ok);
     const { messages } = await feed.json();
     assert.equal(messages.length, 5);
-    assert.equal(messages.filter((m: any) => m.re === source && m.noSync).length, 4);
+    assert.equal(messages.filter((m: { re?: unknown; noSync?: boolean }) => m.re === source && m.noSync).length, 4);
     const effects = (
-      await Promise.all(generations.map((gen) => spaces.inspectWatcher(member, name, lane, gen)))
+      await Promise.all(generations.map((gen) => spaces.inspectWatcher({ reader: member, name, path: lane, gen })))
     ).flatMap((w) => w.effects);
     const emitted = effects.filter((e) => e.state === 'sent' && e.acked);
     assert.equal(emitted.length, 4);
@@ -101,6 +102,6 @@ export async function verifyForumWatchers(
     };
   } finally {
     await client.close();
-    await spaces.revoke(member, name, grant.id, 'withdraw-watcher-reader');
+    await spaces.revoke({ reader: member, name, id: grant.id, request: 'withdraw-watcher-reader' });
   }
 }

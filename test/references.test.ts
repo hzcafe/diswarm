@@ -3,11 +3,13 @@ import { ComponentType } from 'discord.js';
 import { displayReferences, presentDelivery } from '../src/references.js';
 import { fileReferences } from '../src/file-references.js';
 import { discordPayload } from '../src/components.js';
-import { approvalDelivery, card } from '../src/render.js';
+import { approvalDelivery } from '../src/approval-card.js';
+import { card } from '../src/render.js';
 import { prepareUploads } from '../src/uploads.js';
 import { defaultArtifacts } from '../src/config.js';
 import type { Artifact, UploadFile } from '../src/types.js';
 
+interface ShownComponent { type: ComponentType; content: string }
 const artifact: Artifact = { hash: 'plan', name: 'plan-12345678-1.md', kind: 'file', size: 4,
   references: ['/home/alice/project/docs/plan.md', 'docs/plan.md', 'other/copy.md'] };
 
@@ -90,7 +92,7 @@ test.each(['count', 'file bytes', 'total bytes'])('files omitted by %s retain th
   const result = prepareUploads({ content: '[Plan](docs/plan.md) [Other](/work/other.md)' }, [first, second], limits);
   expect(result.files.map(f => f.name)).toEqual([first.name]);
   expect(result.delivery.content).toBe('Plan — `plan-12345678-1.md` [Other](/work/other.md)');
-  expect(result.delivery.artifactNotes!.length).toBeGreaterThan(0);
+  expect(result.delivery.artifactNotes.length).toBeGreaterThan(0);
 });
 
 test('retained attachments support reference replacement and still count against byte limits', () => {
@@ -116,8 +118,8 @@ test('generated response files only replace references to files that fit the rem
 test('expanded filenames still fit the message limit and overflow contains no original paths', () => {
   const file: UploadFile = { ...artifact, references: ['d/a.md'], data: Buffer.from('Plan') };
   const payload = discordPayload({ content: '`d/a.md` '.repeat(300), artifacts: [file] }, [file]);
-  const components = payload.components.flatMap(c => c.toJSON().type === ComponentType.Container
-    ? (c.toJSON() as any).components : [c.toJSON()]);
+  const components = payload.components.flatMap((c): ShownComponent[] => c.toJSON().type === ComponentType.Container
+    ? (c.toJSON() as unknown as { components: ShownComponent[] }).components : [c.toJSON() as unknown as ShownComponent]);
   expect(components.filter(c => c.type === ComponentType.TextDisplay).reduce((n, c) => n + c.content.length, 0)).toBeLessThanOrEqual(4000);
   expect(payload.files.find(f => f.name === 'response.md')).toBeDefined();
   expect(JSON.stringify(payload.components)).not.toContain('d/a.md');

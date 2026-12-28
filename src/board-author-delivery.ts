@@ -4,7 +4,7 @@ import { card } from './render.js';
 import type { Delivery, UploadedFile } from './types.js';
 
 type DeliveryTask = NonNullable<Delivery['boardTask']>;
-type AuthorDelivery = Delivery & {
+export type AuthorDelivery = Delivery & {
   boardTask: DeliveryTask & { contributor: NonNullable<DeliveryTask['contributor']>; entry: number };
   card: NonNullable<Delivery['card']> & { footer: string };
 };
@@ -14,38 +14,40 @@ export function authorDelivery(
   selection: ReplySelection,
   member: string
 ): delivery is AuthorDelivery {
-  const task = delivery?.boardTask,
-    author = task?.contributor;
+  const task = delivery?.boardTask;
   return !!(
     task &&
-    task.id === selection.task &&
-    task.forum === forum &&
-    task.entry === selection.entry &&
-    !task.assigned &&
-    !task.publication &&
-    !task.decision &&
-    !task.plan &&
-    author?.member === member &&
-    author.recordAfter === selection.boundary &&
-    author.marker &&
+    ordinaryReply(task, forum, selection) &&
+    authoredBy(task, selection, member) &&
     delivery.card?.subtitle === 'discord:' + member &&
     delivery.card.footer
   );
 }
+function ordinaryReply(task: DeliveryTask, forum: string, selection: ReplySelection) {
+  return task.id === selection.task && task.forum === forum && task.entry === selection.entry &&
+    !task.assigned && !task.publication && !task.decision && !task.plan;
+}
+function authoredBy({ contributor: author }: DeliveryTask, selection: ReplySelection, member: string) {
+  return author?.member === member && author.recordAfter === selection.boundary && !!author.marker;
+}
 export const correctionFooter = (original: number, revision: number, marker: string) =>
   'Board reply ' + original + ' · Revision ' + revision + ' · ' + marker;
 
+export interface Revision {
+  entry: number;
+  message: string;
+  previous: number;
+  previousFiles: UploadedFile[];
+  text: string | null;
+  ticket?: string;
+}
+
 export function revisedDelivery(
   before: AuthorDelivery,
-  entry: number,
-  message: string,
-  previous: number,
-  previousFiles: UploadedFile[],
-  text: string | null,
-  ticket?: string
+  { entry, message, previous, previousFiles, text, ticket }: Revision
 ): Delivery {
-  const task = before.boardTask,
-    author = task.contributor;
+  const task = before.boardTask;
+  const author = task.contributor;
   return {
     ...card(
       text === null ? withdrawnReplyText : text || 'Attached evidence',

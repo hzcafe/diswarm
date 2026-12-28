@@ -14,7 +14,7 @@ type Change = { idx: number } & (
 
 // Read positions use only the native message log. Imported archives have a separate ID space.
 export class ChannelReads {
-  constructor(private store: Store) {
+  constructor(private readonly store: Store) {
     store.db
       .exec(`CREATE TABLE IF NOT EXISTS board_read_messages(space TEXT NOT NULL,path TEXT NOT NULL,id INTEGER NOT NULL,root INTEGER,principal TEXT NOT NULL,PRIMARY KEY(space,id));
       CREATE INDEX IF NOT EXISTS board_read_channel ON board_read_messages(space,path,id);
@@ -34,12 +34,12 @@ export class ChannelReads {
   async sync(space: string, dir: string) {
     const add = this.store.db.query('INSERT INTO board_read_messages VALUES(?,?,?,?,?) ON CONFLICT(space,id) DO NOTHING');
     const del = this.store.db.query('DELETE FROM board_read_messages WHERE space=? AND id=?');
-    return replayChannelLog<Change>(this.store.db, space, dir, 'reads', `
+    return replayChannelLog<Change>(this.store.db, { space, dir, index: 'reads', columns: `
       event_type AS kind, json_extract(payload,'$.channel') path, json_extract(payload,'$.re') root,
-      json_extract(payload,'$.by.principal') principal, json_extract(payload,'$.id') target`, row => {
+      json_extract(payload,'$.by.principal') principal, json_extract(payload,'$.id') target`, apply: row => {
       if (row.kind === 'message.deleted') del.run(space, row.target);
       else add.run(space, row.path, row.idx, row.root, row.principal);
-    });
+    } });
   }
   threadCounts(space: string, path: string, root: string) {
     return this.store.db
@@ -47,7 +47,7 @@ export class ChannelReads {
         { replies: number; participants: number },
         [string, string, number]
       >('SELECT count(root) replies,count(DISTINCT principal) participants FROM board_read_messages WHERE space=? AND path=? AND coalesce(root,id)=?')
-      .get(space, path, Number(root))!;
+      .get(space, path, Number(root)) ?? { replies: 0, participants: 0 };
   }
   subscription(space: string, actor: string, root: number) {
     const row = this.store.db
@@ -55,21 +55,21 @@ export class ChannelReads {
         `SELECT (SELECT follow FROM board_read_threads WHERE space=? AND actor=? AND root=?) follow,
         EXISTS(SELECT 1 FROM board_read_messages WHERE space=? AND principal=? AND coalesce(root,id)=?) automatic`
       )
-      .get(space, actor, root, space, boardPrincipal(actor), root)!;
+      .get(space, actor, root, space, boardPrincipal(actor), root) ?? { follow: null, automatic: 0 };
     return {
       following: !!(row.follow ?? row.automatic),
       mode: row.follow === null ? 'auto' : row.follow ? 'follow' : 'mute'
     };
   }
-  follow(space: string, actor: string, root: number, follow: boolean, head: number) {
+  follow(space: string, actor: string, { root, follow, head }: { root: number; follow: boolean; head: number }) {
     const current = this.subscription(space, actor, root);
     if (current.mode !== (follow ? 'follow' : 'mute'))
-      this.store.db
+      {this.store.db
         .query(
           `INSERT INTO board_read_threads(space,actor,root,follow,start) VALUES(?,?,?,?,?)
         ON CONFLICT(space,actor,root) DO UPDATE SET follow=excluded.follow,start=excluded.start`
         )
-        .run(space, actor, root, Number(follow), follow && current.following ? -1 : head);
+        .run(space, actor, root, Number(follow), follow && current.following ? -1 : head);}
     return this.subscription(space, actor, root);
   }
   private groups(space: string, actor: string, capture: ReadCapture) {
@@ -117,7 +117,7 @@ export class ChannelReads {
     return { ...totals, ...cursorPage(items, 12, item => item.key) };
   }
   mark(space: string, actor: string, capture: ReadCapture, visible: Set<string>) {
-    if (capture.path && !visible.has(capture.path)) throw Error('This Board or channel is unavailable.');
+    if (capture.path && !visible.has(capture.path)) throw new Error('This Board or channel is unavailable.');
     const paths = capture.paths.filter((path) => visible.has(path));
     this.store.db
       .transaction(() => {

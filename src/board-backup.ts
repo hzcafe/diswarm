@@ -1,7 +1,7 @@
 import { registryPath } from './install.js';
 import { Database } from 'bun:sqlite';
 import { lstatSync, openSync, closeSync } from 'node:fs';
-import { cp, lstat, mkdir, realpath, rename } from 'node:fs/promises';
+import { cp, lstat, mkdir, realpath } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 
 export async function present(path: string) {
@@ -9,7 +9,7 @@ export async function present(path: string) {
     await lstat(path);
     return true;
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return false;
     throw error;
   }
 }
@@ -19,20 +19,9 @@ export async function outputDirectory(output: string, inputs: string[], conflict
   let ancestor = requested;
   while (!(await present(ancestor))) ancestor = dirname(ancestor);
   const parent = resolve(await realpath(ancestor), relative(ancestor, requested));
-  if (inputs.some(input => parent === input || parent.startsWith(input + sep))) throw Error(conflict);
+  if (inputs.some(input => parent === input || parent.startsWith(input + sep))) throw new Error(conflict);
   await mkdir(parent, { recursive: true, mode: 0o700 });
   return parent;
-}
-
-export async function publishDirectory(build: string, destination: string) {
-  try {
-    await rename(build, destination);
-    return true;
-  } catch (error) {
-    const { code } = error as NodeJS.ErrnoException;
-    if (code === 'EEXIST' || code === 'ENOTEMPTY') return false;
-    throw error;
-  }
 }
 
 export async function copyRegular(source: string, destination: string) {
@@ -41,7 +30,7 @@ export async function copyRegular(source: string, destination: string) {
     filter: async (path) => {
       const entry = await lstat(path);
       if (!entry.isFile() && !entry.isDirectory())
-        throw new Error('The Board backup must contain regular files and directories.');
+        {throw new Error('The Board backup must contain regular files and directories.');}
       return true;
     }
   });
@@ -52,7 +41,7 @@ export async function copyBoardDatabase(source: string, destination: string) {
   const name = basename(registry);
   await copyRegular(registry, join(destination, name));
   if (await present(registry + '-wal'))
-    await copyRegular(registry + '-wal', join(destination, name + '-wal'));
+    {await copyRegular(registry + '-wal', join(destination, name + '-wal'));}
 }
 
 // The destination is private scratch space. Stage verification uses explicit journal and receipt keys.

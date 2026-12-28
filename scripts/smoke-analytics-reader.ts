@@ -22,9 +22,9 @@ if (isMainThread) {
         to: Date.now() + 1,
         tasks: []
       }
-    } satisfies ReaderJob);
+    } satisfies ReaderJob, []);
     const [reply] = (await received) as [ReaderReply];
-    if ('error' in reply) throw Error(reply.error);
+    if ('error' in reply) throw new Error(reply.error);
     assert('report' in reply.data);
     assert(reply.data.report.posters.some((p) => p.actor === 'agent:' + fixture.agent && p.messages === 1));
   } finally {

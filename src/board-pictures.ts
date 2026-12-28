@@ -9,34 +9,38 @@ import type { ParticipantProfile } from './board-profiles.js';
 
 export const maxPictureBytes = 256 * 1024;
 const unsupported = 'Choose a PNG, JPEG, GIF or WebP picture up to 256 KiB.';
-const unavailable = () => Error('This picture is unavailable.');
+const unavailable = () => new Error('This picture is unavailable.');
 export type PictureChange = { kind: 'upload'; bytes: Buffer } | { kind: 'pattern'; seed: number } | { kind: 'remove' };
 const pictureFormat = z.enum(['png', 'jpeg', 'gif', 'webp']);
 type Format = z.infer<typeof pictureFormat>;
 type StoredPicture = { revision: number; seed: number; format: Format | null; sha256: string | null };
 
+function chunk(type: string, data: Buffer) {
+  const size = Buffer.alloc(4);
+  const body = Buffer.concat([Buffer.from(type), data]);
+  const checksum = Buffer.alloc(4);
+  size.writeUInt32BE(data.length);
+  checksum.writeUInt32BE(crc32(body));
+  return Buffer.concat([size, body, checksum]);
+}
+
+function patternCell(bits: Buffer, row: number, col: number) {
+  return row >= 0 && row < 5 && col >= 0 && col < 5 && (bits[row] ?? 0) & (1 << Math.min(col, 4 - col));
+}
+
 // A small, symmetric raster generated from the actor's seed. The PNG has one RGB scanline filter per row.
 function pattern(seed: number) {
   const bits = createHash('sha256').update(String(seed)).digest();
-  const side = 56,
-    stride = 1 + side * 3;
+  const side = 56;
+  const stride = 1 + side * 3;
   const pixels = Buffer.alloc(side * stride);
   for (let y = 0; y < side; y++) {
     const row = (y >> 3) - 1;
     for (let x = 0; x < side; x++) {
-      const col = (x >> 3) - 1;
-      const filled = row >= 0 && row < 5 && col >= 0 && col < 5 && bits[row]! & (1 << Math.min(col, 4 - col));
+      const filled = patternCell(bits, row, (x >> 3) - 1);
       for (let c = 0; c < 3; c++)
-        pixels[y * stride + 1 + x * 3 + c] = filled ? 40 + (bits[5 + c]! % 135) : 244;
+        {pixels[y * stride + 1 + x * 3 + c] = filled ? 40 + ((bits[5 + c] ?? 0) % 135) : 244;}
     }
-  }
-  function chunk(type: string, data: Buffer) {
-    const size = Buffer.alloc(4),
-      body = Buffer.concat([Buffer.from(type), data]),
-      checksum = Buffer.alloc(4);
-    size.writeUInt32BE(data.length);
-    checksum.writeUInt32BE(crc32(body));
-    return Buffer.concat([size, body, checksum]);
   }
   const header = Buffer.alloc(13);
   header.writeUInt32BE(side);
@@ -52,28 +56,28 @@ function pattern(seed: number) {
 }
 
 async function uploadedFormat(bytes: Buffer): Promise<Format> {
-  if (!bytes.length || bytes.length > maxPictureBytes) throw Error(unsupported);
+  if (!bytes.length || bytes.length > maxPictureBytes) throw new Error(unsupported);
   const limit = inboundLimits.pixels;
   try {
     const mime = detectMediaFormat(bytes)?.mimeType;
     if (!mime || !['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(mime))
-      throw Error(unsupported);
+      {throw new Error(unsupported);}
     const img = sharp(bytes, { animated: true, limitInputPixels: limit, failOn: 'warning' });
     const { width, height, format } = await img.metadata();
     const decoded = pictureFormat.parse(format);
-    if (!width || !height || width * height > limit) throw Error(unsupported);
+    if (!width || !height || width * height > limit) throw new Error(unsupported);
     // Decode every frame before retaining an original that Discord will display.
     await img.stats();
     return decoded;
   } catch {
-    throw Error(unsupported);
+    throw new Error(unsupported);
   }
 }
 
 export class BoardPictures {
   constructor(
-    private store: Store,
-    private forum: string
+    private readonly store: Store,
+    private readonly forum: string
   ) {
     store.db.exec(`CREATE TABLE IF NOT EXISTS board_profile_pictures (
       forum TEXT NOT NULL, actor TEXT NOT NULL, revision INTEGER NOT NULL, seed INTEGER NOT NULL,
@@ -98,19 +102,20 @@ export class BoardPictures {
   }
   metadata(actor: string) {
     const r = this.row(actor);
+    if (!r) return { revision: 0, seed: this.defaultSeed(actor), format: 'png' as const, source: 'pattern' as const, sha256: null };
     return {
-      revision: r?.revision ?? 0,
-      seed: r?.seed ?? this.defaultSeed(actor),
-      format: r?.format ?? 'png',
-      source: r?.sha256 ? ('upload' as const) : ('pattern' as const),
-      sha256: r?.sha256 ?? null
+      revision: r.revision,
+      seed: r.seed,
+      format: r.format ?? 'png',
+      source: r.sha256 ? ('upload' as const) : ('pattern' as const),
+      sha256: r.sha256 ?? null
     };
   }
   // Callers resolve the profile or message author within the current task or named Board audience.
   file(profile: Pick<ParticipantProfile, 'actor' | 'picture'>) {
     const { actor, picture } = profile;
     if (this.metadata(actor).revision !== picture.revision)
-      throw Error('The picture changed. Refresh the profile.');
+      {throw new Error('The picture changed. Refresh the profile.');}
     const bytes =
       picture.source === 'upload'
         ? this.store.db
@@ -141,19 +146,17 @@ export class BoardPictures {
     });
   }
   async prepare(change: PictureChange) {
-    switch (change.kind) {
-      case 'upload': {
-        const format = await uploadedFormat(change.bytes);
-        const digest = sha256Hex(change.bytes);
-        return { digest, format, bytes: change.bytes, sha256: digest, seed: null };
-      }
-      case 'pattern':
-        if (!Number.isInteger(change.seed) || change.seed < 0 || change.seed > 0xffffffff)
-          throw Error('Use a pattern number from 0 to 4294967295.');
-        return { digest: 'pattern:' + change.seed, format: null, bytes: null, sha256: null, seed: change.seed };
-      case 'remove':
-        return { digest: 'remove', format: null, bytes: null, sha256: null, seed: null };
+    if (change.kind === 'upload') {
+      const format = await uploadedFormat(change.bytes);
+      const digest = sha256Hex(change.bytes);
+      return { digest, format, bytes: change.bytes, sha256: digest, seed: null };
     }
+    if (change.kind === 'pattern') {
+      if (!Number.isInteger(change.seed) || change.seed < 0 || change.seed > 0xffffffff)
+        {throw new Error('Use a pattern number from 0 to 4294967295.');}
+      return { digest: 'pattern:' + change.seed, format: null, bytes: null, sha256: null, seed: change.seed };
+    }
+    return { digest: 'remove', format: null, bytes: null, sha256: null, seed: null };
   }
   save(actor: string, revision: number, picture: Awaited<ReturnType<BoardPictures['prepare']>>) {
     this.store.db.query(

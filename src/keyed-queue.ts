@@ -11,6 +11,10 @@ export class KeyedQueue {
     return pending;
   }
 
+  busy(key: string) {
+    return this.tails.has(key);
+  }
+
   async settled() {
     await Promise.allSettled(this.tails.values());
   }
@@ -28,4 +32,19 @@ export function shareInFlight<T>(pending: Map<string, Promise<T>>, key: string, 
     finally { pending.delete(key); }
   })();
   return promise;
+}
+
+/** A finishing operation hands its slot directly to the oldest waiting caller. */
+export function limitConcurrency(capacity: () => number) {
+  const waiting: Array<() => void> = [];
+  let running = 0;
+  return async <T>(work: () => Promise<T>): Promise<T> => {
+    if (running >= capacity()) await new Promise<void>(resolve => waiting.push(resolve));
+    else running++;
+    try { return await work(); }
+    finally {
+      const next = waiting.shift();
+      if (next) next(); else running--;
+    }
+  };
 }

@@ -15,6 +15,9 @@ import {
 } from '../src/review-evidence.js';
 import { prepareWorkerCheckout } from '../src/swarm-provider.js';
 
+const gitIn = (cwd: string, ...args: string[]) =>
+  execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8' }).trim();
+
 test('verifier reports preserve legacy receipts and require severity only on confirmed findings in format 2', () => {
   const legacy = { finding: 1, disposition: 'confirmed', reason: 'The line matches.' } as const;
   const confirmed = { ...legacy, severity: 'high' } as const;
@@ -22,7 +25,7 @@ test('verifier reports preserve legacy receipts and require severity only on con
   expect(checkedVerdicts([confirmed], 1)).toEqual([legacy]);
   expect(checkedVerdicts([rejected, confirmed], 2, 2)).toEqual([confirmed, rejected]);
   for (const invalid of [legacy, { ...legacy, severity: null }, { ...rejected, finding: 1, severity: 'low' }])
-    expect(() => checkedVerdicts([invalid], 1, 2)).toThrow();
+    {expect(() => checkedVerdicts([invalid], 1, 2)).toThrow();}
 
   const wire = new AjvJsonSchemaValidator();
   const accepts = (format: 2 | undefined, verdicts: unknown[]) =>
@@ -59,8 +62,8 @@ test('report grouping covers all confirmed citations exactly once and follows th
 });
 
 test('review coverage matches the pinned Git tree including empty, dot-only, wide and non-UTF8 trees', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'dx-review-tree-')),
-    repo = join(root, 'seed');
+  const root = mkdtempSync(join(tmpdir(), 'dx-review-tree-'));
+    const repo = join(root, 'seed');
   mkdirSync(repo);
   const git = (...args: string[]) => execFileSync('git', ['-C', repo, ...args]);
   const commit = () => {
@@ -81,9 +84,9 @@ test('review coverage matches the pinned Git tree including empty, dot-only, wid
     }
     writeFileSync(Buffer.concat([Buffer.from(repo + '/odd\nname-'), Buffer.from([0xff])]), 'odd');
     symlinkSync('/does-not-exist-dx-fixture', join(repo, 'link'));
-    const revision = commit(),
-      groups = await reviewAreas(repo, revision, 4),
-      files = groups.flat();
+    const revision = commit();
+      const groups = await reviewAreas(repo, revision, 4);
+      const files = groups.flat();
     expect(groups.length).toBe(4);
     expect(
       Buffer.concat(
@@ -93,7 +96,7 @@ test('review coverage matches the pinned Git tree including empty, dot-only, wid
     expect(new Set(files.map((f) => f.id)).size).toBe(78);
     const spec = { id: 'worker', repository: repo, cwd: join(root, 'work'), revision, readOnly: true as const };
     const packet = JSON.stringify(files);
-    expect(await prepareWorkerCheckout(spec, undefined, undefined, [], packet)).toBe(revision);
+    expect(await prepareWorkerCheckout(spec, { reviewInput: packet })).toBe(revision);
     const cite = {
       file: files[0]!.id,
       line: 2,
@@ -109,7 +112,7 @@ test('review coverage matches the pinned Git tree including empty, dot-only, wid
     const input = join(spec.cwd, reviewInputFile);
     chmodSync(input, 0o600);
     writeFileSync(input, 'modified');
-    await expect(prepareWorkerCheckout(spec, undefined, undefined, [], packet)).rejects.toThrow('input changed');
+    await expect(prepareWorkerCheckout(spec, { reviewInput: packet })).rejects.toThrow('input changed');
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -120,28 +123,26 @@ test('review evidence leaves a new worker tree clean and reopens legacy evidence
   try {
     const repository = join(root, 'seed');
     mkdirSync(repository);
-    const git = (cwd: string, ...args: string[]) =>
-      execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8' }).trim();
-    git(repository, 'init', '--quiet', '--template=');
+    gitIn(repository, 'init', '--quiet', '--template=');
     writeFileSync(join(repository, 'receipt.txt'), 'first\n');
-    git(repository, 'add', 'receipt.txt');
-    git(repository, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@localhost', 'commit', '-qm', 'base');
-    const revision = git(repository, 'rev-parse', 'HEAD');
+    gitIn(repository, 'add', 'receipt.txt');
+    gitIn(repository, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@localhost', 'commit', '-qm', 'base');
+    const revision = gitIn(repository, 'rev-parse', 'HEAD');
     writeFileSync(join(repository, 'receipt.txt'), 'revised\n');
-    const data = execFileSync('git', ['-C', repository, 'diff', '--binary']),
-      hash = Bun.SHA256.hash(data, 'hex');
+    const data = execFileSync('git', ['-C', repository, 'diff', '--binary']);
+      const hash = Bun.SHA256.hash(data, 'hex');
     for (const metadata of [true, false]) {
-      const id = metadata ? 'new' : 'legacy',
-        cwd = join(root, id);
+      const id = metadata ? 'new' : 'legacy';
+        const cwd = join(root, id);
       const spec = { id, cwd, repository, revision, ...(metadata ? { reviewInMetadata: true as const } : {}) };
-      await prepareWorkerCheckout(spec, { data, hash });
+      await prepareWorkerCheckout(spec, { candidate: { data, hash } });
       const path = metadata ? `.git/review-${hash}.patch.txt` : `review-${hash}.patch.txt`;
-      expect(git(cwd, 'ls-files', '--others')).toBe(metadata ? '' : path);
-      expect(await prepareWorkerCheckout(spec, { data, hash })).toBe(revision);
-      git(cwd, 'apply', '--check', path);
+      expect(gitIn(cwd, 'ls-files', '--others')).toBe(metadata ? '' : path);
+      expect(await prepareWorkerCheckout(spec, { candidate: { data, hash } })).toBe(revision);
+      gitIn(cwd, 'apply', '--check', path);
       chmodSync(join(cwd, path), 0o600);
       writeFileSync(join(cwd, path), Buffer.alloc(data.length));
-      await expect(prepareWorkerCheckout(spec, { data, hash })).rejects.toThrow('evidence changed');
+      await expect(prepareWorkerCheckout(spec, { candidate: { data, hash } })).rejects.toThrow('evidence changed');
     }
   } finally {
     rmSync(root, { recursive: true, force: true });

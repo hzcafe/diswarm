@@ -1,6 +1,6 @@
 import type { UsageReport } from './usage.js';
 
-/** What a session last reported about itself. A missing value is unknown, never zero. */
+/** What a session last reported about itself. A missing value means unknown. */
 export interface HarnessStatus {
   model?: { id: string; name?: string };
   effort?: string;
@@ -13,8 +13,8 @@ export interface HarnessStatus {
 
 const knownWindows = new Set(['five_hour', 'seven_day']);
 export function statusUsageReport(provider: string, status: HarnessStatus | undefined, session: boolean): UsageReport {
-  if (!status) return { provider, footer: 'Reported by the session', groups: [],
-    empty: 'Usage appears after the session answers its first message.' };
+  if (!status) {return { provider, footer: 'Reported by the session', groups: [],
+    empty: 'Usage appears after the session answers its first message.' };}
   const groups = (status.limits ?? []).map(l => ({
     ...(knownWindows.has(l.id) ? {} : { label: l.label ?? l.id }),
     windows: [{ window: { usedPercent: l.usedPercent, windowDurationMins: l.windowMins, resetsAt: l.resetsAt }, fallback: l.label ?? 'Account' }],

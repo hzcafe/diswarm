@@ -7,15 +7,15 @@ import { boardPrincipal } from '../src/board-authority.js';
 async function setup() {
   const options = { boardSpaces: true, boardOperatorUserIds: [alice] };
   const f = fixture(undefined, options);
-  const key = join(f.dir, 'worker.key'),
-    lane = 'reviews/patch',
-    owner = { member: alice };
+  const key = join(f.dir, 'worker.key');
+    const lane = 'reviews/patch';
+    const owner = { member: alice };
   const { agent } = await f.run('pair', bob, 'reviewer', '--credential-file', key);
   const spaces = f.board.spaces!;
   const { name } = await spaces.create(owner, 'Pilot');
-  const grant = await spaces.grant(owner, name, '*', 'agent:' + agent, 'writer', 'grant-agent');
+  const grant = await spaces.grant({ reader: owner, name, pattern: '*', target: 'agent:' + agent, rights: 'writer', request: 'grant-agent' });
   const connection = await openBoardConnection(f.dir, name, lane, key);
-  const request = (path: string, body?: unknown, headers?: HeadersInit, signal?: AbortSignal) =>
+  const request = (path: string, body?: unknown, headers?: Record<string, string>, signal?: AbortSignal) =>
     fetch(connection.url + path, {
       method: body === undefined ? 'GET' : 'POST',
       headers: { authorization: 'Bearer ' + connection.token, 'content-type': 'application/json', ...headers },
@@ -67,11 +67,11 @@ test('published SDK and CLI use the same native Board, with exact lane grants an
     expect(api.paths['/grants']).toBeUndefined();
     expect(api.paths['/attachments/uploads']).toBeUndefined();
     expect((await request('/grants', {})).status).toBe(403);
-    await f.board.spaces!.post(owner, name, 'other', 'Private other lane', 'other');
+    await f.board.spaces!.post({ reader: owner, name, path: 'other', text: 'Private other lane', request: 'other' });
     expect((await request('/messages', { channel: 'other', text: 'outside' }, { 'x-board-can': '*=all' })).ok).toBe(
       false
     );
-    expect((await (await request('/channels')).json()).channels.some((c: any) => c.path === 'other')).toBe(false);
+    expect((await (await request('/channels')).json()).channels.some((c: { path: string }) => c.path === 'other')).toBe(false);
     expect((await request('/messages', { channel: lane, text: 'narrowed' }, { 'x-board-can': '*=read' })).ok).toBe(
       false
     );
@@ -93,7 +93,7 @@ test('published SDK and CLI use the same native Board, with exact lane grants an
     expect(err).toBe('');
     expect(code).toBe(0);
     const { id, file } = JSON.parse(out);
-    expect((await f.board.spaces!.message(owner, name, lane, id)).text).toBe('Reviewed patch');
+    expect((await f.board.spaces!.message({ reader: owner, name, path: lane, id })).text).toBe('Reviewed patch');
     const sibling = await openBoardConnection(f.dir, name, 'other', key);
     try {
       const headers = { authorization: 'Bearer ' + sibling.token, 'content-type': 'application/json' };
@@ -128,10 +128,10 @@ test('published SDK and CLI use the same native Board, with exact lane grants an
         'whoami'
       ])
     ).toBe(0);
-    await f.board.spaces!.revoke(owner, name, x.grant.id, 'revoke');
+    await f.board.spaces!.revoke({ reader: owner, name, id: x.grant.id, request: 'revoke' });
     expect((await request('/attachments/' + file)).status).toBe(404);
     for (const table of ['board_events', 'outbox', 'inputs', 'approvals', 'bindings'])
-      expect(f.store.db.query('SELECT count(*) AS n FROM ' + table).get()).toEqual({ n: 0 });
+      {expect(f.store.db.query('SELECT count(*) AS n FROM ' + table).get()).toEqual({ n: 0 });}
   } finally {
     await x.close();
   }
@@ -143,11 +143,11 @@ test('long polling and SSE resume across writes, advance filtered cursors, and n
     const { request, f, name, lane, owner } = x;
     const head = (await (await request('/events')).json()).cursor;
     const following = request('/events?after=' + head + '&wait=3');
-    await f.board.spaces!.post(owner, name, lane, 'one', 'first');
+    await f.board.spaces!.post({ reader: owner, name, path: lane, text: 'one', request: 'first' });
     const events = await (await following).json();
-    expect(events.events.some((e: any) => e.message?.text === 'one')).toBe(true);
+    expect(events.events.some((e: { message?: { text: string } }) => e.message?.text === 'one')).toBe(true);
     const after = events.cursor;
-    await f.board.spaces!.post(owner, name, 'other', 'an invisible event', 'hidden');
+    await f.board.spaces!.post({ reader: owner, name, path: 'other', text: 'an invisible event', request: 'hidden' });
     const skipped = await (await request('/events?after=' + after + '&wait=0.2')).json();
     expect(skipped.events).toEqual([]);
     expect(Number(skipped.cursor)).toBeGreaterThan(Number(after));
@@ -168,7 +168,7 @@ test('long polling and SSE resume across writes, advance filtered cursors, and n
     expect(second).not.toContain('invisible');
     const head2 = (await (await request('/events')).json()).cursor;
     const waiting = request('/events?wait=5&after=' + head2);
-    await f.board.spaces!.revoke(owner, name, x.grant.id, 'withdraw');
+    await f.board.spaces!.revoke({ reader: owner, name, id: x.grant.id, request: 'withdraw' });
     expect((await waiting).status).toBe(404);
     expect((await frames.read()).done).toBe(true);
     abort.abort();
@@ -193,12 +193,12 @@ test('two SDK connections contend for native task claims, resume a waiting pool,
     expect(create.status).toBe(201);
     const [one, two] = body.tasks;
     const replay = await (await request('/tasks/batch/batch-one')).json();
-    expect(replay.tasks.map((t: any) => t.id)).toEqual([one.id, two.id]);
+    expect(replay.tasks.map((t: { id: string }) => t.id)).toEqual([one.id, two.id]);
     const attempts = await Promise.all([
       request('/tasks/' + one.id + '/claim', {}),
       request('/tasks/' + one.id + '/claim', {})
     ]);
-    expect(attempts.map((r) => r.status).sort()).toEqual([200, 409]);
+    expect(attempts.map((r) => r.status).toSorted((low, high) => low - high)).toEqual([200, 409]);
     const held = (await attempts.find((r) => r.ok)!.json()).claim;
     const pending = request('/tasks/claim', { channel: lane, wait: 3 });
     expect(
@@ -221,7 +221,7 @@ test('two SDK connections contend for native task claims, resume a waiting pool,
         ).status
       ).toBe(404);
       f.access(async () => true);
-      expect((await f.board.spaces!.message(owner, name, lane, one.id)).text).toBe('Build');
+      expect((await f.board.spaces!.message({ reader: owner, name, path: lane, id: one.id })).text).toBe('Build');
     } finally {
       await newConnection.close();
     }
@@ -236,7 +236,7 @@ test('same-lane readers need a published reference to download staged bytes, and
     const { request, owner, lane, f, name, connection } = x;
     const peerKey = join(f.dir, 'peer.key');
     const { agent } = await f.run('pair', alice, 'second', '--credential-file', peerKey);
-    await f.board.spaces!.grant(owner, name, lane, 'agent:' + agent, 'reader', 'read-only');
+    await f.board.spaces!.grant({ reader: owner, name, pattern: lane, target: 'agent:' + agent, rights: 'reader', request: 'read-only' });
     const peer = await openBoardConnection(f.dir, name, lane, peerKey);
     try {
       const upload = await fetch(connection.url + '/attachments', {
@@ -253,11 +253,11 @@ test('same-lane readers need a published reference to download staged bytes, and
         await (await request('/messages', { re: root.id, text: 'Attached', attachments: [file.id] })).json()
       ).message;
       expect(await (await get()).text()).toBe('sample');
-      expect((await f.board.spaces!.download(owner, name, lane, reply.id, file.id)).bytes.toString()).toBe('sample');
-      await expect(f.board.spaces!.download(owner, name, lane, root.id, file.id)).rejects.toThrow('unavailable');
+      expect((await f.board.spaces!.download({ reader: owner, name, path: lane, messageId: reply.id, fileId: file.id })).bytes.toString()).toBe('sample');
+      await expect(f.board.spaces!.download({ reader: owner, name, path: lane, messageId: root.id, fileId: file.id })).rejects.toThrow('unavailable');
       expect((await request('/messages/' + reply.id + '/delete', {})).ok).toBe(true);
       expect((await get()).status).toBe(404);
-      await expect(f.board.spaces!.download(owner, name, lane, reply.id, file.id)).rejects.toThrow('unavailable');
+      await expect(f.board.spaces!.download({ reader: owner, name, path: lane, messageId: reply.id, fileId: file.id })).rejects.toThrow('unavailable');
     } finally {
       await peer.close();
     }
@@ -274,22 +274,22 @@ test('a manager previews an immutable schema and a scoped worker posts validated
     const { chatDevice } = await import('../scripts/swarm-chat-fixture.js');
     const { config, forum } = await import('./board-navigation-fixture.js');
     const { block } = await import('@vercel/board/schemas');
-    const phone = chatDevice(
-      (i) => interactSpaces(i, f.board, { ...config, boardSpaces: true, boardOperatorUserIds: [alice] }),
-      '6',
+    const phone = chatDevice({
+      invoke: (i) => interactSpaces(i, f.board, { ...config, boardSpaces: true, boardOperatorUserIds: [alice] }),
+      guild: '6',
       forum,
-      '81',
-      alice
-    );
+      channel: '81',
+      owner: alice,
+    });
     const entry = await phone({ command: 'space', strings: { board: name } });
     const schemas = await phone({ button: entry.control('Schemas') });
     const form = await phone({ button: schemas.control('Register schema') });
     const schema = { type: 'object', required: ['pass'], properties: { pass: { type: 'boolean' } } };
     const preview = await phone({
-      submit: form.modal.custom_id,
+      submit: form.modal!.custom_id,
       fields: { id: 'review@1', json: JSON.stringify(schema) }
     });
-    expect(JSON.parse(preview.files[0].attachment)).toEqual(schema);
+    expect(JSON.parse(preview.files[0]!.attachment.toString())).toEqual(schema);
     const accept = preview.control('Register this version');
     expect((await phone({ button: accept })).content).toContain('review@1');
     await f.restart();
@@ -306,7 +306,7 @@ test('a manager previews an immutable schema and a scoped worker posts validated
     const list = await phone({ command: 'space', strings: { board: name, path: lane } });
     const detail = await phone({ select: list.control('Open a message'), values: ['0'] });
     const data = await phone({ button: detail.control('Structured data (1)') });
-    expect(JSON.parse(data.files[0].attachment)).toEqual([{ schema: 'review', version: 1, data: { pass: true } }]);
+    expect(JSON.parse(data.files[0]!.attachment.toString())).toEqual([{ schema: 'review', version: 1, data: { pass: true } }]);
   } finally {
     await x.close();
   }
@@ -323,8 +323,8 @@ test('a rotated enrollment cannot finish a file download already in progress', a
       headers: { authorization: 'Bearer ' + connection.token }
     });
     const { attachment } = await staged.json();
-    const inside = Promise.withResolvers<void>(),
-      release = Promise.withResolvers<void>();
+    const inside = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
     let calls = 0;
     f.access(async () => {
       if (++calls === 2) {

@@ -1,5 +1,6 @@
 import { offeredChoice } from './approvals.js';
-import { approvalDelivery, compact } from './render.js';
+import { approvalDelivery } from './approval-card.js';
+import { compact } from './render.js';
 import type { CanUseTool, PermissionResult, PermissionUpdate } from '@anthropic-ai/claude-agent-sdk';
 import type { ApprovalResponse } from './session-harness.js';
 import type { Approval, Store } from './store.js';
@@ -63,15 +64,22 @@ interface PendingReview {
   cancel(reason: string): void;
 }
 
-export class PermissionRelay {
-  private open = new Map<string, PendingReview>();
+export interface AskOutcome<T> {
+  signal: AbortSignal;
+  refused: (reason: string) => T;
+  cancelled: () => void;
+}
 
-  constructor(private store: Store, readonly epoch: string, private ordered: (work: () => void) => void = work => work()) {}
+export class PermissionRelay {
+  private readonly open = new Map<string, PendingReview>();
+
+  constructor(private readonly store: Store, readonly epoch: string, private readonly ordered: (work: () => void) => void = work => work()) {}
 
   get size(): number { return this.open.size; }
   has(token: string): boolean { return this.open.has(token); }
 
-  ask<T>(binding: Binding, review: Review<T>, signal: AbortSignal, refused: (reason: string) => T, cancelled: () => void): Promise<T> {
+  ask<T>(binding: Binding, review: Review<T>, outcome: AskOutcome<T>): Promise<T> {
+    const { signal, refused, cancelled } = outcome;
     return new Promise<T>(resolve => {
       const { actions, id, method, params } = review;
       const previous = this.store.resolveApproval(this.epoch, id);
@@ -82,11 +90,7 @@ export class PermissionRelay {
       }
       if (state !== 'pending') return resolve(refused('This request was already closed.'));
       if (this.open.has(token)) return resolve(refused('This request is already pending.'));
-      const abort = () => this.ordered(() => {
-        if (!this.open.has(token)) return;
-        cancel('The request was cancelled.');
-        cancelled();
-      });
+      const { ordered, open } = this;
       const finish = (result: T) => {
         this.open.delete(token);
         signal.removeEventListener('abort', abort);
@@ -96,12 +100,13 @@ export class PermissionRelay {
         finish(refused(reason));
         expireLinkedApproval(this.store, token);
       };
+      function abort() { ordered(() => { if (open.has(token)) { cancel('The request was cancelled.'); cancelled(); } }); }
       const handlers = new Map<string, Answer<T>>(Object.entries(actions));
       this.open.set(token, { cancel, answer: response => {
         const answer = handlers.get(response.action);
-        if (!answer) throw Error('This decision is not offered for this request.');
+        if (!answer) throw new Error('This decision is not offered for this request.');
         return answer(result => {
-          if (!this.store.approvalState(token, 'submitted', response.receipt)) throw Error('This permission was already handled.');
+          if (!this.store.approvalState(token, 'submitted', response.receipt)) throw new Error('This permission was already handled.');
           finish(result);
           this.store.approvalState(token, 'resolved');
           publishLinkedApproval(this.store, token);
@@ -114,7 +119,7 @@ export class PermissionRelay {
 
   answer(approval: Approval, response: ApprovalResponse): void | Promise<void> {
     const entry = this.open.get(approval.token);
-    if (!entry || approval.epoch !== this.epoch || approval.state !== 'pending') throw Error('This permission cannot be answered from this thread.');
+    if (!entry || approval.epoch !== this.epoch || approval.state !== 'pending') throw new Error('This permission cannot be answered from this thread.');
     offeredChoice(approval, storedApproval(approval), response);
     return entry.answer(response);
   }

@@ -9,31 +9,31 @@ import type { Config } from '../src/config.js';
 import { interactAgentAccess } from '../src/discord-agent-access.js';
 import { chatDevice } from './swarm-chat-fixture.js';
 
-export async function verifyReaderAgent(
-  board: BoardService,
-  config: Config,
-  post: string,
-  operator: string,
-  space: string,
-  path: string,
-  pair: string,
-  senderKey: string,
-  patch: Buffer,
-  channelFile?: { reply: string; file: string }
-) {
+export async function verifyReaderAgent({ board, config, post, operator, space, path, pair, senderKey, patch, channelFile }: {
+  board: BoardService;
+  config: Config;
+  post: string;
+  operator: string;
+  space: string;
+  path: string;
+  pair: string;
+  senderKey: string;
+  patch: Buffer;
+  channelFile?: { reply: string; file: string };
+}) {
   const cli = (key: string, ...args: string[]) =>
     boardCli(config.stateDir, [...args, '--credential-file', key]).then(JSON.parse);
-  const phone = chatDevice(
-    async (i) => {
+  const phone = chatDevice({
+    invoke: async (i) => {
       if (i.isChatInputCommand() || i.isButton()) await interactAgentAccess(i, board);
     },
-    config.guildId,
-    board.tasks.forum,
-    post,
-    operator
-  );
-  const key = join(config.stateDir, 'reader-agent.key'),
-    sibling = join(config.stateDir, 'ordinary-observer-sibling.key');
+    guild: config.guildId,
+    forum: board.tasks.forum,
+    channel: post,
+    owner: operator,
+  });
+  const key = join(config.stateDir, 'reader-agent.key');
+    const sibling = join(config.stateDir, 'ordinary-observer-sibling.key');
   const { agent } = await cli(key, 'pair', operator, 'archive-reader');
   const ordinary = await cli(sibling, 'pair', operator, 'ordinary-sibling');
   const sha256 = createHash('sha256').update(patch).digest('hex');
@@ -71,7 +71,7 @@ export async function verifyReaderAgent(
   await assert.rejects(cli(key, 'space', 'post', space, path, 'reader write'), /unavailable/i);
   const connection = await openBoardConnection(config.stateDir, space, path, key);
   try {
-    const sdk = (route: string, options: RequestInit = {}) =>
+    const sdk = (route: string, options: Omit<RequestInit, 'headers'> & { headers?: Record<string, string> } = {}) =>
       fetch(connection.url + route, {
         ...options,
         headers: {
@@ -106,7 +106,7 @@ export async function verifyReaderAgent(
       () => true
     );
     for (let i = 0; !JSON.parse(await boardCli(config.stateDir, ['health'])).host.waits; i++) {
-      if (i === 100) throw Error('Reader did not park on its conversation.');
+      if (i === 100) throw new Error('Reader did not park on its conversation.');
       await Bun.sleep(25);
     }
     const restore = await phone({ command: 'agent-access', agent, strings: { action: 'restore-worker' } });

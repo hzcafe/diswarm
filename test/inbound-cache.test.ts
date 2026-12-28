@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'bun:test';
-import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, unlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, unlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { defaultInbound, type InboundConfig } from '../src/config.js';
@@ -7,8 +7,8 @@ import { InboundMediaCache, MediaCacheFull } from '../src/inbound-cache.js';
 import { Store } from '../src/store.js';
 
 const gif = { extension: 'gif', mimeType: 'image/gif' };
-const cleanup: (() => Promise<void> | void)[] = [];
-afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
+const cleanup: Array<() => Promise<void> | void> = [];
+afterEach(async () => { for (const close of cleanup.splice(0).toReversed()) await close(); });
 async function fixture(overrides: Partial<InboundConfig> = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'discordex-input-cache-'));
   cleanup.push(() => rm(dir, { recursive: true, force: true }));
@@ -51,7 +51,7 @@ test.each([
   const results = await Promise.allSettled(originals.map((bytes, i) => cache.save('m', String(i), bytes, gif)));
   expect(results[0]!.status).toBe('fulfilled');
   expect(results[1]).toMatchObject({ status: 'rejected', reason: expect.any(MediaCacheFull) });
-  expect((await cache.lookup('m', '0'))?.bytes).toEqual(originals[0]!);
+  expect((await cache.lookup('m', '0'))?.bytes).toEqual(originals[0]);
   expect(await readdir(cache.directory)).toHaveLength(1);
 });
 
@@ -89,7 +89,7 @@ test('reconciliation cleans only managed files and a private cache detects chang
   for (const name of ['notes.tmp', 'notes.txt', temp, orphan]) await writeFile(join(cache.directory, name), name);
   const bytes = Buffer.from('animation');
   const saved = await cache.save('id', 'key', bytes, gif);
-  expect((await readdir(cache.directory)).sort()).toEqual([saved.hash + '.gif', 'notes.tmp', 'notes.txt'].sort());
+  expect((await readdir(cache.directory)).toSorted()).toEqual([saved.hash + '.gif', 'notes.tmp', 'notes.txt'].toSorted());
   await chmod(saved.path, 0o600);
   await writeFile(saved.path, 'corrupted');
   await chmod(saved.path, 0o400);
@@ -107,11 +107,15 @@ test('reconciliation cleans only managed files and a private cache detects chang
   await expect(cache.lookup('id', 'key')).rejects.toThrow('private directory');
 });
 
-test('capacity reconciliation notices externally removed originals', async () => {
+test.each(['normal', 'repeated', 'replaced'])('capacity reconciliation notices externally removed originals even across identical timestamps %#', async mode => {
   const { cache } = await fixture({ maxCachedFiles: 1 });
   const saved = await cache.save('one', 'original', Buffer.from('one'), gif);
+  const stamp = new Date('2025-01-01T00:00:00Z');
+  if (mode !== 'normal') await utimes(cache.directory, stamp, stamp);
   await expect(cache.save('two', 'original', Buffer.from('two'), gif)).rejects.toThrow(MediaCacheFull);
   await unlink(saved.path);
+  if (mode === 'replaced') await writeFile(join(cache.directory, 'c'.repeat(64) + '.gif'), 'orphan');
+  if (mode !== 'normal') await utimes(cache.directory, stamp, stamp);
   await cache.save('two', 'original', Buffer.from('two'), gif);
   expect(await cache.lookup('one', 'original')).toBeUndefined();
   expect((await cache.lookup('two', 'original'))?.bytes).toEqual(Buffer.from('two'));

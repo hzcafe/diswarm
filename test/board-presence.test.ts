@@ -8,40 +8,42 @@ import { DiscordAdapter } from '../src/discord.js';
 import { alice, bob, config, fixture, forum } from './board-navigation-fixture.js';
 
 const operator = '333333333333333333';
+const poll = (signal?: AbortSignal) =>
+  boardSocketRequest('/unused', undefined, { args: ['chat-wait', '0'], profile: 'operator', request: 'stable' }, { signal });
 const setup = () => fixture(undefined, { boardOperatorUserIds: [operator], allowedUserIds: [alice, bob, operator] });
 function device(f: ReturnType<typeof setup>, member: string) {
   const cfg = { ...config, allowedUserIds: [alice, bob, operator], boardOperatorUserIds: [operator] };
-  return chatDevice(
-    (i) => (new DiscordAdapter(cfg, f.store, f.board) as any).interact(i),
-    cfg.guildId,
+  return chatDevice({
+    invoke: (i) => new DiscordAdapter(cfg, f.store, f.board)['interact'](i),
+    guild: cfg.guildId,
     forum,
-    forum,
-    member
-  );
+    channel: forum,
+    owner: member,
+  });
 }
 
 test('owner and operator presence pages check current authority, distinguish quiet and delayed listeners, and restore observations', async () => {
-  const f = setup(),
-    mobile = device(f, alice),
-    ops = device(f, operator);
+  const f = setup();
+    const mobile = device(f, alice);
+    const ops = device(f, operator);
   let now = Date.UTC(2026, 0, 6);
   const clock = spyOn(Date, 'now').mockImplementation(() => now);
   try {
-    const key = join(f.dir, 'owner.key'),
-      twinKey = join(f.dir, 'other.key');
+    const key = join(f.dir, 'owner.key');
+      const twinKey = join(f.dir, 'other.key');
     const { agent } = await f.run('pair', alice, 'Reviewer', '--credential-file', key);
     const { agent: twin } = await f.run('pair', bob, 'Reviewer', '--credential-file', twinKey);
     const worker = credentialCommands(f.run, key);
     const list = await mobile({ command: 'presence' });
     expect(list.flags).toBe(MessageFlags.Ephemeral);
-    expect(list.controls[0].options.map((v: any) => v.value)).toEqual([agent]);
+    expect(list.controls[0]!.options!.map((v: { value: string }) => v.value)).toEqual([agent]);
     const page = await mobile({ select: list.control('Choose an agent'), values: [agent] });
     expect(page.content).toContain('No observation');
     expect((await device(f, bob)({ button: page.control('Refresh') })).content).toContain('your own');
     expect((await device(f, bob)({ command: 'presence', agent })).content).toContain('unavailable');
-    expect((await ops({ command: 'presence' })).controls[0].options.map((v: any) => v.value)).toEqual([agent, twin]);
-    const root = f.root('Shared task', '81'),
-      other = f.root('Another post', '82');
+    expect((await ops({ command: 'presence' })).controls[0]!.options!.map((v: { value: string }) => v.value)).toEqual([agent, twin]);
+    const root = f.root('Shared task', '81');
+      const other = f.root('Another post', '82');
     const assign = (to: string | null) =>
       f.board.act(root.owner, crypto.randomUUID(), { action: 'assign', id: root.id, assignee: to });
     assign('agent:' + agent);
@@ -103,8 +105,8 @@ test('owner and operator presence pages check current authority, distinguish qui
 });
 
 test('an older held wait cannot replace a newer poll; a private chat remains owner-only and binds to its consent', async () => {
-  const f = setup(),
-    phone = device(f, alice);
+  const f = setup();
+    const phone = device(f, alice);
   try {
     const key = join(f.dir, 'agent.key');
     const { agent } = await f.run('pair', alice, 'Writer', '--credential-file', key);
@@ -121,7 +123,7 @@ test('an older held wait cannot replace a newer poll; a private chat remains own
     await worker('activity-poll', task.id, '--cursor', initial.checkpoint);
     const current = (await worker('presence')).poll;
     const composer = await phone({ button: (await phone({ agent })).control('Write a message') });
-    await phone({ submit: composer.modal.custom_id, body: 'Private backlog text' });
+    await phone({ submit: composer.modal!.custom_id, body: 'Private backlog text' });
     expect((await wait).items[0].body).toBe('Private backlog text');
     expect((await worker('presence')).poll).toEqual(current);
     await worker('chat-read', '0');
@@ -145,9 +147,9 @@ test('an older held wait cannot replace a newer poll; a private chat remains own
 });
 
 test('agent presence paginates enrollments independently of post grants and coalesces authenticated contact until shutdown', async () => {
-  const f = setup(),
-    phone = device(f, alice),
-    clock = spyOn(Date, 'now');
+  const f = setup();
+    const phone = device(f, alice);
+    const clock = spyOn(Date, 'now');
   try {
     let now = Date.UTC(2026, 1, 1);
     clock.mockImplementation(() => now);
@@ -158,10 +160,10 @@ test('agent presence paginates enrollments independently of post grants and coal
       if (owner === alice) ids.push(agent);
     }
     const page = await phone({ command: 'presence' });
-    expect(page.controls[0].options.map((o: any) => o.value)).toEqual(ids.slice(0, 20));
+    expect(page.controls[0]!.options!.map((o: { value: string }) => o.value)).toEqual(ids.slice(0, 20));
     const next = await phone({ button: page.control('Next agents') });
-    expect(next.controls[0].options.map((o: any) => o.value)).toEqual(ids.slice(20));
-    expect((await phone({ button: next.control('First page') })).controls[0].options[0].value).toEqual(ids[0]);
+    expect(next.controls[0]!.options!.map((o: { value: string }) => o.value)).toEqual(ids.slice(20));
+    expect((await phone({ button: next.control('First page') })).controls[0]!.options![0]!.value).toEqual(ids[0]!);
     const first = await phone({ select: page.control('Choose an agent'), values: [ids[0]!] });
     expect(first.content).toContain('No observation');
     const worker = (...args: string[]) => f.run(...args, '--credential-file', join(f.dir, 'k0'));
@@ -186,8 +188,6 @@ test('agent presence paginates enrollments independently of post grants and coal
 test('a listener retries a full Unix accept queue; aborts and mutations keep their normal behavior', async () => {
   const full = Object.assign(new TypeError('Full local accept queue'), { code: 'EAGAIN' });
   const request = spyOn(globalThis, 'fetch');
-  const poll = (signal?: AbortSignal) =>
-    boardSocketRequest('/unused', undefined, { args: ['chat-wait', '0'], profile: 'operator', request: 'stable' }, signal);
   try {
     request.mockRejectedValueOnce(full).mockResolvedValueOnce(Response.json({ recovered: true }));
     expect(await (await poll()).json()).toEqual({ recovered: true });

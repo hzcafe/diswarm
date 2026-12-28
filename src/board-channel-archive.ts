@@ -3,9 +3,10 @@ import type { Store } from './store.js';
 
 export const archivedMessage = 'This channel is archived. Reopen it to publish new work.';
 type Revision = { revision: number; archived: number; actor: string; at: number };
+export interface ArchiveChange { actor: string; request: string; expected: number; archived: boolean }
 
 export class ChannelArchives {
-  constructor(private store: Store) {
+  constructor(private readonly store: Store) {
     store.db.exec(`CREATE TABLE IF NOT EXISTS board_channel_archive_changes(
       space TEXT NOT NULL,path TEXT NOT NULL,revision INTEGER NOT NULL,archived INTEGER NOT NULL,
       actor TEXT NOT NULL,request TEXT NOT NULL,at INTEGER NOT NULL,PRIMARY KEY(space,path,revision),UNIQUE(space,actor,request));`);
@@ -38,18 +39,18 @@ export class ChannelArchives {
   }
 
   requireOpen(space: string, path: string) {
-    if (this.state(space, path).archived) throw Error(archivedMessage);
+    if (this.state(space, path).archived) throw new Error(archivedMessage);
   }
 
   middleware(space: string): Middleware[] {
     const changes = this.store.db.query('SELECT 1 FROM board_channel_archive_changes WHERE space=? LIMIT 1').get(space);
     return changes
-      ? [({ write, respond, next }) => (this.state(space, write.channel).archived ? respond(archivedMessage) : next())]
+      ? [(ctx) => (this.state(space, ctx.write.channel).archived ? ctx.respond(archivedMessage) : ctx.next())]
       : [];
   }
 
-  change(space: string, path: string, actor: string, request: string, expected: number, archived: boolean) {
-    if (!Number.isSafeInteger(expected) || expected < 0) throw Error('Use the channel revision shown by Channel info.');
+  change(space: string, path: string, { actor, request, expected, archived }: ArchiveChange) {
+    if (!Number.isSafeInteger(expected) || expected < 0) throw new Error('Use the channel revision shown by Channel info.');
     return this.store.db
       .transaction(() => {
         const prior = this.store.db
@@ -60,12 +61,12 @@ export class ChannelArchives {
           .get(space, actor, request);
         if (prior) {
           if (prior.path !== path || !!prior.archived !== archived || prior.revision !== expected + 1)
-            throw Error('This request was used for a different channel change.');
+            {throw new Error('This request was used for a different channel change.');}
           return this.state(space, path);
         }
         const current = this.state(space, path);
         if (current.revision !== expected || current.archived === archived)
-          throw Error('The channel state changed. Open Channel info again.');
+          {throw new Error('The channel state changed. Open Channel info again.');}
         this.store.db
           .query(
             'INSERT INTO board_channel_archive_changes(space,path,revision,archived,actor,request,at) VALUES(?,?,?,?,?,?,?)'

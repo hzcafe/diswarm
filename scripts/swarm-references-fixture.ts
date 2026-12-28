@@ -10,33 +10,33 @@ import type { Store } from '../src/store.js';
 import { interactSpaces } from '../src/discord-spaces.js';
 import { chatDevice, verifyPrivateForumBodies } from './swarm-chat-fixture.js';
 
-export async function verifyForumReferences(
-  board: BoardService,
-  store: Store,
-  config: Config,
-  rest: REST,
-  post: string,
-  owner: string,
-  name: string,
-  task: string,
-  agent: string,
-  patch: Buffer
-) {
-  const spaces = board.spaces!,
-    reader = { member: owner },
-    target = 'agent:' + agent;
-  const source = 'notes/start-' + task.slice(0, 8),
-    destination = 'notes/review-' + task.slice(0, 8);
-  const marker = 'Private channel reference ' + task,
-    sha256 = createHash('sha256').update(patch).digest('hex');
+export async function verifyForumReferences({ board, store, config, rest, post, owner, name, task, agent, patch }: {
+  board: BoardService;
+  store: Store;
+  config: Config;
+  rest: REST;
+  post: string;
+  owner: string;
+  name: string;
+  task: string;
+  agent: string;
+  patch: Buffer;
+}) {
+  const spaces = board.spaces!;
+    const reader = { member: owner };
+    const target = 'agent:' + agent;
+  const source = 'notes/start-' + task.slice(0, 8);
+    const destination = 'notes/review-' + task.slice(0, 8);
+  const marker = 'Private channel reference ' + task;
+    const sha256 = createHash('sha256').update(patch).digest('hex');
   const key = join(config.stateDir, 'replacement-agent.key');
   const cli = credentialCommands(boardCommands(config.stateDir), key, 'space');
-  for (const p of [source, destination]) await spaces.channel(reader, name, p, true, 'ref-' + p);
-  const sourceGrant = await spaces.grant(reader, name, source, target, 'reader', 'ref-source');
-  const destGrant = await spaces.grant(reader, name, destination, target, 'writer', 'ref-dest');
-  const { id: root } = await spaces.post(reader, name, destination, marker + ' reviewed file', 'ref-root');
+  for (const p of [source, destination]) await spaces.channel({ reader, name, path: p, privateChannel: true, request: 'ref-' + p });
+  const sourceGrant = await spaces.grant({ reader, name, pattern: source, target, rights: 'reader', request: 'ref-source' });
+  const destGrant = await spaces.grant({ reader, name, pattern: destination, target, rights: 'writer', request: 'ref-dest' });
+  const { id: root } = await spaces.post({ reader, name, path: destination, text: marker + ' reviewed file', request: 'ref-root' });
   const c = await openBoardConnection(config.stateDir, name, destination, key);
-  let file: string, message: string;
+  let file: string; let message: string;
   try {
     const headers = { authorization: 'Bearer ' + c.token };
     const upload = await fetch(c.url + '/attachments', {
@@ -63,14 +63,14 @@ export async function verifyForumReferences(
     await c.close();
   }
   const body = marker + ' #' + destination + ' and [reviewed patch](#msg/' + message + ')';
-  const { id } = await spaces.post(reader, name, source, body, 'ref-post');
-  const phone = chatDevice(
-    (i) => interactSpaces(i, board, config),
-    config.guildId,
-    config.boardForumId!,
-    post,
-    owner
-  );
+  const { id } = await spaces.post({ reader, name, path: source, text: body, request: 'ref-post' });
+  const phone = chatDevice({
+    invoke: (i) => interactSpaces(i, board, config),
+    guild: config.guildId,
+    forum: config.boardForumId!,
+    channel: post,
+    owner,
+  });
   const src = await phone({ command: 'space', strings: { board: name, path: source } });
   const original = await phone({ select: src.control('Open a message'), values: ['0'] });
   const choices = await phone({ button: original.control('Links in message') });
@@ -78,10 +78,10 @@ export async function verifyForumReferences(
   const channel = await phone({ select, values: ['0'] });
   assert(channel.content.includes(destination));
   const back = await phone({ button: channel.control('Source message') });
-  assert.equal(back.embeds[0].description, body);
+  assert.equal(back.embeds[0]!.description, body);
   const reply = await phone({ select, values: ['1'] });
   const download = await phone({ select: reply.control('Download a file'), values: ['0'] });
-  assert.deepEqual(Buffer.from(download.files[0].attachment), patch);
+  assert.deepEqual(Buffer.from(download.files[0]!.attachment), patch);
   const links = (await cli('references', name, source, id)).items;
   assert.deepEqual(
     links.map((r: { path: string; message?: string }) => [r.path, r.message]),
@@ -93,12 +93,12 @@ export async function verifyForumReferences(
   const followed = await cli('open-reference', name, source, id, links[1].key);
   assert.equal(followed.message.id, message);
   assert.equal(followed.message.attachments[0].id, file);
-  await spaces.revoke(reader, name, destGrant.id, 'ref-withdraw-dest');
+  await spaces.revoke({ reader, name, id: destGrant.id, request: 'ref-withdraw-dest' });
   assert.equal((await cli('message', name, source, id)).text, body);
   assert.deepEqual((await cli('references', name, source, id)).items, []);
   await assert.rejects(cli('open-reference', name, source, id, links[0].key), /unavailable/);
-  await spaces.grant(reader, name, destination, target, 'reader', 'ref-restore-dest');
-  await spaces.revoke(reader, name, sourceGrant.id, 'ref-withdraw-source');
+  await spaces.grant({ reader, name, pattern: destination, target, rights: 'reader', request: 'ref-restore-dest' });
+  await spaces.revoke({ reader, name, id: sourceGrant.id, request: 'ref-withdraw-source' });
   assert.equal((await cli('message', name, destination, message)).attachments[0].id, file);
   await assert.rejects(cli('open-reference', name, source, id, links[1].key), /unavailable/);
   assert(!JSON.stringify(board.tasks.events(0, task)).includes(marker));

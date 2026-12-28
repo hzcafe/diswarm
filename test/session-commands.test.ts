@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { EventEmitter } from 'node:events';
-import { ApplicationCommandOptionType, ChannelType, Events, MessageFlags, type SlashCommandBuilder } from 'discord.js';
+import { ApplicationCommandOptionType, ChannelType, Events, MessageFlags, type Client, type Interaction, type SlashCommandBuilder } from 'discord.js';
 import { Bridge } from '../src/bridge.js';
 import { defaultArtifacts, type Config } from '../src/config.js';
 import { diswarmCommand } from '../src/discord-commands.js';
@@ -9,7 +9,7 @@ import { Store } from '../src/store.js';
 import type { CodexPort, Thread } from '../src/types.js';
 
 function configuration(autoDiscover: boolean): Config {
-  return { guildId: 'guild', channelId: 'index', allowedUserIds: ['alice'], approverUserIds: [],
+  return { guildId: 'guild', channelId: 'index', sessionForumId: '300000000000000001', allowedUserIds: ['alice'], approverUserIds: [],
     autoDiscover, projectRoots: ['/work'], socketPath: '/unused', stateDir: '/unused' };
 }
 
@@ -17,12 +17,13 @@ for (const autoDiscover of [true, false]) {
   test(`session command registration with autoDiscover=${autoDiscover}`, async () => {
     const store = new Store(':memory:');
     const adapter = new DiscordAdapter(configuration(autoDiscover), store);
-    const registered: ReturnType<SlashCommandBuilder['toJSON']>[] = [];
+    const registered: Array<ReturnType<SlashCommandBuilder['toJSON']>> = [];
     adapter.client.login = async () => {
-      adapter.client.emit(Events.ClientReady, adapter.client as any);
+      adapter.client.emit(Events.ClientReady, adapter.client as Client<true>);
       return 'test-token';
     };
-    adapter.client.channels.fetch = async () => ({
+    adapter.client.channels.fetch = (async (channel: string) => channel === '300000000000000001'
+      ? { type: ChannelType.GuildForum, guildId: 'guild', flags: { has: () => false } } : ({
       type: ChannelType.GuildText, guildId: 'guild', guild: {
         commands: {
           fetch: async () => autoDiscover ? [] : [{ id: 'existing-command', type: 1, name: 'codex' }],
@@ -32,13 +33,16 @@ for (const autoDiscover of [true, false]) {
           }
         },
       },
-    }) as any;
+    })) as unknown as typeof adapter.client.channels.fetch;
     try {
       await adapter.login('test-token');
       expect(registered).toHaveLength(1);
       expect(registered[0]!.name).toBe('diswarm');
       const commands = registered[0]!.options ?? [];
-      expect(commands.map(command => command.name).sort()).toEqual(['goal', 'mode', 'model', 'sessions', 'status', 'steer', 'stop', 'usage']);
+      expect(commands.map(command => command.name).toSorted()).toEqual(['goal', 'mode', 'model', 'sessions', 'status', 'steer', 'stop', 'usage']);
+      const mode = commands.find(command => command.name === 'mode');
+      if (mode?.type !== ApplicationCommandOptionType.Subcommand) throw new Error('Missing mode command');
+      expect(mode.options?.[0]?.required ?? false).toBe(false);
       const sessions = commands.find(command => command.name === 'sessions');
       if (sessions?.type !== ApplicationCommandOptionType.Subcommand) throw new Error('Missing sessions command');
       expect(sessions.options).toHaveLength(1);
@@ -78,7 +82,7 @@ function sessionCommands() {
   const config = configuration(false);
   const store = new Store(':memory:');
   const adapter = new DiscordAdapter(config, store);
-  const methods: { method: string; threadId?: string }[] = [];
+  const methods: Array<{ method: string; threadId?: string }> = [];
   const loaded = ['linked', 'unlinked', 'temporary', 'outside'];
   const codex = Object.assign(new EventEmitter(), { connected: true, epoch: 'one',
     request: async (method: string, params: { threadId?: string }) => {
@@ -92,9 +96,9 @@ function sessionCommands() {
       throw new Error(`Unexpected Codex method ${method}`);
     }, respond: async () => {} }) as CodexPort;
   const created: string[] = [];
-  const bridge = new Bridge(config, codex, store, { checkThread: async () => {},
+  const bridge = new Bridge({ config, codex, store, chat: { checkThread: async () => {},
     createThread: async thread => { created.push(thread.id); return '456'; },
-    edit: async () => {}, send: async () => 'message' });
+    edit: async () => {}, send: async () => 'message' } });
   adapter.connect(bridge);
   store.saveBinding({ threadId: 'linked', channelId: '123', cwd: '/work', label: 'Linked', parentThreadId: null,
     initialTurnId: null, checkpoint: null });
@@ -103,13 +107,13 @@ function sessionCommands() {
     const response = new Promise<string>((resolve, reject) => {
       const interaction = { commandName: 'diswarm', guildId: 'guild', channelId: 'index', user: { id: 'alice' },
         isChatInputCommand: () => true, isButton: () => false, isModalSubmit: () => false,
-        options: { getSubcommand: () => subcommand, getString: (name: string) => options[name] ?? null },
+        options: { getSubcommand: () => subcommand, getString: (name: string) => options[name] ?? null, getBoolean: () => null },
         deferred: false, replied: false,
         deferReply: async (payload: { flags: number }) => { flags = payload.flags; interaction.deferred = true; },
         editReply: async (payload: unknown) => { resolve(JSON.stringify(payload)); },
         reply: async (payload: { content: string; flags: number }) => { flags = payload.flags; resolve(payload.content); },
       };
-      if (!adapter.client.emit(Events.InteractionCreate, interaction as any)) reject(new Error('Missing interaction listener'));
+      if (!adapter.client.emit(Events.InteractionCreate, interaction as unknown as Interaction)) reject(new Error('Missing interaction listener'));
     });
     const text = await response;
     expect(flags).toBe(MessageFlags.Ephemeral);

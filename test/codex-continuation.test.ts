@@ -7,27 +7,32 @@ import type { Config } from '../src/config.js';
 import type { ChatPort, CodexPort, Delivery, Turn } from '../src/types.js';
 
 const cleanup: Array<() => void | Promise<void>> = [];
-afterEach(async () => { for (const close of cleanup.splice(0).reverse()) await close(); });
+afterEach(async () => { for (const close of cleanup.splice(0).toReversed()) await close(); });
 const until = async (check: () => boolean, ms = 4000) => {
   const end = Date.now() + ms;
-  while (!check()) { if (Date.now() > end) throw Error('Timed out'); await Bun.sleep(10); }
+  while (!check()) { if (Date.now() > end) throw new Error('Timed out'); await Bun.sleep(10); }
 };
 const limited = (id: string): Turn => ({ id, status: 'failed', error: { message: 'You have hit your usage limit.', codexErrorInfo: 'usageLimitExceeded' } });
 
+type RpcParams = Record<string, unknown> & { limit?: number; cursor?: string; clientUserMessageId?: string; queuedSubmissionId?: string };
+
 function host(enabled = true, store = new Store(':memory:')) {
-  const config: Config = { stateDir: '/unused', guildId: 'guild', channelId: 'parent', projectRoots: ['/work'], allowedUserIds: ['owner'],
+  const config: Config = { stateDir: '/unused', guildId: 'guild', channelId: 'parent', sessionForumId: 'parent', projectRoots: ['/work'], allowedUserIds: ['owner'],
     approverUserIds: ['owner'], autoDiscover: false, socketPath: '/unused', harnesses: { codex: { autoContinueAtUsageLimit: enabled } } };
-  const calls: Array<{ method: string; params: any }> = [];
-  const state = { turns: [] as Turn[], threadSource: null as string | null, status: 'idle', resetsIn: 1, autoStart: false, queue: [] as Array<{ id: string; clientUserMessageId: string }>,
-    windows: () => ({ primary: { usedPercent: 100, windowDurationMins: 300, resetsAt: Math.floor(Date.now() / 1000) + state.resetsIn },
-      secondary: { usedPercent: 40, windowDurationMins: 10080, resetsAt: Math.floor(Date.now() / 1000) + 9000 } }) as object };
+  const calls: Array<{ method: string; params: RpcParams }> = [];
+  const state = { turns: [] as Turn[], threadSource: null as string | null, status: 'idle', resetsIn: 1, autoStart: false, queue: [] as Array<{ id: string; clientUserMessageId?: string }>,
+    windows: (): object => ({ primary: { usedPercent: 100, windowDurationMins: 300, resetsAt: Math.floor(Date.now() / 1000) + state.resetsIn },
+      secondary: { usedPercent: 40, windowDurationMins: 10080, resetsAt: Math.floor(Date.now() / 1000) + 9000 } }) };
   const codex = Object.assign(new EventEmitter(), { epoch: 'e1', connected: true, respond: async () => {},
-    async request(method: string, params: any) {
+    async request(method: string, params: RpcParams) {
       calls.push({ method, params });
       if (method === 'thread/read' || method === 'thread/resume') return { thread: { id: 't1', cwd: '/work/app', status: { type: state.status }, threadSource: state.threadSource, canAcceptDirectInput: true } };
-      if (method === 'thread/turns/list') return { data: [...state.turns].reverse().slice(0, params.limit ?? 50) };
+      if (method === 'thread/turns/list') return { data: state.turns.toReversed().slice(0, params.limit ?? 50) };
       // An idle live daemon starts a queued submission at once, so the queue is empty again and a start call is refused.
-      if (method === 'thread/queue/list') return { data: state.autoStart ? [] : state.queue };
+      if (method === 'thread/queue/list') {
+        const start = Number(params.cursor); const end = start + (params.limit ?? 100);
+        return { data: state.autoStart ? [] : state.queue.slice(start, end), nextCursor: end < state.queue.length ? String(end) : null };
+      }
       if (method === 'thread/queue/add') { const q = { id: 'queued-' + params.clientUserMessageId, clientUserMessageId: params.clientUserMessageId }; state.queue.push(q); return { queuedSubmission: q }; }
       if (method === 'thread/queue/start' && state.autoStart) throw new RpcError(-32600, 'queued submission not found: ' + params.queuedSubmissionId);
       if (method === 'account/rateLimits/read') return { rateLimits: state.windows() };
@@ -35,7 +40,7 @@ function host(enabled = true, store = new Store(':memory:')) {
       return {};
     } });
   const chat: ChatPort = { createThread: async t => 'discord/' + t.id, checkThread: async () => {}, send: async () => '1', edit: async () => {} };
-  const bridge = new Bridge(config, codex as unknown as CodexPort, store, chat, () => {});
+  const bridge = new Bridge({ config, codex: codex as unknown as CodexPort, store, chat, log: () => {} });
   bridge.start();
   cleanup.push(() => bridge.stop());
   if (!store.binding('t1')) store.saveBinding({ threadId: 't1', channelId: 'c1', parentThreadId: null, label: 'App', cwd: '/work/app', since: 0, initialTurnId: null, checkpoint: null });
@@ -52,8 +57,17 @@ function host(enabled = true, store = new Store(':memory:')) {
   return { bridge, store, codex, calls, state, fail, wait, notice, sent };
 }
 
+test('when both allowance windows are used up, the continuation waits for the later reset', async () => {
+  const h = host();
+  const now = Math.floor(Date.now() / 1000);
+  h.state.windows = () => ({ primary: { usedPercent: 100, windowDurationMins: 300, resetsAt: now + 60 }, secondary: { usedPercent: 100, windowDurationMins: 10080, resetsAt: now + 3600 } });
+  await h.fail('turn-1');
+  expect(h.wait()).toMatchObject({ phase: 'waiting', resetsAt: (now + 3600) * 1000 });
+});
+
 test('a Codex turn that fails on the usage limit is continued once when the exhausted allowance resets', async () => {
   const h = host();
+  h.state.queue.push(...Array.from({ length: 100 }, (_, i) => ({ id: 'queued-' + i, clientUserMessageId: String(i) })));
   await h.fail('turn-1');
   const scheduled = h.wait()!;
   expect(scheduled).toMatchObject({ phase: 'waiting', attempt: 1, inputId: 'turn-1' });
@@ -97,7 +111,7 @@ test('a waiting Codex continuation ends when it is cancelled or when anything el
   await h.fail('turn-1');
   token = h.wait()!.token;
   h.state.status = 'active';
-  await h.bridge.serial(() => h.bridge.submit('c1', '5001', 'owner', 'Alice', 'Never mind, do this instead'));
+  await h.bridge.serial(() => h.bridge.submit({ channelId: 'c1', id: '5001', userId: 'owner', name: 'Alice', text: 'Never mind, do this instead' }));
   expect(h.notice('usage-continuation:' + token)?.content).toBe('A newer message superseded the automatic continuation.');
   expect(h.wait()).toBeNull();
 

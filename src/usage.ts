@@ -6,16 +6,24 @@ const finite = (value: unknown): value is number => typeof value === 'number' &&
 const count = (value: unknown): value is number => finite(value) && Number.isSafeInteger(value) && value >= 0;
 const number = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 });
 const label = (value: string) => escapeMarkdown(compact(value.replace(/\s+/g, ' '), 60));
+const record = (value: unknown): Partial<Record<string, unknown>> | undefined =>
+  value && typeof value === 'object' ? Object.fromEntries(Object.entries(value)) : undefined;
 
-/** Keep only reported counters, never turn missing values into zero. */
-export function tokenUsageSnapshot(value: unknown, reportedAt = Math.floor(Date.now() / 1000)): TokenUsageSnapshot | null {
-  const usage = value as { total?: TokenUsageSnapshot['total']; last?: { totalTokens?: unknown }; modelContextWindow?: unknown } | null;
-  const total = usage?.total;
-  if (!total || !count(total.totalTokens) || !count(total.inputTokens) || !count(total.outputTokens)) return null;
+function contextReading(usage: Partial<Record<string, unknown>>): TokenUsageSnapshot['context'] {
   // The latest response's tokens are what the context window holds now.
-  const last = usage.last?.totalTokens, window = usage.modelContextWindow;
-  const context = count(last) && count(window) && window > 0 ? { usedPercent: Math.min(100, last / window * 100), windowTokens: window } : undefined;
-  return { total: { totalTokens: total.totalTokens, inputTokens: total.inputTokens, outputTokens: total.outputTokens }, ...(context ? { context } : {}), reportedAt };
+  const last = record(usage.last)?.totalTokens; const window = usage.modelContextWindow;
+  return count(last) && count(window) && window > 0 ? { usedPercent: Math.min(100, last / window * 100), windowTokens: window } : undefined;
+}
+
+/** The reported counters. A counter that was not reported stays absent. */
+export function tokenUsageSnapshot(value: unknown, reportedAt = Math.floor(Date.now() / 1000)): TokenUsageSnapshot | null {
+  const usage = record(value);
+  const total = record(usage?.total);
+  if (!usage || !total) return null;
+  const { totalTokens, inputTokens, outputTokens } = total;
+  if (!count(totalTokens) || !count(inputTokens) || !count(outputTokens)) return null;
+  const context = contextReading(usage);
+  return { total: { totalTokens, inputTokens, outputTokens }, ...(context ? { context } : {}), reportedAt };
 }
 
 function windowName(window: RateLimitWindow, fallback: string): string {
@@ -37,7 +45,7 @@ function windowLines(window: RateLimitWindow, fallback: string, prefix: string, 
   const title = `${prefix}${windowName(window, fallback)} allowance`;
   if (left === null) return `**${title}** · Usage unavailable`;
   // Ten native emoji segments fit on mobile and render outside code formatting.
-  // Floor segments so the bar never overstates the available allowance.
+  // Segments are floored: rounding up would show more allowance than is left.
   const filled = Math.floor(left / 10);
   const color = left <= 10 ? '🟥' : left <= 20 ? '🟨' : '🟦';
   const bar = color.repeat(filled) + '⬛'.repeat(10 - filled);
@@ -72,50 +80,85 @@ export interface UsageReport {
   reportedAt?: number;
 }
 
-export function usageReportCard(report: UsageReport, now = Math.floor(Date.now() / 1000)): Delivery {
+function reportTone(report: UsageReport): 'danger' | 'warning' | 'info' {
   const windows = report.groups.flatMap(g => g.windows.map(w => w.window));
   const percentages = windows.map(remaining).filter((v): v is number => v !== null);
-  const tone = report.blocked || report.reached || percentages.some(p => p === 0) ? 'danger'
-    : report.unavailable || !percentages.length || percentages.some(p => p <= 20) ? 'warning' : 'info';
+  if (report.blocked || report.reached || percentages.some(p => p === 0)) return 'danger';
+  return report.unavailable || !percentages.length || percentages.some(p => p <= 20) ? 'warning' : 'info';
+}
+
+function groupLines(group: UsageGroup, now: number): string[] {
+  if (!group.windows.length) return [`**${label(group.label || 'Account')}** · Allowance unavailable`];
+  const prefix = group.label ? `${label(group.label)} · ` : '';
+  return group.windows.map(w => windowLines(w.window, w.fallback, prefix, now));
+}
+
+function limitLines(report: UsageReport, now: number): string[] {
   const lines: string[] = [];
   if (report.blocked) lines.push('**Included usage is currently blocked by an account limit.**');
   else if (report.reached) lines.push('**An account limit has been reached.**');
   if (report.unavailable) lines.push(report.unavailable);
-  for (const group of report.groups) {
-    const prefix = group.label ? `${label(group.label)} · ` : '';
-    for (const w of group.windows) lines.push(windowLines(w.window, w.fallback, prefix, now));
-    if (!group.windows.length) lines.push(`**${label(group.label || 'Account')}** · Allowance unavailable`);
-  }
+  for (const group of report.groups) lines.push(...groupLines(group, now));
   if (!report.groups.length && !report.unavailable) lines.push(report.empty ?? 'Account allowance unavailable for this connection.');
   if (report.hiddenGroups) lines.push(`-# ${report.hiddenGroups} additional limit groups not shown.`);
-  if (report.context && finite(report.context.usedPercent)) {
-    const used = Math.max(0, Math.min(100, report.context.usedPercent));
-    const size = count(report.context.windowTokens) && report.context.windowTokens > 0 ? ` of ${number.format(report.context.windowTokens)} tokens` : '';
-    lines.push(`**Context · ${number.format(used)}% used**${size ? `\n-# Context window${size}` : ''}`);
-  }
-  if (report.cost && finite(report.cost.usd) && report.cost.usd >= 0) {
-    const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: report.cost.usd < 1 ? 4 : 2 }).format(report.cost.usd);
-    lines.push(`**Session cost · ${usd}${report.cost.estimate ? ' estimated' : ''}**${report.cost.estimate ? `\n-# ${report.cost.note ?? 'Client-side estimate at list price, not a bill'}` : ''}`);
-  }
-  if (report.session) {
-    lines.push(`**Session tokens · ${number.format(report.session.total.totalTokens)} used**\n-# ${number.format(report.session.total.inputTokens)} in · ${number.format(report.session.total.outputTokens)} out · Last reported <t:${report.session.reportedAt}:R>`);
-  } else if (report.session === null) {
-    lines.push('-# Session tokens will appear after the next usage update.');
-  }
-  if (count(report.reportedAt) && report.reportedAt > 0) lines.push(`-# Last reported <t:${report.reportedAt}:R>`);
-  return card(lines.join('\n\n'), { title: `${report.provider} usage`, tone, footer: report.footer });
+  return lines;
 }
 
-/** Map a Codex account snapshot plus its independently timestamped session counter. */
-export function codexUsageReport(limits: AccountRateLimits | null, session?: TokenUsageSnapshot | null, unavailable?: string, cost?: UsageReport['cost']): UsageReport {
+function contextLine(context: UsageReport['context']): string[] {
+  if (!context || !finite(context.usedPercent)) return [];
+  const used = Math.max(0, Math.min(100, context.usedPercent));
+  const size = count(context.windowTokens) && context.windowTokens > 0 ? ` of ${number.format(context.windowTokens)} tokens` : '';
+  return [`**Context · ${number.format(used)}% used**${size ? `\n-# Context window${size}` : ''}`];
+}
+
+function costLine(cost: UsageReport['cost']): string[] {
+  if (!cost || !finite(cost.usd) || cost.usd < 0) return [];
+  const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: cost.usd < 1 ? 4 : 2 }).format(cost.usd);
+  return [`**Session cost · ${usd}${cost.estimate ? ' estimated' : ''}**${cost.estimate ? `\n-# ${cost.note ?? 'Client-side estimate at list price, not a bill'}` : ''}`];
+}
+
+function sessionLine(session: UsageReport['session']): string[] {
+  if (session) {
+    return [`**Session tokens · ${number.format(session.total.totalTokens)} used**\n-# ${number.format(session.total.inputTokens)} in · ${number.format(session.total.outputTokens)} out · Last reported <t:${session.reportedAt}:R>`];
+  }
+  return session === null ? ['-# Session tokens will appear after the next usage update.'] : [];
+}
+
+export function usageReportCard(report: UsageReport, now = Math.floor(Date.now() / 1000)): Delivery {
+  const lines = [...limitLines(report, now), ...contextLine(report.context), ...costLine(report.cost), ...sessionLine(report.session)];
+  if (count(report.reportedAt) && report.reportedAt > 0) lines.push(`-# Last reported <t:${report.reportedAt}:R>`);
+  return card(lines.join('\n\n'), { title: `${report.provider} usage`, tone: reportTone(report), footer: report.footer });
+}
+
+function limitBuckets(limits: AccountRateLimits | null): Array<[string, RateLimitSnapshot]> {
   const all = Object.entries(limits?.rateLimitsByLimitId ?? {})
     .filter((entry): entry is [string, RateLimitSnapshot] => !!entry[1]);
   if (!all.length && limits?.rateLimits) all.push([limits.rateLimits.limitId ?? '', limits.rateLimits]);
-  const groups = all.slice(0, 4).map(([key, bucket]): UsageGroup => ({
-    label: all.length > 1 || (key && key !== 'codex') || !(bucket.primary || bucket.secondary) ? bucket.limitName || key : undefined,
+  return all;
+}
+
+function bucketGroup([key, bucket]: [string, RateLimitSnapshot], several: boolean): UsageGroup {
+  const labelled = several || (key && key !== 'codex') || !(bucket.primary || bucket.secondary);
+  return {
+    label: labelled ? bucket.limitName || key : undefined,
     windows: [bucket.primary && { window: bucket.primary, fallback: 'Primary' }, bucket.secondary && { window: bucket.secondary, fallback: 'Secondary' }]
       .filter((w): w is UsageWindow => !!w),
-  }));
+  };
+}
+
+/** What a usage card shows beside the account snapshot. */
+export interface UsageCardOptions {
+  session?: TokenUsageSnapshot | null;
+  unavailable?: string;
+  now?: number;
+  cost?: UsageReport['cost'];
+}
+
+/** Map a Codex account snapshot plus its independently timestamped session counter. */
+export function codexUsageReport(limits: AccountRateLimits | null, options: Omit<UsageCardOptions, 'now'> = {}): UsageReport {
+  const { session, unavailable, cost } = options;
+  const all = limitBuckets(limits);
+  const groups = all.slice(0, 4).map(entry => bucketGroup(entry, all.length > 1));
   return { provider: 'Codex', footer: 'Host account · Shared across sessions', groups, unavailable, session,
     ...(session?.context ? { context: session.context } : {}), ...(cost ? { cost } : {}),
     blocked: limits?.ordinaryUsageAllowed === false, reached: all.some(([, b]) => b.spendControlReached || b.rateLimitReachedType),
@@ -123,7 +166,6 @@ export function codexUsageReport(limits: AccountRateLimits | null, session?: Tok
 }
 
 /** A fresh account snapshot plus an independently timestamped session counter. */
-export function usageCard(limits: AccountRateLimits | null, session?: TokenUsageSnapshot | null,
-  unavailable?: string, now = Math.floor(Date.now() / 1000), cost?: UsageReport['cost']): Delivery {
-  return usageReportCard(codexUsageReport(limits, session, unavailable, cost), now);
+export function usageCard(limits: AccountRateLimits | null, options: UsageCardOptions = {}): Delivery {
+  return usageReportCard(codexUsageReport(limits, options), options.now);
 }

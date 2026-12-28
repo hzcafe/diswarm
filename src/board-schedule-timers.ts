@@ -6,11 +6,11 @@ type Alarm = { space: string; key: string; due: number; attempts: number; body: 
 
 /** Board owns the schedule journal. The bridge owns delivery of its native timer envelopes. */
 export class BoardScheduleTimers {
-  private readonly queue: DueQueue<{ due: number }>;
+  private readonly queue: DueQueue<Alarm>;
   constructor(
-    private store: Store,
-    private forum: string,
-    private deliver: (space: string, task: LocalTimerTask | null) => Promise<void>
+    private readonly store: Store,
+    private readonly forum: string,
+    private readonly deliver: (space: string, task: LocalTimerTask | null) => Promise<void>
   ) {
     store.db.exec(`CREATE TABLE IF NOT EXISTS board_space_timers(
       forum TEXT NOT NULL,space TEXT NOT NULL,key TEXT NOT NULL,due INTEGER NOT NULL,body TEXT,
@@ -24,11 +24,10 @@ export class BoardScheduleTimers {
       )
       .run(forum);
     this.queue = new DueQueue(
-      () => this.store.db.query<{ due: number }, [string]>(
-        'SELECT due FROM board_space_timers WHERE forum=? ORDER BY due LIMIT 1'
-      ).iterate(this.forum),
-      () => this.dispatch(),
-      { unref: true }
+      () => this.store.db.query<Alarm, [string]>(
+        'SELECT space,key,due,body,attempts FROM board_space_timers WHERE forum=? ORDER BY due,rowid LIMIT 1'
+      ).get(this.forum),
+      alarm => this.dispatch(alarm)
     );
   }
   enqueue(space: string, task: LocalTimerTask) {
@@ -40,14 +39,7 @@ export class BoardScheduleTimers {
     this.queue.schedule();
     return true;
   }
-  private async dispatch() {
-    const alarm = this.store.db
-      .query<
-        Alarm,
-        [string, number]
-      >('SELECT space,key,due,body,attempts FROM board_space_timers WHERE forum=? AND due<=? ORDER BY due,rowid LIMIT 1')
-      .get(this.forum, Date.now());
-    if (!alarm) return;
+  private async dispatch(alarm: Alarm) {
     try {
       await this.deliver(alarm.space, alarm.body === null ? null : JSON.parse(alarm.body));
       this.store.db

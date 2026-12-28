@@ -1,3 +1,4 @@
+import { wireValue } from './validation.js';
 import type { EventEmitter } from 'node:events';
 import { z } from 'zod';
 
@@ -7,7 +8,7 @@ const rpcId = z.union([z.string(), z.number()]);
 export type RequestId = z.output<typeof rpcId>;
 // Images are snapshotted as data URLs before a Discord message enters the queue.
 export interface InputImage { type: 'image'; url: string }
-export type JsonObject = Record<string, any>;
+export type JsonObject = Record<string, unknown>;
 const question = z.object({
   id: z.string(), question: z.string(), header: z.string().nullish(), isSecret: z.boolean().nullish(), multiSelect: z.boolean().nullish(),
   options: z.array(z.object({ label: z.string(), description: z.string().nullish() })).nullish(),
@@ -27,10 +28,9 @@ export type RpcNotification = z.output<typeof notification>;
 export type ServerRequest = z.output<typeof request>;
 export type Packet = z.output<typeof envelope>;
 export type ApprovalRequest = z.output<typeof approval>;
-// Private review snapshots include wire field order and extension fields.
-const storedRequest = z.custom<ApprovalRequest>(value => approval.safeParse(value).success);
+const storedRequest = wireValue(approval);
 export const storedApproval = ({ packet }: { packet: string }) => storedRequest.parse(JSON.parse(packet));
-export const rpcPacket = z.custom<Packet>(value => envelope.safeParse(value).success);
+export const rpcPacket = wireValue(envelope);
 export type CodexEvents = { ready: []; disconnected: []; diagnostic: [string]; notification: [RpcNotification]; serverRequest: [ServerRequest] };
 export interface Thread {
   threadSource?: string | null;
@@ -51,6 +51,10 @@ export interface Thread {
 export interface Item extends JsonObject {
   id: string;
   type: string;
+  clientId?: string | null;
+  command?: string | null;
+  changes?: Array<JsonObject & { path: string; diff?: string | null }> | null;
+  moderation?: (JsonObject & { moderated?: boolean; display?: unknown }) | null;
 }
 export interface Turn {
   id: string;
@@ -62,27 +66,41 @@ export interface Turn {
   /** `codexErrorInfo` names the failure class when Codex reports one, such as `usageLimitExceeded`. */
   error?: { message: string; codexErrorInfo?: unknown } | null;
 }
+/** An instruction for a running worker turn. `id` identifies the steer across retries. */
+export interface WorkerSteer { turnId: string; text: string; actor: string; name: string; id: string }
 export interface Page<T> {
   data: T[];
   nextCursor?: string | null;
 }
 export interface TurnState {
   turn: Turn;
+  questionsClosed?: boolean;
   completedItemIds: string[];
   lastItemId: string | null;
   // A selected model is a snapshot of session settings, not execution telemetry.
   model?: { name: string; effort: string | null; source: 'selected' | 'rerouted' } | null;
 }
-export interface SessionResponse {
-  /** `usageLimited` and `paused` are open states: the turn is expected to carry on, after a usage reset or a bridge restart. */
-  status: 'working' | 'waiting' | 'usageLimited' | 'paused' | 'complete' | 'interrupted' | 'failed';
-  cancelContinuation?: string;
-  /** The sub-agent this card belongs to, shown in place of the harness name. */
+export const responseStates = {
+  working:      { label: 'Working',                   tone: 'info',    phase: 'running' },
+  waiting:      { label: 'Waiting for your response', tone: 'warning', phase: 'running' },
+  usageLimited: { label: 'Usage limited',             tone: 'warning', phase: 'paused' },
+  paused:       { label: 'Paused',                    tone: 'warning', phase: 'paused' },
+  complete:     { label: 'Complete',                  tone: 'success', phase: 'ended' },
+  interrupted:  { label: 'Interrupted',               tone: 'warning', phase: 'ended' },
+  failed:       { label: 'Failed',                    tone: 'danger',  phase: 'ended' },
+} as const;
+type ResponseStatus = keyof typeof responseStates;
+type PausedStatus = { [K in ResponseStatus]: typeof responseStates[K]['phase'] extends 'paused' ? K : never }[ResponseStatus];
+export type SessionResponse = (
+  | { status: PausedStatus; cancelContinuation?: string }
+  | { status: Exclude<ResponseStatus, PausedStatus>; cancelContinuation?: never }
+) & {
+  questionKey?: string;
   agent?: string;
   text: string;
   error?: string;
   model?: { name: string; effort?: string | null } | null;
-}
+};
 export interface RateLimitWindow {
   usedPercent: number;
   windowDurationMins: number | null;
@@ -151,8 +169,7 @@ export interface Button {
   danger?: boolean;
   style?: 'primary' | 'secondary' | 'success' | 'danger';
 }
-export type PRCheckDelivery = {number:number; generation:number; scope:string};
-export type BoardAuditSource = {member:string;recordAfter:string;checkIn?:PRCheckDelivery};
+export type BoardAuditSource = {member:string;recordAfter:string};
 export interface Delivery {
   content: string;
   swarmRun?: {id:string;forum:string};
@@ -210,13 +227,22 @@ export interface DeliveryReceipt {
   approvalReview?: Delivery['approvalReview'];
   retryAttachments?: boolean;
 }
+export type SentMessage = { id: string } & (
+  | { needsEdit: true; retryAttachments?: never; approvalReview?: never }
+  | (DeliveryReceipt & { needsEdit?: never })
+);
+export function sentMessage(receipt: string | SentMessage): SentMessage {
+  return typeof receipt === 'string' ? { id: receipt } : receipt;
+}
 export type ThreadDescriptor = Pick<Thread, 'id' | 'name' | 'cwd'>;
+/** `unconfirmedSend` asks for a check for an earlier copy before sending. */
+export type SendOptions = { revisedWithoutReceipt?: boolean; unconfirmedSend?: boolean };
 export interface ChatPort {
   hasUserInputAfter?(channel: string, cursor: string, owner: string): Promise<boolean>;
   boardMessageDelivered?(channel:string,message:string):void;
   createThread(thread: ThreadDescriptor, replacingChannelId?: string): Promise<string>;
   checkThread(channelId: string): Promise<void>;
-  send(channelId: string, delivery: Delivery, nonce: string, revisedWithoutReceipt?: boolean, unconfirmedSend?: boolean): Promise<string | (DeliveryReceipt & { id: string; needsEdit?: true })>;
+  send(channelId: string, delivery: Delivery, nonce: string, options?: SendOptions): Promise<string | SentMessage>;
   edit(channelId: string, messageId: string, delivery: Delivery): Promise<void | DeliveryReceipt>;
 }
 export interface Connection {

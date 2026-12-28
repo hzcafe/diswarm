@@ -15,7 +15,7 @@ function valueOf(value: unknown) {
 }
 function entries(value: unknown) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Supply a label object');
-  return Object.entries(value).sort(([a],[b])=>a<b?-1:a>b?1:0);
+  return Object.entries(value).toSorted(([a],[b])=>a<b?-1:a>b?1:0);
 }
 export function planLabels(value: unknown): Labels {
   return Object.fromEntries(entries(value).map(([key,v])=>[keyOf(key,true),valueOf(v)]));
@@ -39,7 +39,7 @@ export function labelEdits(set?: unknown, unset?: unknown, condition = false): L
   };
   for (const raw of strings(set)) add(...pair(raw));
   for (const key of strings(unset)) add(key,null);
-  return Object.fromEntries([...values].sort(([a],[b])=>a<b?-1:1));
+  return Object.fromEntries([...values].toSorted(([a],[b])=>a<b?-1:1));
 }
 export function labelFilters(set?: unknown): LabelFilter | undefined {
   const filters = new Map<string,Set<string>>();
@@ -49,7 +49,8 @@ export function labelFilters(set?: unknown): LabelFilter | undefined {
     const values = filters.get(key) ?? new Set<string>();
     values.add(v); filters.set(key,values);
   }
-  if (filters.size) return Object.fromEntries([...filters].sort(([a],[b])=>a<b?-1:1).map(([k,v])=>[k,[...v].sort()]));
+  if (!filters.size) return undefined;
+  return Object.fromEntries([...filters].toSorted(([a],[b])=>a<b?-1:1).map(([k,v])=>[k,[...v].toSorted()]));
 }
 export function checkExpectedLabels(before: Labels, expected: LabelEdits) {
   for (const [key,value] of Object.entries(expected)) {
@@ -74,14 +75,18 @@ export interface LabelCommand {
   expected: LabelEdits;
 }
 
-export function taskFilter(labels?: unknown, state?: unknown, by?: unknown, assignee?: unknown, post?: unknown): TaskFilter {
+export interface TaskFilterInput { labels?: unknown; state?: unknown; by?: unknown; assignee?: unknown; post?: unknown }
+const filterFields = ['state','by','assignee','post'] as const;
+
+export function taskFilter(input: TaskFilterInput): TaskFilter {
   const filter: TaskFilter = {};
-  const conditions = labelFilters(labels);
+  const conditions = labelFilters(input.labels);
   if (conditions) filter.labels = conditions;
-  for (const [field,value] of Object.entries({state,by,assignee,post})) {
+  for (const field of filterFields) {
+    const value = input[field];
     if (value === undefined) continue;
     if (typeof value !== 'string' || !value.trim() || value.length > 120) throw new Error('Invalid task filter '+field);
-    filter[field as 'state'|'by'|'assignee'|'post'] = value;
+    filter[field] = value;
   }
   return filter;
 }

@@ -1,48 +1,9 @@
 import type { Database } from 'bun:sqlite';
-import { readTurns, unmaterializedThread } from './codex.js';
-import type { CodexPort, Page, Turn } from './types.js';
+export { codexMeter } from './codex.js';
+import { attributes, count, dollarsSpent, groupTokens, turnHistory, UnmeteredRun, type Basis, type RunLimits, type SessionUsage, type VisibleReading, type WorkerMeter } from './run-budget-values.js';
+export { budgetUsage, runLimits, UnmeteredRun, usd, type RunLimits, type SessionUsage, type WorkerMeter } from './run-budget-values.js';
 
-/** A worker session's cumulative usage. Dollar amounts are micro-dollars. `native` is billed usage, `estimated` a list-price estimate. */
-export type SessionUsage = {
-  threadId: string;
-  nativeUsageUsdMicros?: unknown;
-  estimatedUsageUsdMicros?: unknown;
-  groups?: { totalTokens?: unknown }[];
-};
-/**
- * Reads what a provider's worker sessions have used. `epoch` changes when earlier readings can no
- * longer be compared with new ones, such as after a reconnect.
- */
-export interface WorkerMeter {
-  readonly connected: boolean;
-  readonly epoch: string;
-  /** The session's first two turns, oldest first, with their items. A session with no input yet has none. */
-  turns(thread: string): Promise<Page<Turn>>;
-  usage(thread: string): Promise<SessionUsage | undefined>;
-}
-
-/** The Codex daemon's turn history and usage reads. */
-export function codexMeter(codex: Pick<CodexPort, 'connected' | 'epoch' | 'request'>): WorkerMeter {
-  return {
-    get connected() { return codex.connected; },
-    get epoch() { return codex.epoch; },
-    async turns(thread) {
-      try {
-        return await readTurns(codex, thread, { limit: 2, itemsView: 'full', sortDirection: 'asc' });
-      } catch (e) {
-        if (unmaterializedThread(e, thread)) return { data: [] };
-        throw e;
-      }
-    },
-    async usage(thread) {
-      return (await codex.request<{ threadUsage?: SessionUsage | null }>('account/usage/read', { threadId: thread })).threadUsage ?? undefined;
-    },
-  };
-}
-
-export type RunLimits = { tokens?: number; usdMicros?: number };
 type LimitsRow = { tokens: number | null; usdMicros: number | null };
-type Basis = 'native' | 'estimated';
 type Prepared = {
   worker: string;
   run: string;
@@ -54,38 +15,25 @@ type Prepared = {
 };
 type Reading = { tokens: number | null; usdMicros: number | null; epoch: string; settled: number };
 type Worker = { id: string; thread: string | null; turn: string | null };
-export class UnmeteredRun extends Error {}
-const count = (value: unknown): value is number =>
-  typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+interface Sample { worker: string; turn: string; m: Prepared; epoch: string; final: boolean; recover: boolean; limits: LimitsRow }
+type Measured = { tokens: number | null; amount: number | null };
 
-export function runLimits(tokens?: number | null, dollars?: string | null): RunLimits | undefined {
-  if (tokens == null && dollars == null) return;
-  if (tokens != null && (!count(tokens) || tokens < 1)) throw new Error('Choose a positive whole-token budget.');
-  let usdMicros: number | undefined;
-  if (dollars != null) {
-    const match = /^(\d+)(?:\.(\d{1,6}))?$/.exec(dollars.trim());
-    if (match) usdMicros = Number(match[1] + (match[2] ?? '').padEnd(6, '0'));
-    if (!count(usdMicros) || usdMicros < 1)
-      throw new Error('Enter a positive USD amount with up to six decimal places.');
-  }
-  return { ...(tokens != null ? { tokens } : {}), ...(usdMicros !== undefined ? { usdMicros } : {}) };
-}
-
-export function usd(micros: number) {
-  return '$' + (micros / 1e6).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 6 });
-}
+const sampleDue = (m: Prepared, final: boolean, recover: boolean) =>
+  final || recover || (m.basis !== null && Date.now() - m.checked >= 5000);
+const staleTokens = (sample: Sample, reading: Reading | null) =>
+  sample.limits.tokens !== null && (reading?.tokens == null || reading.epoch !== sample.epoch);
 
 export class RunBudgets {
   private readonly instance = crypto.randomUUID();
-  private meterOf: (thread: string) => WorkerMeter;
+  private readonly meterOf: (thread: string) => WorkerMeter;
   private epochOf(thread: string) {
     return this.instance + ':' + this.meterOf(thread).epoch;
   }
   /** `meter` is one provider's meter, or chooses the meter of the provider that runs a worker session. */
   constructor(
-    private db: Database,
+    private readonly db: Database,
     meter: WorkerMeter | ((thread: string) => WorkerMeter),
-    private forum: string
+    private readonly forum: string
   ) {
     this.meterOf = typeof meter === 'function' ? meter : () => meter;
     db.exec(`CREATE TABLE IF NOT EXISTS board_run_budgets(run TEXT PRIMARY KEY,tokens INTEGER,usdMicros INTEGER);
@@ -100,7 +48,7 @@ export class RunBudgets {
   }
   register(run: string, limits: RunLimits) {
     if ((!limits.tokens && !limits.usdMicros) || Object.values(limits).some((v) => !count(v) || v === 0))
-      throw new Error('Choose a positive run budget.');
+      {throw new Error('Choose a positive run budget.');}
     this.db
       .query('INSERT INTO board_run_budgets VALUES(?,?,?)')
       .run(run, limits.tokens ?? null, limits.usdMicros ?? null);
@@ -127,21 +75,15 @@ export class RunBudgets {
   // A thread total is attributable only inside a fresh worker session containing exactly its one accepted input.
   private async readMeter<T>(thread: string, unavailable: string, read: (meter: WorkerMeter) => Promise<T>): Promise<T> {
     const epoch = this.epochOf(thread);
-    let value: T;
-    try { value = await read(this.meterOf(thread)); }
+    try { return await read(this.meterOf(thread)); }
     catch (error) {
-      this.checkConnection(thread, epoch);
       if (error instanceof UnmeteredRun) throw error;
       throw new UnmeteredRun(unavailable);
-    }
-    this.checkConnection(thread, epoch);
-    return value;
+    } finally { this.checkConnection(thread, epoch); }
   }
   private history(thread: string) {
     return this.readMeter(thread, 'The provider could not verify this worker’s turn history for metering.', async meter => {
-      const history = await meter.turns(thread);
-      if (!Array.isArray(history?.data)) throw new UnmeteredRun('Missing worker turn history.');
-      return history;
+      return turnHistory(await meter.turns(thread));
     });
   }
   private price(thread: string) {
@@ -162,8 +104,8 @@ export class RunBudgets {
     await this.requireEmptySession(thread);
     const saved = this.prepared(worker);
     if (saved && saved.thread !== thread) throw new UnmeteredRun('The worker meter lost its original session.');
-    let basis: Basis | null = null,
-      baseline = 0;
+    let basis: Basis | null = null;
+      let baseline = 0;
     if (limits.usdMicros !== null) {
       const price = await this.price(thread);
       if (count(price?.nativeUsageUsdMicros)) {
@@ -184,7 +126,7 @@ export class RunBudgets {
       .run(worker, limits.run, thread, epoch, basis, baseline, Date.now());
   }
   observe(thread: string, turn: string, value: unknown) {
-    if (typeof thread !== 'string' || typeof turn !== 'string' || !turn || !count(value)) return;
+    if (typeof thread !== 'string' || typeof turn !== 'string' || !turn || !count(value)) return undefined;
     const worker = this.db
       .query<{ worker: string; run: string }, string[]>(
         `SELECT m.worker,m.run FROM board_run_meter_workers m
@@ -192,8 +134,8 @@ export class RunBudgets {
       (w.turn=? OR (w.turn IS NULL AND w.stage='sent'))`
       )
       .get(this.forum, thread, turn);
-    if (!worker) return;
-    // An event can precede the dispatch acknowledgement. Totals join the accepted turn ID, never just the thread.
+    if (!worker) return undefined;
+    // An event can precede the dispatch acknowledgement, so the reading is stored under the event's own turn ID.
     this.db
       .query(
         `INSERT INTO board_run_meter_readings(worker,turn,tokens,epoch) VALUES(?,?,?,?)
@@ -207,18 +149,19 @@ export class RunBudgets {
       SELECT TOTAL(e.tokens) tokens, TOTAL(e.usdMicros) usdMicros FROM board_run_meter_workers m
       JOIN board_workers w ON w.id=m.worker AND w.thread=m.thread
       JOIN board_run_meter_readings e ON e.worker=w.id AND e.turn=w.turn WHERE m.run=?
-    `).get(run)!;
+    `).get(run) ?? { tokens: 0, usdMicros: 0 };
   }
   reached(run: string) {
     const limits = this.limits(run);
-    if (!limits) return;
+    if (!limits) return undefined;
     const spent = this.spent(run);
     if (limits.tokens !== null && spent.tokens >= limits.tokens) return 'Run reached its observed token budget.';
     if (limits.usdMicros !== null && spent.usdMicros >= limits.usdMicros) return 'Run reached its observed USD budget.';
+    return undefined;
   }
   usdLeft(run: string): number | undefined {
     const budget = this.limits(run)?.usdMicros;
-    if (budget != null) return Math.max(0, budget - this.spent(run).usdMicros);
+    return budget == null ? undefined : Math.max(0, budget - this.spent(run).usdMicros);
   }
   needsRecovery(run: string) {
     return this.db
@@ -238,54 +181,45 @@ export class RunBudgets {
       if (!j.turn || !this.reading(j.id, j.turn)?.settled) throw error;
     }
   }
-  private async takeSample(j: Worker, final: boolean) {
+  private sampleFor(j: Worker, final: boolean): { sample: Sample; previous: Reading | null } | undefined {
     const m = this.prepared(j.id);
-    if (!m || !j.thread || !j.turn) return;
+    if (!m || !j.thread || !j.turn) return undefined;
     if (m.thread !== j.thread) throw new UnmeteredRun('Worker usage belongs to another session.');
-    const epoch = this.epochOf(m.thread),
-      previous = this.reading(j.id, j.turn);
-    if (previous?.settled) return;
+    const epoch = this.epochOf(m.thread);
+    const previous = this.reading(j.id, j.turn);
+    if (previous?.settled) return undefined;
     const recover = m.epoch !== epoch;
-    if (!final && !recover && (!m.basis || Date.now() - m.checked < 5000)) return;
-    const limits = this.limits(m.run)!;
-    let tokens: number | null = null,
-      amount: number | null = null;
-    const check = async (exclusive: boolean) => {
-      const h = await this.history(m.thread),
-        t = h.data[0];
-      if (
-        (exclusive && (h.nextCursor || h.data.length !== 1)) ||
-        t?.id !== j.turn ||
-        !Array.isArray(t?.items) ||
-        !t.items.some((i) => i?.type === 'userMessage' && i.clientId === j.id)
-      )
-        throw new UnmeteredRun('The provider could not attribute the worker session meter to this run’s turn.');
-    };
-    const missingTokens = limits.tokens !== null && (previous?.tokens == null || previous.epoch !== epoch);
-    if (m.basis || missingTokens) {
-      await check(true);
-      const p = await this.price(m.thread);
-      await check(true);
-      if (m.basis) {
-        const raw = m.basis === 'native' ? p?.nativeUsageUsdMicros : p?.estimatedUsageUsdMicros;
-        if (!count(raw) || raw < m.baseline) throw new UnmeteredRun('The provider lost the worker’s original dollar meter.');
-        amount = raw - m.baseline;
-      }
-      if (Array.isArray(p?.groups) && p.groups.length && p.groups.every((g) => count(g?.totalTokens))) {
-        const sum = p.groups.reduce((s, g) => s + (g.totalTokens as number), 0);
-        if (count(sum)) tokens = sum;
-      }
-    } else if (final || recover) await check(false);
-    this.checkConnection(m.thread, epoch);
-    const latest = this.reading(j.id, j.turn);
+    if (!sampleDue(m, final, recover)) return undefined;
+    const limits = this.limits(m.run);
+    if (!limits) throw new UnmeteredRun('The run budget is unavailable.');
+    return { sample: { worker: j.id, turn: j.turn, m, epoch, final, recover, limits }, previous };
+  }
+  private async attribute(sample: Sample, exclusive: boolean) {
+    const history = await this.history(sample.m.thread);
+    if (!attributes(history, { id: sample.worker, turn: sample.turn }, exclusive))
+      {throw new UnmeteredRun('The provider could not attribute the worker session meter to this run’s turn.');}
+  }
+  private async measure(sample: Sample, previous: Reading | null): Promise<Measured> {
+    const { m } = sample;
+    if (!m.basis && !staleTokens(sample, previous)) {
+      if (sample.final || sample.recover) await this.attribute(sample, false);
+      return { tokens: null, amount: null };
+    }
+    await this.attribute(sample, true);
+    const usage: SessionUsage | undefined = await this.price(m.thread);
+    await this.attribute(sample, true);
+    return { amount: m.basis ? dollarsSpent(m.basis, m.baseline, usage) : null, tokens: groupTokens(usage) };
+  }
+  private async takeSample(j: Worker, final: boolean) {
+    const due = this.sampleFor(j, final);
+    if (!due) return;
+    const { sample } = due;
+    const { tokens, amount } = await this.measure(sample, due.previous);
+    this.checkConnection(sample.m.thread, sample.epoch);
+    const latest = this.reading(sample.worker, sample.turn);
     if (latest?.settled) return;
-    if (
-      limits.tokens !== null &&
-      tokens === null &&
-      (final || recover) &&
-      (latest?.tokens == null || latest.epoch !== epoch)
-    )
-      throw new UnmeteredRun('The provider could not confirm token usage for the owned turn. Further budgeted work stopped.');
+    if (tokens === null && (final || sample.recover) && staleTokens(sample, latest))
+      {throw new UnmeteredRun('The provider could not confirm token usage for the owned turn. Further budgeted work stopped.');}
     this.db
       .transaction(() => {
         this.db
@@ -295,16 +229,16 @@ export class RunBudgets {
         usdMicros=CASE WHEN excluded.usdMicros IS NULL THEN usdMicros ELSE MAX(COALESCE(usdMicros,0),excluded.usdMicros) END,
         epoch=excluded.epoch,settled=MAX(settled,excluded.settled) WHERE settled=0`
           )
-          .run(j.id, j.turn, tokens, amount, epoch, final ? 1 : 0);
+          .run(sample.worker, sample.turn, tokens, amount, sample.epoch, final ? 1 : 0);
         this.db
           .query('UPDATE board_run_meter_workers SET epoch=?,checked=? WHERE worker=?')
-          .run(epoch, Date.now(), j.id);
+          .run(sample.epoch, Date.now(), sample.worker);
       })
       .immediate();
   }
-  visible(worker: string, turn: string) {
+  visible(worker: string, turn: string): VisibleReading {
     return this.db
-      .query<{ tokens: number | null; usdMicros: number | null; basis: Basis | null; settled: number }, string[]>(
+      .query<NonNullable<VisibleReading>, string[]>(
         `SELECT e.tokens,e.usdMicros,m.basis,e.settled
       FROM board_run_meter_workers m JOIN board_run_meter_readings e ON e.worker=m.worker WHERE m.worker=? AND e.turn=?`
       )

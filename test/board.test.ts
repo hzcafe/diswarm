@@ -11,7 +11,19 @@ import { boardCli, BoardService } from '../src/board-service.js';
 import { BoardInbox } from '../src/board-inbox.js';
 import { DiscordAdapter } from '../src/discord.js';
 import type { Config } from '../src/config.js';
-import { ChannelType, GatewayDispatchEvents, MessageType, type Message } from 'discord.js';
+import type { Bridge } from '../src/bridge.js';
+import { ChannelType, Events, GatewayDispatchEvents, MessageType, type Client, type Interaction, type Message, type ThreadChannel } from 'discord.js';
+
+type Fetch = DiscordAdapter['client']['channels']['fetch'];
+type JsonEntry = { root: string; type: string; source?: { message?: string } };
+
+function inboxOf(discord: DiscordAdapter): BoardInbox {
+  const inbox = discord['boardInbox'];
+  if (!inbox) throw new Error('The adapter has no board inbox');
+  return inbox;
+}
+
+const denied = async (): Promise<void> => { throw new Error('Caller revoked'); };
 
 const token = () => randomBytes(32).toString('base64url');
 
@@ -19,40 +31,45 @@ test('an unavailable board socket leaves session approval routing usable', async
   const dir = mkdtempSync(join(tmpdir(), 'board-unavailable-'));
   writeFileSync(join(dir, 'board'), 'socket directory unavailable');
   const store = new Store(':memory:');
-  const config = { guildId: 'guild', channelId: 'sessions', boardForumId: 'forum', allowedUserIds: ['alice'], approverUserIds: ['alice'], stateDir: dir } as Config;
-  const adapter = new DiscordAdapter(config, store);
+  const config: Partial<Config> = { guildId: 'guild', channelId: 'sessions', boardForumId: 'forum', allowedUserIds: ['alice'], approverUserIds: ['alice'], stateDir: dir };
+  const adapter = new DiscordAdapter(config as Config, store);
   const decisions: unknown[][] = [];
   const log = spyOn(console, 'error').mockImplementation(() => {});
   try {
-    adapter.connect({ flush: async () => {}, serial: async (work: () => Promise<void>) => work(), decide: async (...args: unknown[]) => { decisions.push(args); } } as any);
+    const bridge = { flush: async () => {}, serial: async (work: () => Promise<void>) => work(), decide: async (...args: unknown[]) => { decisions.push(args); } };
+    adapter.connect(bridge as unknown as Bridge);
     expect(log).toHaveBeenCalled();
     store.saveBinding({ threadId: 'session', channelId: 'thread', parentThreadId: null, cwd: dir, label: 'Session', initialTurnId: null, checkpoint: null });
-    await (adapter as any).interact({ guildId: 'guild', channelId: 'thread', user: { id: 'alice' },
-      customId: 'dx:request:accept', isChatInputCommand: () => false, isButton: () => true, isModalSubmit: () => false, deferUpdate: async () => {} });
-    expect(decisions).toEqual([['request','accept','thread','alice',undefined]]);
+    await adapter['interact']({ guildId: 'guild', channelId: 'thread', user: { id: 'alice' },
+      customId: 'dx:request:accept', isChatInputCommand: () => false, isButton: () => true, isModalSubmit: () => false, deferUpdate: async () => {} } as unknown as Interaction);
+    expect(decisions).toEqual([[{ token: 'request', action: 'accept', channelId: 'thread', userId: 'alice' }]]);
   } finally { log.mockRestore(); await adapter.close(); store.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('native evidence and older failed edits recover by message ID without recording an unadopted conversation', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'board-evidence-')), db = join(dir, 'db.sqlite');
-  const config = { guildId: 'guild', boardForumId: 'forum', allowedUserIds: ['alice'], projectRoots: [dir] } as Config;
-  const bytes = Buffer.from('native evidence'), url = 'https://cdn.discordapp.com/attachments/1/2/evidence.txt';
+  const dir = mkdtempSync(join(tmpdir(), 'board-evidence-')); const db = join(dir, 'db.sqlite');
+  const partial: Partial<Config> = { guildId: 'guild', boardForumId: 'forum', allowedUserIds: ['alice'], projectRoots: [dir] };
+  const config = partial as Config;
+  const bytes = Buffer.from('native evidence'); const url = 'https://cdn.discordapp.com/attachments/1/2/evidence.txt';
   const originalFetch = globalThis.fetch;
-  let available = true, downloads = 0;
-  const mockFetch = spyOn(globalThis, 'fetch').mockImplementation(((input: any, init: any) => {
+  let available = true; let downloads = 0;
+  const mockFetch = spyOn(globalThis, 'fetch').mockImplementation(((input: Parameters<typeof fetch>[0], init?: RequestInit) => {
     if (input !== url) return originalFetch(input, init);
     downloads++;
     return Promise.resolve(available ? new Response(bytes) : new Response(null, { status: 503 }));
   }) as typeof fetch);
+  const current: { msg?: Message<true> } = {};
   const channel = { id: '90', isThread: () => true, parentId: 'forum', messages: {
-    fetch: async ({ message, after }: { message?: string; after?: string }) => message ? msg
-      : new Map(after && BigInt(after) < BigInt(msg.id) ? [[msg.id, msg]] : [])
+    fetch: async ({ message, after }: { message?: string; after?: string }) => message ? current.msg
+      : new Map(after && current.msg && BigInt(after) < BigInt(current.msg.id) ? [[current.msg.id, current.msg]] : [])
   } };
-  let msg = { id: '105', content: 'Initial note', author: { id: 'alice' }, guildId: 'guild', channelId: '90', channel,
-    type: MessageType.Default, attachments: new Map(), editedTimestamp: null } as unknown as Message<true>;
+  const initial = { id: '105', content: 'Initial note', author: { id: 'alice' }, guildId: 'guild', channelId: '90', channel,
+    type: MessageType.Default, attachments: new Map(), editedTimestamp: null };
+  let msg = initial as unknown as Message<true>;
+  current.msg = msg;
   let store = new Store(db);
-  let board = new BoardService(store, 'forum', () => {}, config);
-  const inbox = () => new BoardInbox(board, store, config, async () => channel as any, work => work());
+  let board = new BoardService({ store, forum: 'forum', flush: () => {}, config });
+  const inbox = () => new BoardInbox(board, store, config, { channel: async () => channel as unknown as ThreadChannel, downloadSlot: work => work() });
   let input = inbox();
   const oldCommand = { action: 'create' as const, text: 'Old task', channel: '90', needs: [] };
   const task = board.act('discord:alice','97', oldCommand);
@@ -63,16 +80,18 @@ test('native evidence and older failed edits recover by message ID without recor
     board.act('discord:alice','adopt', { action: 'link', id: task.id, channel: '90', recordAfter: '100' });
     await input.catchUp();
     expect(board.tasks.source('90','105')?.type).toBe('message.replied');
-    msg = { ...msg, content: 'Evidence attached', editedTimestamp: 1234,
+    msg = { ...initial, content: 'Evidence attached', editedTimestamp: 1234,
       attachments: new Map([['2', { name: 'evidence.txt', url, size: bytes.length }]]) } as unknown as Message<true>;
+    current.msg = msg;
     available = false;
     await expect(input.receive(msg)).rejects.toThrow('temporarily unavailable');
     await input.close(); await board.close(); store.close();
     available = true;
-    store = new Store(db); board = new BoardService(store,'forum',() => {},config); input = inbox(); board.listen(dir);
+    store = new Store(db); board = new BoardService({ store,forum: 'forum',flush: () => {},config }); input = inbox(); board.listen(dir);
     await input.catchUp(); await input.receive(msg);
     const entries = board.tasks.events(0,task.id);
-    const edit = entries.at(-1)!;
+    const edit = entries.at(-1);
+    assert(edit);
     expect(edit).toMatchObject({ type: 'message.edited', text: 'Evidence attached', files: [{ name: 'evidence.txt', size: bytes.length }] });
     expect(JSON.stringify(entries)).not.toContain(url);
     const dest = join(dir, 'verified.txt');
@@ -84,14 +103,15 @@ test('native evidence and older failed edits recover by message ID without recor
     const tail = boardCli(dir, ['wait', String(edit.seq), task.id]).then(JSON.parse);
     board.act('local:test','unrelated',{ action:'create',text:'Other work',needs:[] });
     await boardCli(dir,['post',task.id,'Reviewed the bytes.']);
-    expect((await tail).map((e: any) => e.root)).toEqual([task.id]);
+    expect((await tail).map((e: JsonEntry) => e.root)).toEqual([task.id]);
   } finally { mockFetch.mockRestore(); await input.close(); await board.close(); store.close(); rmSync(dir,{ recursive:true,force:true }); }
 });
 
 test('an adopted Discord conversation survives a restart and hands verified evidence to another worker', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'board-handoff-'));
-  const db = join(dir, 'db.sqlite'), source = join(dir, 'review.md'), output = join(dir, 'received.md');
-  const config = { guildId: 'guild', channelId: 'sessions', boardForumId: 'forum', allowedUserIds: ['alice'], stateDir: dir, projectRoots: [dir] } as Config;
+  const db = join(dir, 'db.sqlite'); const source = join(dir, 'review.md'); const output = join(dir, 'received.md');
+  const partial: Partial<Config> = { guildId: 'guild', channelId: 'sessions', boardForumId: 'forum', allowedUserIds: ['alice'], stateDir: dir, projectRoots: [dir] };
+  const config = partial as Config;
   const messages = new Map<string, Message>();
   const thread = { id: '90', guildId: 'guild', parentId: 'forum', parent: { type: ChannelType.GuildForum, guildId: 'guild' }, isThread: () => true, name: 'Review approvals',
     messages: { fetch: async ({ after }: { after: string }) => new Map([...messages].filter(([id]) => BigInt(id) > BigInt(after))) } };
@@ -103,12 +123,13 @@ test('an adopted Discord conversation survives a restart and hands verified evid
   let store = new Store(db);
   const open = () => {
     const discord = new DiscordAdapter(config, store);
-    discord.client.channels.fetch = (async () => thread) as any;
+    discord.client.channels.fetch = (async () => thread) as unknown as Fetch;
     discord.client.rest.get = (async(route:string) => {
-      const id=route.split('/').at(-1)!;
+      const id=route.split('/').at(-1);
       return {id,channel_id:thread.id,reactions:[]};
-    }) as typeof discord.client.rest.get;
-    discord.connect({ flush: async () => {} } as any);
+    });
+    const bridge = { flush: async () => {} };
+    discord.connect(bridge as unknown as Bridge);
     return discord;
   };
   let discord = open();
@@ -118,7 +139,7 @@ test('an adopted Discord conversation survives a restart and hands verified evid
     deferReply: async () => {}, editReply: async () => {} };
   try {
     messages.set('98', message('98', 'Older discussion'));
-    await (discord as any).interact(create);
+    await discord['interact'](create as unknown as Interaction);
     const [task] = await run('list');
     const claim = await run('claim', task.id, '--profile', 'implementer');
     await run('ask', task.id, String(claim.epoch), 'Which path should change?', '--profile', 'implementer');
@@ -129,13 +150,15 @@ test('an adopted Discord conversation survives a restart and hands verified evid
     messages.set('101', message('101', 'Only the path of the uploaded file.'));
     messages.set('102', message('102', 'Unlisted contributor', 'other'));
     store = new Store(db); discord = open();
-    await (discord as any).boardInbox.catchUp();
-    await (discord as any).receive(messages.get('101'));
-    const entries = (await run('history', task.id)).filter((e: any) => e.type === 'message.replied');
+    await inboxOf(discord).catchUp();
+    const reply = messages.get('101');
+    assert(reply);
+    await discord['receive'](reply);
+    const entries = (await run('history', task.id)).filter((e: JsonEntry) => e.type === 'message.replied');
     expect(entries).toHaveLength(1);
     expect(entries[0]).toMatchObject({ actor: 'discord:alice', text: 'Only the path of the uploaded file.', source: { message: '101', replyTo: '98' } });
-    await (discord as any).interact({ ...create, id: '103', isChatInputCommand: () => false, isButton: () => true,
-      customId: `dx:board:unblock:${task.id}:${claim.epoch}`, deferUpdate: async () => {} });
+    await discord['interact']({ ...create, id: '103', isChatInputCommand: () => false, isButton: () => true,
+      customId: `dx:board:unblock:${task.id}:${claim.epoch}`, deferUpdate: async () => {} } as unknown as Interaction);
     const reviewer = await run('claim', task.id, '--profile', 'reviewer');
     expect(reviewer.epoch).toBeGreaterThan(claim.epoch);
     writeFileSync(source, 'Candidate abc123 passes the approval fixture.');
@@ -144,7 +167,7 @@ test('an adopted Discord conversation survives a restart and hands verified evid
     rmSync(source);
     await discord.close(); store.close();
     store = new Store(db); discord = open();
-    await (discord as any).boardInbox.catchUp();
+    await inboxOf(discord).catchUp();
     expect(await run(...post)).toEqual(evidence);
     const [result] = await run('history', task.id, String(evidence.seq - 1));
     const [file] = result.files;
@@ -158,22 +181,21 @@ test('an adopted Discord conversation survives a restart and hands verified evid
     expect(store.outgoing().map(row => JSON.parse(row.payload)).find(d => d.boardTask?.entry === evidence.seq)?.artifacts).toEqual([file]);
     expect((await run('show', task.id)).state).toBe('completed');
     const edited = message('101', 'Use the uploaded name.', 'alice', 2000);
-    await (discord as any).boardInbox.receive(edited);
-    await (discord as any).boardInbox.receive(message('101', 'Stale edit', 'alice', 1000));
+    await inboxOf(discord).receive(edited);
+    await inboxOf(discord).receive(message('101', 'Stale edit', 'alice', 1000));
     discord.client.ws.emit(GatewayDispatchEvents.MessageDelete, { guild_id: 'guild', channel_id: thread.id, id: '101' });
     discord.client.ws.emit(GatewayDispatchEvents.MessageDeleteBulk, { guild_id: 'guild', channel_id: thread.id, ids: ['101','102'] });
-    await (discord as any).boardInbox.receive(edited);
-    expect((await run('history', task.id)).filter((e: any) => e.source?.message === '101').map((e: any) => e.type))
+    await inboxOf(discord).receive(edited);
+    expect((await run('history', task.id)).filter((e: JsonEntry) => e.source?.message === '101').map((e: JsonEntry) => e.type))
       .toEqual(['message.replied', 'message.edited', 'message.deleted']);
   } finally { await discord.close(); store.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 test('a source worker control checks its caller before both a new claim and a replay', async () => {
-  const store = new Store(':memory:'), board = new BoardService(store, 'forum', () => {});
+  const store = new Store(':memory:'); const board = new BoardService({ store, forum: 'forum', flush: () => {} });
   const owner = 'local:1+owner';
   try {
     const task = board.act(owner, 'new', { action: 'create', text: 'Guarded claim', needs: [] });
-    const denied = async () => { throw Error('Caller revoked'); };
-    const claim = (check: () => Promise<void>) => board.workerControl(owner, 'take', 'claim', task.id, 0, undefined, check);
+    const claim = (check: () => Promise<void>) => board.workerControl({ actor: owner, request: 'take', action: 'claim', id: task.id, epoch: 0, result: undefined, authorize: check });
     await expect(claim(denied)).rejects.toThrow('Caller revoked');
     expect(board.tasks.get(task.id).state).toBe('ready');
     const held = await claim(async () => {});
@@ -188,7 +210,7 @@ test('a source worker control checks its caller before both a new claim and a re
 test('workers claim ready tasks by trusted creator and replay the same lease after restart', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'board-ready-'));
   const db = join(dir, 'board.sqlite');
-  let store = new Store(db), board = new BoardService(store, 'forum', () => {});
+  let store = new Store(db); let board = new BoardService({ store, forum: 'forum', flush: () => {} });
   const run = boardCommands(dir);
   const claim = ['claim', '--ready', '--profile', 'reviewer', '--from', 'discord:42', '--request-id', 'take-next'];
   try {
@@ -201,7 +223,7 @@ test('workers claim ready tasks by trusted creator and replay the same lease aft
     const lease = await run(...claim);
     expect(lease.id).toBe(first.id);
     await board.close(); store.close();
-    store = new Store(db); board = new BoardService(store, 'forum', () => {}); board.listen(dir);
+    store = new Store(db); board = new BoardService({ store, forum: 'forum', flush: () => {} }); board.listen(dir);
     expect(await run(...claim)).toEqual(lease);
     await expect(run(...claim, '--from', 'discord:77')).rejects.toThrow('another action');
     const waiting = run('claim', '--ready', '--wait', '--from', 'discord:42', '--profile', 'second');
@@ -209,15 +231,15 @@ test('workers claim ready tasks by trusted creator and replay the same lease aft
     expect(await waiting).toMatchObject({ id: next.id, state: 'claimed' });
     expect(board.tasks.get(foreign.id).state).toBe('ready');
     const race = await Promise.allSettled(['one', 'two'].map(profile => run('claim', '--ready', '--from', 'discord:77', '--profile', profile)));
-    expect(race.map(result => result.status).sort()).toEqual(['fulfilled', 'rejected']);
+    expect(race.map(result => result.status).toSorted()).toEqual(['fulfilled', 'rejected']);
     const own = await run('create', 'Owned work', '--profile', 'reviewer');
     expect((await run('claim', '--ready', '--profile', 'reviewer')).id).toBe(own.id);
   } finally { await board.close(); store.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('failure, cancellation and a reopened lease survive replay and only success releases dependent work', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'board-settlement-')), db = join(dir, 'board.sqlite');
-  let store = new Store(db), board = new BoardService(store, 'forum', () => {});
+  const dir = mkdtempSync(join(tmpdir(), 'board-settlement-')); const db = join(dir, 'board.sqlite');
+  let store = new Store(db); let board = new BoardService({ store, forum: 'forum', flush: () => {} });
   const run = (profile: string, ...args: string[]) => boardCli(dir, [...args, '--profile', profile]).then(JSON.parse);
   try {
     board.listen(dir);
@@ -236,7 +258,7 @@ test('failure, cancellation and a reopened lease survive replay and only success
     await board.close(); store.close();
     store = new Store(db);
     store.db.query('DELETE FROM board_tasks').run();
-    board = new BoardService(store, 'forum', () => {}); board.listen(dir);
+    board = new BoardService({ store, forum: 'forum', flush: () => {} }); board.listen(dir);
     expect(await run('worker', ...end)).toEqual(await run('owner', 'show', first.id));
     const waiter = run('worker', 'claim', '--ready', '--from', first.owner, '--wait');
     await run('owner', 'reopen', first.id);
@@ -254,20 +276,29 @@ test('failure, cancellation and a reopened lease survive replay and only success
 
 test('Discord reason forms recheck the forum, creator and lease before updating the public task card', async () => {
   const store = new Store(':memory:');
-  const discord = new DiscordAdapter({ guildId: 'guild', channelId: 'sessions', boardForumId: 'forum', allowedUserIds: ['alice', 'bob'] } as Config, store);
-  const board = new BoardService(store, 'forum', () => {});
-  (discord as any).board = board;
+  const partial: Partial<Config> = { guildId: 'guild', channelId: 'sessions', boardForumId: 'forum', allowedUserIds: ['alice', 'bob'] };
+  const discord = new DiscordAdapter(partial as Config, store);
+  const board = new BoardService({ store, forum: 'forum', flush: () => {} });
+  discord['board'] = board;
   const channel = { id: 'post', isThread: () => true, parentId: 'forum' };
   const task = board.act('discord:alice', 'root', { action: 'create', text: 'Review', channel: channel.id, needs: [] });
-  let modal = '', error = '', seq = 0;
-  const click = (customId: string, user: string, form = false, channelId = 'post') => (discord as any).interact({
+  let modal = ''; let error = ''; let seq = 0;
+  const click = (customId: string, user: string, form = false, channelId = 'post') => discord['interact']({
     id: String(++seq), customId, guildId: 'guild', channelId, channel, user: { id: user },
     isChatInputCommand: () => false, isButton: () => !form, isModalSubmit: () => form, isFromMessage: () => true,
-    showModal: async (m: any) => { modal = m.toJSON().custom_id; }, fields: { getTextInputValue: () => 'Requested change' },
-    deferUpdate: async () => {}, reply: async (m: any) => { error = m.content; }, followUp: async (m: any) => { error = m.content; }
-  });
-  const buttons = () => JSON.parse(store.outgoing()[0]!.payload).buttons as { label: string; id: string }[];
-  const control = (label: string) => buttons().find(button => button.label === label)!.id;
+    showModal: async (m: { toJSON: () => { custom_id: string } }) => { modal = m.toJSON().custom_id; }, fields: { getTextInputValue: () => 'Requested change' },
+    deferUpdate: async () => {}, reply: async (m: { content: string }) => { error = m.content; }, followUp: async (m: { content: string }) => { error = m.content; }
+  } as unknown as Interaction);
+  const buttons = (): Array<{ label: string; id: string }> => {
+    const [card] = store.outgoing();
+    assert(card);
+    return JSON.parse(card.payload).buttons;
+  };
+  const control = (label: string) => {
+    const found = buttons().find(button => button.label === label);
+    assert(found);
+    return found.id;
+  };
   try {
     const initialCancel = control('Cancel');
     await click(initialCancel, 'alice');
@@ -291,15 +322,15 @@ test('Discord reason forms recheck the forum, creator and lease before updating 
     await click(modal, 'alice', true);
     expect(board.tasks.get(task.id)).toMatchObject({ state: 'canceled', reason: 'Requested change', holder: null, until: null });
     expect(buttons()).toEqual([]);
-    expect(() => board.work('discord:bob', 'late', 'complete', task.id, 2)).toThrow('no longer yours');
+    expect(() => board.work({ actor: 'discord:bob', request: 'late', action: 'complete', id: task.id, epoch: 2 })).toThrow('no longer yours');
   } finally { await discord.close(); store.close(); }
 });
 
 test('leases fence stale work, dependencies become ready atomically, and event replay recovers the same views', () => {
   const dir = mkdtempSync(join(tmpdir(), 'board-'));
   const path = join(dir, 'db.sqlite');
-  let store = new Store(path), now = 1000;
-  const open = () => new TaskBoard(store, 'forum', () => { }, () => now);
+  let store = new Store(path); let now = 1000;
+  const open = () => new TaskBoard(store, 'forum', () => { }, { now: () => now });
   try {
     let board = open();
     const first = board.execute('alice', 'a', { action: 'create', text: 'Review', needs: [], channel: 'post' });
@@ -314,7 +345,8 @@ test('leases fence stale work, dependencies become ready atomically, and event r
     expect(() => board.execute('other', 'claim', claim)).toThrow('claimed');
     expect(() => board.execute('other', 'complete', { action: 'complete', id: first.id, epoch: receipt.epoch, token: credential })).toThrow('no longer yours');
     expect(() => board.execute('worker', 'complete', { action: 'complete', id: first.id, epoch: receipt.epoch, token: token() })).toThrow('no longer yours');
-    now = receipt.until!;
+    assert(typeof receipt.until === 'number');
+    now = receipt.until;
     const newReceipt = board.execute('worker', 'claim-again', claim);
     expect(newReceipt.epoch).toBeGreaterThan(receipt.epoch);
     expect(() => board.execute('worker', 'stale', { action: 'complete', id: first.id, epoch: receipt.epoch, token: credential })).toThrow('no longer yours');
@@ -327,7 +359,7 @@ test('leases fence stale work, dependencies become ready atomically, and event r
     store.close(); store = new Store(path); board = open();
     expect(board.list()).toEqual(before);
     expect(board.inThread('replacement')?.result).toBe('Reviewed');
-    expect(board.events(0, first.id).map((e: any) => e.type)).toEqual(['message.posted', 'task.created', 'task.ready', 'task.claimed',
+    expect(board.events(0, first.id).map(e => e.type)).toEqual(['message.posted', 'task.created', 'task.ready', 'task.claimed',
       'task.expired', 'task.claimed', 'task.completed', 'thread.unlinked', 'thread.linked']);
     expect(JSON.stringify(board.events(0, first.id))).not.toContain('proof');
     const unrelated = new TaskBoard(store, 'another-forum', () => { });
@@ -338,32 +370,33 @@ test('leases fence stale work, dependencies become ready atomically, and event r
 test('Discord and independent CLI workers share one task, one winning claim, and a recoverable public card', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'board-'));
   const store = new Store(join(dir, 'db.sqlite'));
-  const config = { guildId: 'guild', channelId: 'sessions', boardForumId: 'forum', allowedUserIds: ['alice'], stateDir: dir } as Config;
-  const discord = new DiscordAdapter(config, store);
-  const service = new BoardService(store, 'forum', () => { });
-  (discord as any).board = service;
+  const config: Partial<Config> = { guildId: 'guild', channelId: 'sessions', boardForumId: 'forum', allowedUserIds: ['alice'], stateDir: dir };
+  const discord = new DiscordAdapter(config as Config, store);
+  const service = new BoardService({ store, forum: 'forum', flush: () => { } });
+  discord['board'] = service;
   service.listen(dir);
   const post = { id: 'post', isThread: () => true, parentId: 'forum', parent: { type: ChannelType.GuildForum, guildId: 'guild' }, name: 'Review GIF delivery' };
   const replies: string[] = [];
   const command = {
     isChatInputCommand: () => true, isButton: () => false, commandName: 'diswarm', guildId: 'guild', channelId: 'post', channel: post, id: 'interaction',
     user: { id: 'alice' }, options: { getSubcommandGroup: () => 'task', getSubcommand: () => 'create', getString: () => null }, deferReply: async () => { },
-    editReply: async (msg: string) => { replies.push(msg); }, reply: async (msg: any) => { replies.push(msg.content); }
+    editReply: async (msg: string) => { replies.push(msg); }, reply: async (msg: { content: string }) => { replies.push(msg.content); }
   };
   const run = (args: string[]) => boardCli(dir, args).then(JSON.parse);
   try {
-    await (discord as any).interact({ ...command, user: { id: 'stranger' } });
-    await (discord as any).interact({ ...command, channel: { ...post, parentId: 'sessions' } });
+    const interact = (input: object) => discord['interact'](input as unknown as Interaction);
+    await interact({ ...command, user: { id: 'stranger' } });
+    await interact({ ...command, channel: { ...post, parentId: 'sessions' } });
     expect(await run(['list'])).toEqual([]);
-    await (discord as any).interact(command);
-    await (discord as any).interact(command);
+    await interact(command);
+    await interact(command);
     const [first] = await run(['list']);
     expect(first.owner).toBe('discord:alice');
     const history = await run(['history', first.id]);
     const tail = run(['wait', String(history.at(-1).seq)]);
     const dependent = await run(['create', 'Implement', first.id, '--profile', 'planner']);
-    expect((await tail).some((e: any) => e.root === dependent.id && e.type === 'task.created')).toBe(true);
-    const button = (action: string, epoch: number, user = 'alice') => (discord as any).interact({
+    expect((await tail).some((e: JsonEntry) => e.root === dependent.id && e.type === 'task.created')).toBe(true);
+    const button = (action: string, epoch: number, user = 'alice') => interact({
       ...command,
       id: `button-${action}-${epoch}-${user}`, isChatInputCommand: () => false, isButton: () => true,
       customId: `dx:board:${action}:${first.id}:${epoch}`, user: { id: user },
@@ -374,7 +407,7 @@ test('Discord and independent CLI workers share one task, one winning claim, and
     await button('release', 1);
     expect((await run(['show', first.id])).state).toBe('ready');
     const claims = await Promise.allSettled(['a', 'b'].map(profile => run(['claim', first.id, '--profile', profile])));
-    expect(claims.map(r => r.status).sort()).toEqual(['fulfilled', 'rejected']);
+    expect(claims.map(r => r.status).toSorted()).toEqual(['fulfilled', 'rejected']);
     const task = await run(['show', first.id]);
     const profile = task.holder.split('+')[1];
     expect(await run(['renew', task.id, String(task.epoch), '--profile', profile])).toMatchObject({ state: 'claimed' });
@@ -383,39 +416,42 @@ test('Discord and independent CLI workers share one task, one winning claim, and
     await button('complete', 1);
     expect(replies).toContain('This claim is no longer yours');
     const [card] = store.outgoing();
-    expect(JSON.parse(card!.payload).boardTask).toMatchObject({ id: task.id, state: 'completed' });
-    store.delivered(card!, 'original-card');
-    store.recreateMessage(card!);
+    assert(card);
+    expect(JSON.parse(card.payload).boardTask).toMatchObject({ id: task.id, state: 'completed' });
+    store.delivered(card, 'original-card');
+    store.recreateMessage(card);
     expect(store.outgoing()[0]).toMatchObject({ message: null, generation: 1 });
     expect(replies[0]).toContain('not configured');
   } finally { await discord.close(); store.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('a configured forum registers native task actions and mirrors status without changing unrelated tags', async () => {
-  const { ChannelType, Events } = await import('discord.js');
   const dir = mkdtempSync(join(tmpdir(), 'board-'));
   const store = new Store(join(dir, 'db.sqlite'));
-  const config = { guildId: 'guild', channelId: 'sessions', boardForumId: 'forum', stateDir: dir, allowedUserIds: ['alice'] } as Config;
-  const service = new BoardService(store, 'forum', () => {});
-  const discord = new DiscordAdapter(config, store, service);
-  let registration: any, sent: any;
-  const forum = { type: ChannelType.GuildForum, guildId: 'guild', availableTags: [{ id: 'open', name: 'Ready' }, { id: 'taken', name: 'Claimed' }] };
+  const config: Partial<Config> = { guildId: 'guild', channelId: 'sessions', sessionForumId: 'session-forum', boardForumId: 'forum', stateDir: dir, allowedUserIds: ['alice'] };
+  const service = new BoardService({ store, forum: 'forum', flush: () => {} });
+  const discord = new DiscordAdapter(config as Config, store, service);
+  type Option = { name: string; options: Option[] };
+  let registration: { options: Option[] } | undefined; let sent: unknown;
+  const forum = { type: ChannelType.GuildForum, guildId: 'guild', flags: { has: () => false }, availableTags: [{ id: 'open', name: 'Ready' }, { id: 'taken', name: 'Claimed' }] };
   const thread = { id: 'post', guildId: 'guild', parentId: 'forum', parent: forum, isThread: () => true,
     appliedTags: ['project', 'taken'], setAppliedTags: async (tags: string[]) => { thread.appliedTags = tags; },
-    send: async (payload: any) => { sent = payload; return { id: 'card', attachments: new Map(), components: [] }; } };
-  const index = { type: ChannelType.GuildText, guildId: 'guild', guild: { commands: { fetch: async () => [], create: async (command: any) => { registration = command.toJSON(); } } } };
-  discord.client.login = async () => { discord.client.emit(Events.ClientReady, discord.client as any); return ''; };
-  discord.client.channels.fetch = (async (id: string) => id === 'sessions' ? index : id === 'forum' ? forum : thread) as any;
+    send: async (payload: unknown) => { sent = payload; return { id: 'card', attachments: new Map(), components: [] }; } };
+  const index = { type: ChannelType.GuildText, guildId: 'guild', guild: { commands: { fetch: async () => [], create: async (command: { toJSON: () => { options: Option[] } }) => { registration = command.toJSON(); } } } };
+  discord.client.login = async () => { discord.client.emit(Events.ClientReady, discord.client as Client<true>); return ''; };
+  discord.client.channels.fetch = (async (id: string) => id === 'sessions' ? index : id === 'forum' || id === 'session-forum' ? forum : thread) as unknown as Fetch;
   try {
     await discord.login('test');
-    expect(registration.options.find((o: any) => o.name === 'task').options.map((o: any) => o.name)).toEqual(['create', 'notes', 'reply', 'history', 'list', 'labels', 'reactions', 'assign', 'needs', 'plan', 'plan-status', 'link']);
+    expect(registration?.options.find(o => o.name === 'task')?.options.map(o => o.name)).toEqual(['create', 'notes', 'reply', 'history', 'list', 'labels', 'reactions', 'assign', 'needs', 'plan', 'plan-status', 'link']);
     const task = service.act('discord:alice','root',{ action: 'create', text: 'Review', needs: [], channel: 'post' });
-    const delivery = JSON.parse(store.outgoing()[0]!.payload);
+    const [card] = store.outgoing();
+    assert(card);
+    const delivery = JSON.parse(card.payload);
     expect(await discord.send('post',delivery,'nonce')).toBe('card');
     expect(thread.appliedTags).toEqual(['project','open']);
     expect(JSON.stringify(sent)).toContain(task.id);
     await expect(discord.send('post',{content:'session data'},'other')).rejects.toThrow('outside the configured');
-    discord.client.channels.fetch = (async () => { throw Object.assign(new Error('unknown channel'), {code:10003,status:404}); }) as any;
+    discord.client.channels.fetch = (async () => { throw Object.assign(new Error('unknown channel'), {code:10003,status:404}); });
     await expect(discord.send('post',delivery,'nonce')).rejects.toThrow('deleted');
     expect(service.tasks.get(task.id).channel).toBeNull();
     expect(store.outgoing()).toHaveLength(0);

@@ -5,7 +5,26 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { storedApproval } from '../src/types.js';
 import { Store } from '../src/store.js';
-import { approvalDelivery } from '../src/render.js';
+import { approvalDelivery } from '../src/approval-card.js';
+
+test('channel lookup skips subagents and follows the root when its Discord channel moves', () => {
+  const store = new Store(':memory:');
+  try {
+    const root = { threadId: 'primary', channelId: '10', parentThreadId: null, cwd: '/work',
+      label: 'Project', initialTurnId: null, checkpoint: null };
+    store.saveBinding({ ...root, threadId: 'child', parentThreadId: root.threadId });
+    store.saveBinding({ ...root, threadId: 'neighbor', channelId: '11' });
+    expect(store.byChannel('10')).toBeUndefined();
+    store.saveBinding(root);
+    expect(store.byChannel('10')).toEqual(root);
+    store.replaceChannel('10', '20');
+    expect(store.byChannel('10')).toBeUndefined();
+    expect(store.byChannel('20')?.threadId).toBe('primary');
+    expect(store.byChannel('11')?.threadId).toBe('neighbor');
+    store.db.exec("UPDATE bindings SET channelId = '10' WHERE threadId = 'neighbor'");
+    expect(store.byChannel('10')).toBeUndefined();
+  } finally { store.close(); }
+});
 
 test('legacy text inputs migrate and pending image snapshots survive restart until confirmed consumption', () => {
   const dir = mkdtempSync(join(tmpdir(), 'discordex-inbound-migration-'));
@@ -132,7 +151,7 @@ test('one Discord interaction can submit only one approval, and a failed audit w
   const add = (id: number) => store.addApproval('epoch', { id, method: 'approval', params: { threadId: 'thread' } }, 'channel').token;
   const click = { interaction: 'first-click', actor: 'user', action: 'decline' };
   try {
-    const first = add(1), second = add(2);
+    const first = add(1); const second = add(2);
     expect(store.approvalState(first, 'submitted', click)).toBe(true);
     expect(store.approvalState(second, 'submitted', click)).toBe(false);
     store.db.exec("CREATE TRIGGER fail_audit BEFORE INSERT ON discord_approval_decisions BEGIN SELECT RAISE(ABORT, 'audit failed'); END;");

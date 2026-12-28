@@ -20,12 +20,21 @@ export interface UsageContinuation {
   reason: 'usage' | 'restart';
 }
 
+/** The input a continuation resumes, when it may run, and why the turn stopped. */
+export interface ContinuationRequest {
+  inputId: string;
+  cursor: string;
+  resetsAt: number;
+  attempt: number;
+  reason?: UsageContinuation['reason'];
+}
+
 /** A continuation was sent and the process stopped before the agent confirmed it. */
 export const turnedOff = 'Automatic continuation was turned off. Send a message to continue.';
 export const lostContact = (agent: string) => `Diswarm lost contact after dispatching the continuation. ${agent} may already have acted. Check the session before continuing.`;
 export class UsageContinuations {
-  private timers = new Map<string, ReturnType<typeof setTimeout>>();
-  constructor(private store: Store, private due: (wait: UsageContinuation) => void) {
+  private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
+  constructor(private readonly store: Store, private readonly due: (wait: UsageContinuation) => void) {
     addColumns(store.db, 'usage_continuations', { reason: "TEXT NOT NULL DEFAULT 'usage'" });
   }
 
@@ -35,17 +44,18 @@ export class UsageContinuations {
 
   pending(threadId: string, token: string): UsageContinuation | undefined {
     const wait = this.get(threadId);
-    if (wait?.phase === 'waiting' && wait.token === token) return wait;
+    return wait?.phase === 'waiting' && wait.token === token ? wait : undefined;
   }
 
-  schedule(binding: Binding, inputId: string, cursor: string, resetsAt: number, attempt: number, reason: UsageContinuation['reason'] = 'usage'): UsageContinuation | undefined {
+  schedule(binding: Binding, request: ContinuationRequest): UsageContinuation | undefined {
+    const { inputId, cursor, resetsAt, attempt, reason = 'usage' } = request;
     const delay = resetsAt - Date.now();
     // A harness without an owner serves every allowed contributor.
     const owner = binding.harness?.owner ?? '';
-    if (!Number.isSafeInteger(resetsAt) || delay <= 0 || delay > maxResetDelay || attempt > maxUsageContinuations) return;
+    if (!Number.isSafeInteger(resetsAt) || delay <= 0 || delay > maxResetDelay || attempt > maxUsageContinuations) return undefined;
     const wait: UsageContinuation = { threadId: binding.threadId, inputId, owner, cwd: binding.cwd,
       channelId: binding.channelId, cursor, token: crypto.randomUUID(), resetsAt, attempt, phase: 'waiting', reason };
-    if (this.hasNewerInput(wait)) return;
+    if (this.hasNewerInput(wait)) return undefined;
     this.store.db.query(`INSERT INTO usage_continuations
       (threadId,inputId,owner,cwd,channelId,cursor,token,resetsAt,attempt,phase,reason) VALUES (?,?,?,?,?,?,?,?,?,'waiting',?)`)
       .run(wait.threadId, inputId, wait.owner, wait.cwd, wait.channelId, cursor, wait.token, resetsAt, attempt, reason);
@@ -61,7 +71,7 @@ export class UsageContinuations {
   /** The waiting continuation a Cancel button names, for a session that may still use it. */
   cancellable(threadId: string, token: string, allowed: (wait: UsageContinuation) => boolean): UsageContinuation {
     const wait = this.pending(threadId, token);
-    if (!wait || !allowed(wait)) throw Error('This automatic continuation is no longer pending.');
+    if (!wait || !allowed(wait)) throw new Error('This automatic continuation is no longer pending.');
     return wait;
   }
 

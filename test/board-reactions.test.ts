@@ -3,28 +3,30 @@ import {expect,test} from 'bun:test';
 import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {ChannelType,GatewayDispatchEvents,GatewayIntentBits,type REST} from 'discord.js';
+import {ChannelType,GatewayDispatchEvents,GatewayIntentBits,type Interaction,type REST} from 'discord.js';
 import {DiscordAdapter} from '../src/discord.js';
+import type {Bridge} from '../src/bridge.js';
 import {boardCli,BoardService} from '../src/board-service.js';
 import {reactionName} from '../src/board-emoji.js';
 import {DiscordBoardReactions,discordReactionSnapshot} from '../src/discord-reactions.js';
 import type {Config} from '../src/config.js';
 import {Store} from '../src/store.js';
 
-const guild='1000',forum='1001',channel='1002',alice='111111111111111111',bob='222222222222222222';
-const config={guildId:guild,boardForumId:forum,allowedUserIds:[alice,bob]} as Config;
+const guild='1000'; const forum='1001'; const channel='1002'; const alice='111111111111111111'; const bob='222222222222222222';
+const partialConfig:Partial<Config>={guildId:guild,boardForumId:forum,allowedUserIds:[alice,bob]};
+const config=partialConfig as Config;
 function fixture() {
-  const dir=mkdtempSync(join(tmpdir(),'board-reactions-')),path=join(dir,'db.sqlite');
-  let store=new Store(path),allowed=true;
+  const dir=mkdtempSync(join(tmpdir(),'board-reactions-')); const path=join(dir,'db.sqlite');
+  let store=new Store(path); let allowed=true;
   const start=()=>{
-    const service=new BoardService(store,forum,()=>{},undefined,async()=>allowed);
+    const service=new BoardService({ store,forum,flush: ()=>{},config: undefined,discordAccess: async()=>allowed });
     service.listen(dir);
     return service;
   };
   let board=start();
   const task=board.act('discord:'+alice,'adopt',{action:'create',text:'Test reactions',needs:[],channel,recordAfter:'1100'});
   const source={channel,message:'1101'};
-  const entry=board.post('discord:'+bob,'msg',source,task.id,{text:'Check evidence',source}).seq;
+  const entry=board.post({ actor: 'discord:'+bob,request: 'msg',input: source,id: task.id,entry: {text:'Check evidence',source} }).seq;
   const run=boardCommands(dir);
   return {task,source,entry,dir,run,get board(){return board;},get store(){return store;},access(value:boolean){allowed=value;},
     async restart(){await board.close();store.close();store=new Store(path);store.db.query('DELETE FROM board_tasks').run();board=start();},
@@ -41,7 +43,7 @@ test('worker reactions normalize aliases, preserve attribution and receipts, and
     await expect(worker('react',f.task.id,'check')).rejects.toThrow('unavailable');
     grant();
     const source={...f.source,editedAt:2};
-    const edited=f.board.post('discord:'+bob,'edit',source,f.task.id,{text:'Check updated evidence',source}).seq;
+    const edited=f.board.post({ actor: 'discord:'+bob,request: 'edit',input: source,id: f.task.id,entry: {text:'Check updated evidence',source} }).seq;
     const target=['--entry',String(edited)];
     const first=await worker('react',f.task.id,'+1',...target,'--request-id','thumb');
     expect(first).toEqual({entry:f.entry,reactions:[{emoji:'thumbs_up',me:true,by:['agent:'+agent],count:1}]});
@@ -66,6 +68,18 @@ test('worker reactions normalize aliases, preserve attribution and receipts, and
     await expect(worker('react',f.task.id,'👍',...target,'--request-id','thumb')).rejects.toThrow('removed');
     expect(f.board.tasks.get(f.task.id).state).toBe('ready');
     expect(f.board.tasks.events(0,f.task.id).filter(e=>e.type==='message.edited')).toHaveLength(1);
+  } finally {await f.close();}
+});
+
+test('a reaction leaves the reply tip on the reply it targets',async()=>{
+  const f=fixture();
+  try {
+    const before=await f.run('reply-tip',f.task.id);
+    expect(before.entry).toBe(f.entry);
+    const cursor=f.board.tasks.lastSequence();
+    await f.run('react',f.task.id,'eyes','--entry',String(f.entry));
+    expect(f.board.tasks.lastSequence()).toBeGreaterThan(cursor);
+    expect(await f.run('reply-tip',f.task.id)).toEqual(before);
   } finally {await f.close();}
 });
 
@@ -105,7 +119,7 @@ test('HTTP reaction recovery pages by user and type and never commits an old sna
   const f=fixture();
   try {
     const calls:string[]=[];
-    const rest={get:async(route:string,opts:any)=>{
+    const rest={get:async(route:string,opts?:{query:URLSearchParams})=>{
       if (!opts) return {id:f.source.message,channel_id:channel,reactions:[{emoji:{id:'553',name:'rose'},count:102,count_details:{normal:101,burst:1}}]};
       calls.push(opts.query.toString());
       expect(decodeURIComponent(route)).toContain('rose:553');
@@ -151,28 +165,27 @@ test('uncached Gateway events and mobile message links use only the adopted foru
   const thread={id:channel,parentId:forum,guildId:guild,type:ChannelType.PublicThread,isThread:()=>true,name:'Pilot',parent,
     guild:{members:{fetch:async()=>({isCommunicationDisabled:()=>false})},roles:{fetch:async()=>{}}},
     messages:{fetch:async()=>new Map()}};
-  discord.client.channels.fetch=(async(id:string)=>id===forum?parent:thread) as any;
+  discord.client.channels.fetch=(async(id:string)=>id===forum?parent:thread) as unknown as typeof discord.client.channels.fetch;
   discord.client.rest.get=(async(route:string)=>{
     if (route==='/users/@me') return {id:'8888'};
     return {id:route.split('/').at(-1),channel_id:channel,reactions:[]};
-  }) as typeof discord.client.rest.get;
-  discord.connect({flush:async()=>{},eligible:()=>false} as any);
-  const board=(discord as any).board as BoardService;
+  });
+  discord.connect({flush:async()=>{},eligible:()=>false} as unknown as Bridge);
+  const board=discord['board']!;
   const task=board.act('discord:'+alice,'foo',{action:'create',text:'Check screenshot',needs:[],channel,recordAfter:'1100'});
   const source={channel,message:'1101'};
-  const entry=board.post('discord:'+bob,'native',source,task.id,{text:'Look here',source}).seq;
+  const entry=board.post({ actor: 'discord:'+bob,request: 'native',input: source,id: task.id,entry: {text:'Look here',source} }).seq;
   const native={guild_id:guild,channel_id:channel,message_id:source.message,user_id:alice,emoji:{name:'🌟',id:null},type:0};
   const inspect=async(message:string)=>{
-    let output:any;
+    let output:{content:string;allowedMentions?:unknown}|undefined;
     let replyFlags=0;
-    const input:any={channel,channelId:channel,guildId:guild,user:{id:alice},commandName:'diswarm',id:crypto.randomUUID(),
+    const input={deferred:false,channel:thread,channelId:channel,guildId:guild,user:{id:alice},commandName:'diswarm',id:crypto.randomUUID(),
       isChatInputCommand:()=>true,isButton:()=>false,isModalSubmit:()=>false,isStringSelectMenu:()=>false,options:{
         getSubcommandGroup:()=>'task',getSubcommand:()=>'reactions',getString:()=>message,getInteger:()=>null},
-      deferReply:async({flags}:any)=>{replyFlags=flags;input.deferred=true;},editReply:async(v:any)=>{output=v;},reply:async(v:any)=>{output=v;}};
-    input.channel=thread;
-    await (discord as any).interact(input);
+      deferReply:async({flags}:{flags:number})=>{replyFlags=flags;input.deferred=true;},editReply:async(v:typeof output)=>{output=v;},reply:async(v:typeof output)=>{output=v;}};
+    await discord['interact'](input as unknown as Interaction);
     expect(replyFlags).toBe(64);
-    return output;
+    return output!;
   };
   try {
     const tail=board.tasks.lastSequence();
@@ -207,19 +220,19 @@ test('offline repair restores current reactions from multiple pages without revi
   try {
     const native={guild_id:guild,channel_id:channel,message_id:f.source.message,user_id:alice,emoji:{name:'👀',id:null}};
     new DiscordBoardReactions(f.store,f.board,config,async()=>[]).notice('add',native,'1100');
-    const card='1110',key='board:'+forum+':'+f.task.id+':'+channel;
+    const card='1110'; const key='board:'+forum+':'+f.task.id+':'+channel;
     f.store.db.query('UPDATE outbox SET message=? WHERE key=?').run(card,key);
     await f.run('react',f.task.id,'wave');
     for (let i=0;i<103;i++) {
       const source={channel,message:String(1200+i)};
-      f.board.post('discord:'+alice,'m'+i,source,f.task.id,{text:'check',source});
+      f.board.post({ actor: 'discord:'+alice,request: 'm'+i,input: source,id: f.task.id,entry: {text:'check',source} });
     }
     await f.restart();
     let missing=false;
     const visited:string[]=[];
     const sync=new DiscordBoardReactions(f.store,f.board,config,async(_channel,message)=>{
       visited.push(message);
-      if (missing && message===f.source.message) throw {code:10008,status:404};
+      if (missing && message===f.source.message) throw Object.assign(new Error('Unknown Message'),{code:10008,status:404});
       return [f.source.message,card].includes(message) ? [{copy:message,emoji:'check',member:'discord:'+bob,kind:'normal'}] : [];
     });
     await sync.recover(f.board.tasks.get(f.task.id));

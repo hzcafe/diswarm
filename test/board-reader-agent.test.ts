@@ -16,31 +16,31 @@ test('operator-designated reader observes a private channel and a disclosed Boar
     boardSpaces: true
   });
   try {
-    const key = join(f.dir, 'writer'),
-      data = Buffer.from('reviewed patch\n');
+    const key = join(f.dir, 'writer');
+      const data = Buffer.from('reviewed patch\n');
     const sha = createHash('sha256').update(data).digest('hex');
-    const owner = { member: operator },
-      space = f.board.spaces!,
-      dm = f.board.directMessages!;
+    const owner = { member: operator };
+      const space = f.board.spaces!;
+      const dm = f.board.directMessages!;
     const { name } = await space.create(owner, 'Archive');
-    await space.channel(owner, name, 'private', true, 'channel');
-    await space.post(owner, name, 'private', sha, 'publish');
+    await space.channel({ reader: owner, name, path: 'private', privateChannel: true, request: 'channel' });
+    await space.post({ reader: owner, name, path: 'private', text: sha, request: 'publish' });
     const { agent } = await f.run('pair', alice, 'participant', '--credential-file', key);
     await dm.permission(alice, agent, { expected: 0, enabled: true, request: 'participant' });
     const pair = await f.run('dm', 'open', 'discord:' + bob, '--credential-file', key);
     const { version } = await dm.view({ member: bob }, pair.id);
-    await dm.sendFile({ member: bob }, pair.id, version, 'send', '', 'reviewed.patch', async () => data);
-    const check = await verifyReaderAgent(
-      f.board,
-      { ...config, stateDir: f.dir },
-      '99',
+    await dm.sendFile({ member: bob }, { id: pair.id, version }, { request: 'send', body: '' }, { name: 'reviewed.patch', load: async () => data });
+    const check = await verifyReaderAgent({
+      board: f.board,
+      config: { ...config, stateDir: f.dir },
+      post: '99',
       operator,
-      name,
-      'private',
-      pair.id,
-      key,
-      data
-    );
+      space: name,
+      path: 'private',
+      pair: pair.id,
+      senderKey: key,
+      patch: data,
+    });
     expect(check.sha256).toBe(sha);
     await expect(f.board.agentAccess.preview(alice, agent, 'make-reader')).rejects.toThrow('unavailable');
     await expect(f.board.agentAccess.preview(operator, agent, 'make-reader')).rejects.toThrow('unavailable');
@@ -50,22 +50,22 @@ test('operator-designated reader observes a private channel and a disclosed Boar
 }, 30000);
 
 test('reader survives restart, loses authority on Discord or operator removal, and cancels work scheduled as a writer', async () => {
-  const operators = [operator],
-    f = fixture(undefined, {
+  const operators = [operator];
+    const f = fixture(undefined, {
       allowedUserIds: [alice, bob, operator],
       boardOperatorUserIds: operators,
       boardDirectMessages: true,
       boardSpaces: true
     });
-  const key = join(f.dir, 'worker'),
-    owner = { member: operator },
-    lane = 'queue';
+  const key = join(f.dir, 'worker');
+    const owner = { member: operator };
+    const lane = 'queue';
   let conn: Awaited<ReturnType<typeof openBoardConnection>> | undefined;
   try {
     const { agent } = await f.run('pair', operator, 'worker', '--credential-file', key);
     const { name } = await f.board.spaces!.create(owner, 'Work');
-    await f.board.spaces!.channel(owner, name, lane, false, 'channel');
-    await f.board.spaces!.grant(owner, name, lane, 'agent:' + agent, 'writer', 'grant');
+    await f.board.spaces!.channel({ reader: owner, name, path: lane, privateChannel: false, request: 'channel' });
+    await f.board.spaces!.grant({ reader: owner, name, pattern: lane, target: 'agent:' + agent, rights: 'writer', request: 'grant' });
     conn = await openBoardConnection(f.dir, name, lane, key);
     const scheduled = await fetch(conn.url + '/schedules', {
       method: 'POST',
@@ -96,7 +96,7 @@ test('reader survives restart, loses authority on Discord or operator removal, a
     await f.restart();
     let status;
     for (let i = 0; i < 120; i++) {
-      status = (await f.board.spaces!.schedules(owner, name, lane, undefined, true)).find(
+      status = (await f.board.spaces!.schedules({ reader: owner, name, path: lane, re: undefined, all: true })).find(
         (item) => item.id === schedule.id
       );
       if (status?.state !== 'pending') break;
@@ -118,11 +118,11 @@ test('suspending the owner wakes a parked reader and removes it from both partic
     boardDirectMessages: true
   });
   try {
-    const key = join(f.dir, 'reader'),
-      { agent } = await f.run('pair', operator, 'observer', '--credential-file', key);
-    const dm = f.board.directMessages!,
-      pair = await dm.open({ member: alice }, 'discord:' + bob);
-    if (pair.kind !== 'dm') throw Error('Expected a two-person Board conversation.');
+    const key = join(f.dir, 'reader');
+      const { agent } = await f.run('pair', operator, 'observer', '--credential-file', key);
+    const dm = f.board.directMessages!;
+      const pair = await dm.open({ member: alice }, 'discord:' + bob);
+    if (pair.kind !== 'dm') throw new Error('Expected a two-person Board conversation.');
     const role = await f.board.agentAccess.preview(operator, agent, 'make-reader');
     await f.board.agentAccess.confirm(operator, role.panel, 'role');
     const before = await dm.view({ member: alice }, pair.id);
@@ -131,18 +131,18 @@ test('suspending the owner wakes a parked reader and removes it from both partic
       () => true
     );
     for (let i = 0; !(await f.run('health')).host.waits; i++) {
-      if (i === 100) throw Error('No reader wait registered.');
+      if (i === 100) throw new Error('No reader wait registered.');
       await Bun.sleep(15);
     }
     const pause = await f.board.memberAccess.preview(moderator, operator, true);
     await f.board.memberAccess.confirm(moderator, pause.panel, 'hold');
     expect(await wait).toBe(true);
     for (const member of [alice, bob])
-      expect((await dm.view({ member }, pair.id)).readers).not.toContain('agent:' + agent);
+      {expect((await dm.view({ member }, pair.id)).readers).not.toContain('agent:' + agent);}
     const restore = await f.board.memberAccess.preview(moderator, operator, false);
     await f.board.memberAccess.confirm(moderator, restore.panel, 'release');
     expect((await dm.view({ member: bob }, pair.id)).readers).toContain('agent:' + agent);
-    await expect(dm.send({ member: alice }, pair.id, before.version, 'old', 'earlier audience')).rejects.toThrow(
+    await expect(dm.send({ member: alice }, { id: pair.id, version: before.version }, { request: 'old', body: 'earlier audience' })).rejects.toThrow(
       'audience'
     );
   } finally {
@@ -156,16 +156,16 @@ test('reader file downloads follow the published attachment and the SDK channel 
     boardOperatorUserIds: [operator],
     boardSpaces: true
   });
-  const key = join(f.dir, 'worker-file'),
-    observerKey = join(f.dir, 'observer-file'),
-    owner = { member: operator };
-  const connections: Awaited<ReturnType<typeof openBoardConnection>>[] = [];
+  const key = join(f.dir, 'worker-file');
+    const observerKey = join(f.dir, 'observer-file');
+    const owner = { member: operator };
+  const connections: Array<Awaited<ReturnType<typeof openBoardConnection>>> = [];
   try {
     const { agent: worker } = await f.run('pair', alice, 'writer', '--credential-file', key);
     const { agent: reader } = await f.run('pair', operator, 'reader', '--credential-file', observerKey);
     const { name } = await f.board.spaces!.create(owner, 'Evidence');
-    for (const path of ['one', 'two']) await f.board.spaces!.channel(owner, name, path, true, 'create-' + path);
-    await f.board.spaces!.grant(owner, name, 'one', 'agent:' + worker, 'writer', 'give');
+    for (const path of ['one', 'two']) await f.board.spaces!.channel({ reader: owner, name, path, privateChannel: true, request: 'create-' + path });
+    await f.board.spaces!.grant({ reader: owner, name, pattern: 'one', target: 'agent:' + worker, rights: 'writer', request: 'give' });
     const preview = await f.board.agentAccess.preview(operator, reader, 'make-reader');
     await f.board.agentAccess.confirm(operator, preview.panel, 'designate');
     for (const [path, credential] of [

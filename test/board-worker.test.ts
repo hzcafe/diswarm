@@ -6,11 +6,11 @@ import { BoardService } from '../src/board-service.js';
 import { Store } from '../src/store.js';
 
 test('board run supervises a foreground command, fences cancellation and returns the real exit outcome', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'board-worker-')), config = join(dir, 'config.json');
-  const user = '123456789012345678', forum = '223456789012345678';
-  writeFileSync(config, JSON.stringify({ guildId: user, channelId: '323456789012345678', boardForumId: forum,
+  const dir = mkdtempSync(join(tmpdir(), 'board-worker-')); const config = join(dir, 'config.json');
+  const user = '123456789012345678'; const forum = '223456789012345678';
+  writeFileSync(config, JSON.stringify({ guildId: user, channelId: '323456789012345678', sessionForumId: forum, boardForumId: forum,
     stateDir: dir, allowedUserIds: [user], approverUserIds: [user] }));
-  const store = new Store(':memory:'), board = new BoardService(store, forum, () => {});
+  const store = new Store(':memory:'); const board = new BoardService({ store, forum, flush: () => {} });
   const root = (text: string) => board.act('discord:' + user, text, { action: 'create', text, needs: [] });
   const start = (...args: string[]) => Bun.spawn([process.execPath, resolve(import.meta.dir, '../src/cli.ts'), 'board', 'run', '--profile', 'worker', ...args],
     { cwd: dir, env: { ...process.env, DISCORDEX_CONFIG: config, DISCORDEX_DISCORD_TOKEN: 'fixture-only' }, stdout: 'pipe', stderr: 'pipe' });
@@ -32,12 +32,12 @@ test('board run supervises a foreground command, fences cancellation and returns
 
     const renewed = Promise.withResolvers<void>();
     const control = board.workerControl.bind(board);
-    const shortLease = spyOn(board, 'workerControl').mockImplementation(async (...args) => {
-      const task = await control(...args);
-      if (args[2] === 'renew') renewed.resolve();
-      return args[2] === 'claim' ? { ...task, until: Date.now() + 900 } : task;
+    const shortLease = spyOn(board, 'workerControl').mockImplementation(async (args) => {
+      const task = await control(args);
+      if (args.action === 'renew') renewed.resolve();
+      return args.action === 'claim' ? { ...task, until: Date.now() + 900 } : task;
     });
-    for (const action of ['interrupt', 'cancel']) {
+    const stopActive = async (action: string) => {
       const task = root(action);
       const worker = start(task.id, '--', ...hold);
       const reader = worker.stdout.getReader();
@@ -54,7 +54,8 @@ test('board run supervises a foreground command, fences cancellation and returns
         expect(board.tasks.get(task.id).state).toBe(action === 'cancel' ? 'canceled' : 'ready');
         expect(() => process.kill(pid, 0)).toThrow('ESRCH');
       } finally { if (worker.exitCode === null) worker.kill('SIGTERM'); reader.releaseLock(); }
-    }
+    };
+    for (const action of ['interrupt', 'cancel']) await stopActive(action);
     shortLease.mockRestore();
   } finally { await board.close(); store.close(); rmSync(dir, { recursive: true, force: true }); }
 });

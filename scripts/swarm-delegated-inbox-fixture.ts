@@ -5,31 +5,31 @@ import { boardCli, type BoardService } from '../src/board-service.js';
 import { interactDecisions } from '../src/discord-decisions.js';
 import { chatDevice } from './swarm-chat-fixture.js';
 
-export async function verifyDelegatedInbox(
-  board: BoardService,
-  dir: string,
-  guild: string,
-  post: string,
-  owner: string,
-  task: string,
-  source: number,
-  hash: string,
-  expected: Buffer,
-  proposerKey: string,
-  hiddenItem?: number
-) {
+export async function verifyDelegatedInbox({ board, dir, guild, post, owner, task, source, hash, expected, proposerKey, hiddenItem }: {
+  board: BoardService;
+  dir: string;
+  guild: string;
+  post: string;
+  owner: string;
+  task: string;
+  source: number;
+  hash: string;
+  expected: Buffer;
+  proposerKey: string;
+  hiddenItem?: number;
+}) {
   const worker = (key: string, ...args: string[]) =>
     boardCli(dir, [...args, '--credential-file', key]).then(JSON.parse);
-  const key = join(dir, 'inbox-helper.key'),
-    output = join(dir, 'inbox-candidate.patch');
+  const key = join(dir, 'inbox-helper.key');
+    const output = join(dir, 'inbox-candidate.patch');
   const { agent } = await worker(key, 'pair', owner, 'inbox-helper');
-  const phone = chatDevice(
-    (i) => interactDecisions(i, board.decisions, board.tasks.forum),
+  const phone = chatDevice({
+    invoke: (i) => interactDecisions(i, board.decisions, board.tasks.forum),
     guild,
-    board.tasks.forum,
-    post,
-    owner
-  );
+    forum: board.tasks.forum,
+    channel: post,
+    owner,
+  });
   const link = () => phone({ command: 'link-agent', agent });
   const preview = await link();
   const title = 'Private review follow-up ' + crypto.randomUUID();

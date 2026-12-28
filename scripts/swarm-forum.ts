@@ -9,9 +9,11 @@ import type { UploadedFile } from '../src/types.js';
 const brief = 'Write the receipt line from the coordinator’s reply in the recorded task discussion to receipt.txt, followed by exactly one newline. Change only receipt.txt. The independent reviewer should apply the candidate in a fresh checkout and compare the file with that same reply.';
 const pilotBrief = (fixture: boolean) => fixture ? 'This pilot uses a scripted approval and a fixture implementer. A separate Codex worker reviews the submitted patch.\n\n' + brief : brief;
 const mentions = { parse: [], replied_user: false };
+const messageBody = (m: APIMessage) => [m.content,...(m.components ?? []).flatMap(c =>
+  c.type === ComponentType.Container ? c.components.filter(part => part.type === ComponentType.TextDisplay).map(part => part.content) : [])].join('\n');
 
 export class PilotForum {
-  private constructor(private rest: REST, readonly guild: string, readonly forum: string, readonly bot: string) {}
+  private constructor(private readonly rest: REST, readonly guild: string, readonly forum: string, readonly bot: string) {}
 
   static async connect(guild: string, forum?: string) {
     const token = discordToken();
@@ -32,7 +34,7 @@ export class PilotForum {
     return thread.id;
   }
 
-  async openPlanning(goal:string, scenario:'plan a change'|'review a repository'|'run with a token budget'|'review a Factory mapping'|'triage a GitHub issue'='plan a change') {
+  async openPlanning(goal:string, scenario:'plan a change'|'review a repository'|'run with a token budget'='plan a change') {
     const t=await this.rest.post(Routes.threads(this.forum),{body:{
       name:'Automated swarm pilot · '+scenario,message:{content:goal,allowed_mentions:mentions}
     }}) as APIThreadChannel;
@@ -80,7 +82,7 @@ export class PilotForum {
     assert.equal(reply.message_reference?.message_id, starter.id);
     const captured = /^Expected receipt line \(follow with one newline\)\n(forum-[a-f0-9-]+)$/.exec(reply.content);
     assert.equal(captured?.[1], line);
-    return { starter, reply, expected: Buffer.from(captured![1] + '\n') };
+    return { starter, reply, expected: Buffer.from(captured[1] + '\n') };
   }
 
   async planFile(channel: string, task: string, assignee?: string, labelQueue = false) {
@@ -124,22 +126,20 @@ export class PilotForum {
     return { message, attachment: receipt.id, bytes, source };
   }
 
-  async decision(channel: string, message: string, anchor: string, text: string, question: string) {
+  async decision(channel: string, { message, anchor, text, question }: { message: string; anchor: string; text: string; question: string }) {
     const delivered = await this.read(channel,message);
     assert.equal(delivered.message_reference?.message_id,anchor);
-    assert.equal(delivered.message_reference?.channel_id,channel);
+    assert.equal(delivered.message_reference.channel_id,channel);
     const messages = await this.rest.get(Routes.channelMessages(channel), { query:new URLSearchParams({ limit:'100' }) }) as APIMessage[];
     assert(messages.length < 100 && messages.some(m => m.id === channel), 'Expected a complete fresh pilot post');
-    const body = (m: APIMessage) => [m.content,...(m.components ?? []).flatMap(c =>
-      c.type === ComponentType.Container ? c.components.filter(part => part.type === ComponentType.TextDisplay).map(part => part.content) : [])].join('\n');
-    const bodies = messages.map(body);
+    const bodies = messages.map(messageBody);
     assert.equal(bodies.filter(value => value.includes(text)).length,1);
     assert(!messages.some(m => JSON.stringify(m).includes(question)));
-    assert(body(delivered).includes(text));
+    assert(messageBody(delivered).includes(text));
     return message;
   }
 
-  async verified(channel: string, candidate: string, verdict: string, hash: string, fixture = false) {
+  async verified(channel: string, candidate: string, { verdict, hash, fixture = false }: { verdict: string; hash: string; fixture?: boolean }) {
     const message = await this.send(channel, 'result', (fixture ? 'The workspace fixture accepted the receipt copy. ' : '') + 'Independent Codex review completed.\n' + verdict.slice(0, 1100) +
       '\n\nThe pilot downloaded the attached patch from Discord and applied it in a third checkout. Only receipt.txt changed, and its bytes matched the coordinator’s reply. Verified SHA-256 `' + hash + '`.', candidate);
     await this.rest.put(Routes.channelMessageOwnReaction(channel, message.id, encodeURIComponent('✅')));

@@ -4,11 +4,17 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CodexClient, RpcError } from '../src/codex.js';
 
+type Packet = { id?: unknown; method?: string; result?: unknown; error?: unknown; params?: { capabilities?: { extensions?: unknown }; questions?: unknown } | null };
+
+async function waitUntil(done: () => boolean, deadline = Infinity) {
+  while (!done() && Date.now() < deadline) await Bun.sleep(1);
+}
+
 test('Bun client speaks WebSocket RPC over a Unix socket, including server requests and errors', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'discordex-rpc-')); const path = join(dir, 'codex.sock');
-  const received: any[] = [];
+  const received: Packet[] = [];
   const server = Bun.serve({ unix: path,
-    fetch(req, server) { if (server.upgrade(req)) return; return new Response('WebSocket required', { status: 400 }); },
+    fetch(req, srv) { return srv.upgrade(req) ? undefined : new Response('WebSocket required', { status: 400 }); },
     websocket: { message(ws, raw) {
       const packet = JSON.parse(String(raw)); received.push(packet);
       if (packet.method === 'initialize') ws.send(JSON.stringify({ id: packet.id, result: { userAgent: 'test' } }));
@@ -21,21 +27,21 @@ test('Bun client speaks WebSocket RPC over a Unix socket, including server reque
     } },
   });
   const client = new CodexClient(path, 1000);
-  const notifications: any[] = []; const requests: any[] = [];
+  const notifications: Packet[] = []; const requests: Packet[] = [];
   client.on('notification', p => notifications.push(p)); client.on('serverRequest', p => requests.push(p));
   try {
     const ready = new Promise<void>(resolve => client.once('ready', resolve)); client.start(); await ready;
     expect(await client.request('thread/loaded/list')).toEqual({ data: ['t1'] });
     expect(received.slice(0, 3).map(p => p.method)).toEqual(['initialize', 'initialized', 'thread/loaded/list']);
-    expect(received[0].params.capabilities.extensions).toEqual({ 'openai/form': {}, 'openai/elicitation': { form: {} } });
+    expect(received[0]?.params?.capabilities?.extensions).toEqual({ 'openai/form': {}, 'openai/elicitation': { form: {} } });
     expect(notifications.map(p => p.method)).toEqual(['turn/started', 'extension/status']);
-    expect(notifications[1].params.questions).toEqual(['provider-specific payload']);
-    expect(requests[0].id).toBe('approval');
+    expect(notifications[1]?.params?.questions).toEqual(['provider-specific payload']);
+    expect(requests[0]?.id).toBe('approval');
     await client.respond('approval', { decision: 'decline' });
     await client.respond('unsupported', undefined, { code: -32601, message: 'Unsupported request' });
     await expect(client.request('bad')).rejects.toBeInstanceOf(RpcError);
     await expect(client.request('never-replied')).rejects.toThrow('outcome may be unknown');
-    expect(received.find(p => p.id === 'approval').result).toEqual({ decision: 'decline' });
+    expect(received.find(p => p.id === 'approval')?.result).toEqual({ decision: 'decline' });
     expect(received.find(p => p.id === 'unsupported')).toEqual({ id: 'unsupported', error: { code: -32601, message: 'Unsupported request' } });
   } finally { client.stop(); await server.stop(true); rmSync(dir, { recursive: true, force: true }); }
 });
@@ -45,16 +51,16 @@ test.each(['null', 'missing result', 'mixed reply', 'mixed request', 'invalid ID
   const path = join(dir, 'codex.sock');
   const closed = Promise.withResolvers<number>();
   const server = Bun.serve({ unix: path,
-    fetch(req, server) { if (server.upgrade(req)) return; return new Response(null, { status: 400 }); },
+    fetch(req, srv) { return srv.upgrade(req) ? undefined : new Response(null, { status: 400 }); },
     websocket: {
       close(_ws, code) { closed.resolve(code); },
       message(ws, raw) {
         const { id, method } = JSON.parse(String(raw));
         if (method === 'initialize') ws.send(JSON.stringify({ id, result: null }));
-        if (method === 'bad') ws.send(JSON.stringify({
+        if (method === 'bad') {ws.send(JSON.stringify({
           'null': null, 'missing result': { id }, 'mixed reply': { id, result: true, error: { code: 1, message: 'bad' } },
           'mixed request': { id, method: 'approval', result: true }, 'invalid ID': { id: false, method: 'approval' },
-        }[shape]));
+        }[shape]));}
       },
     },
   });
@@ -75,7 +81,7 @@ test('disconnect rejects in-flight RPCs and reconnects with a new approval epoch
   const dir = mkdtempSync(join(tmpdir(), 'discordex-reconnect-')); const path = join(dir, 'codex.sock');
   let initializations = 0;
   const server = Bun.serve({ unix: path,
-    fetch(req, server) { if (server.upgrade(req)) return; return new Response('Upgrade required', { status: 400 }); },
+    fetch(req, srv) { return srv.upgrade(req) ? undefined : new Response('Upgrade required', { status: 400 }); },
     websocket: { message(ws, raw) {
       const packet = JSON.parse(String(raw));
       if (packet.method === 'initialize') { initializations++; ws.send(JSON.stringify({ id: packet.id, result: {} })); }
@@ -99,7 +105,7 @@ test('immediate stop/start retires the old socket and rejects its pending RPCs',
   const dir = mkdtempSync(join(tmpdir(), 'discordex-restart-')); const path = join(dir, 'codex.sock');
   let initializations = 0; let activeSockets = 0; let requests = 0; let disconnections = 0;
   const server = Bun.serve({ unix: path,
-    fetch(req, server) { if (server.upgrade(req)) return; return new Response('Upgrade required', { status: 400 }); },
+    fetch(req, srv) { return srv.upgrade(req) ? undefined : new Response('Upgrade required', { status: 400 }); },
     websocket: {
       open() { activeSockets++; }, close() { activeSockets--; },
       message(ws, raw) {
@@ -116,10 +122,10 @@ test('immediate stop/start retires the old socket and rejects its pending RPCs',
     const first = new Promise<void>(resolve => client.once('ready', resolve)); client.start(); await first;
     const oldEpoch = client.epoch;
     const pending = client.request('pending').catch(error => error);
-    while (!requests) await Bun.sleep(1);
+    await waitUntil(() => requests > 0);
     const again = new Promise<void>(resolve => client.once('ready', resolve));
     client.stop(); client.start();
-    expect(await pending).toEqual(Error('Codex disconnected; request outcome may be unknown'));
+    expect(await pending).toEqual(new Error('Codex disconnected; request outcome may be unknown'));
     await again;
     expect(client.epoch).not.toBe(oldEpoch);
     // The former socket's close would otherwise schedule a third connection in 500–750 ms.
@@ -131,11 +137,11 @@ test('immediate stop/start retires the old socket and rejects its pending RPCs',
     expect(await client.request('echo')).toBe('replacement');
     const finalPending = client.request('pending').catch(error => error);
     client.stop();
-    expect(await finalPending).toEqual(Error('Codex disconnected; request outcome may be unknown'));
+    expect(await finalPending).toEqual(new Error('Codex disconnected; request outcome may be unknown'));
     expect(client.connected).toBe(false);
     expect(disconnections).toBe(2);
     const deadline = Date.now() + 1000;
-    while (activeSockets && Date.now() < deadline) await Bun.sleep(1);
+    await waitUntil(() => !activeSockets, deadline);
     expect(activeSockets).toBe(0);
   } finally { client.stop(); await server.stop(true); rmSync(dir, { recursive: true, force: true }); }
 });
@@ -144,7 +150,7 @@ test.each(['error', 'timeout'])('approval write %s retires the socket and obtain
   const dir = mkdtempSync(join(tmpdir(), 'discordex-approval-write-')); const path = join(dir, 'codex.sock');
   let decisions = 0;
   const server = Bun.serve({ unix: path,
-    fetch(req, server) { if (server.upgrade(req)) return; return new Response('Upgrade required', { status: 400 }); },
+    fetch(req, srv) { return srv.upgrade(req) ? undefined : new Response('Upgrade required', { status: 400 }); },
     websocket: { message(ws, raw) {
       const packet = JSON.parse(String(raw));
       if (packet.method === 'initialize') ws.send(JSON.stringify({ id: packet.id, result: {} }));
@@ -155,7 +161,8 @@ test.each(['error', 'timeout'])('approval write %s retires the socket and obtain
   try {
     const first = new Promise<void>(resolve => client.once('ready', resolve)); client.start(); await first;
     const epoch = client.epoch;
-    const socket = (client as any).socket;
+    const socket: { send: unknown } | undefined = client['socket'];
+    if (!socket) throw new Error('The client has no socket');
     socket.send = (_data: string, callback: (error?: Error) => void) => { if (failure === 'error') callback(new Error('write failed')); };
     const ready = new Promise<void>(resolve => client.once('ready', resolve));
     await expect(client.respond('approval', { decision: 'accept' })).rejects.toThrow(failure === 'error' ? 'write failed' : 'outcome may be unknown');

@@ -46,17 +46,26 @@ type Enrollment = { agent: string; owner: string; accessVersion: number; role: E
 const enrollmentRows = `SELECT a.rowid AS position,a.agent,a.name,a.owner,a.digest,
       (r.agent IS NOT NULL) reader,coalesce(s.version,0) version,coalesce(s.disabled,0) disabled,coalesce(s.suspended,0) suspended,coalesce(s.reason,'') reason,coalesce(m.version,0) ownerVersion,coalesce(m.suspended,0) ownerSuspended
       FROM board_agents a LEFT JOIN board_reader_agents r ON r.forum=a.forum AND r.agent=a.agent LEFT JOIN board_agent_access s ON s.forum=a.forum AND s.agent=a.agent LEFT JOIN board_member_access m ON m.forum=a.forum AND m.member=a.owner`;
-const unavailable = () => Error('This enrollment is unavailable.');
-const stale = () => Error('This enrollment changed. Open its access settings again.');
+const unavailable = () => new Error('This enrollment is unavailable.');
+const stale = () => new Error('This enrollment changed. Open its access settings again.');
+const accessFlags: Partial<Record<AgentAccessAction, { disabled?: number; suspended?: number }>> = {
+  disable: { disabled: 1 }, enable: { disabled: 0 }, suspend: { suspended: 1 }, reinstate: { suspended: 0 },
+};
+function nextAccess(row: Status, { action, reason }: AgentAccessPanel) {
+  const flags = accessFlags[action];
+  const disabled = flags?.disabled ?? row.disabled;
+  const suspended = flags?.suspended ?? row.suspended;
+  return { disabled, suspended, reason: action === 'suspend' ? reason : suspended ? row.reason : '' };
+}
 
 // A credential proves possession. An enrollment holds grants and can also act through scheduled work.
 export class BoardAgentAccess {
   private readonly forum: string;
   constructor(
-    private store: Store,
-    private board: BoardService,
-    private operators: readonly string[],
-    private members: readonly string[]
+    private readonly store: Store,
+    private readonly board: BoardService,
+    private readonly operators: readonly string[],
+    private readonly members: readonly string[]
   ) {
     this.forum = board.tasks.forum;
     store.db.exec(`CREATE TABLE IF NOT EXISTS board_agent_access (
@@ -69,7 +78,7 @@ export class BoardAgentAccess {
       CREATE INDEX IF NOT EXISTS board_reader_changes ON board_agent_access_changes(forum)
       WHERE action IN ('make-reader','restore-worker');
 `);
-    // Existing worker and automation entry points use board_enabled_agents. A reader never enters that view.
+    // Existing worker and automation entry points read board_enabled_agents, which is why the view leaves readers out.
     store.db
       .transaction(() => {
         const view = store.db
@@ -95,7 +104,7 @@ export class BoardAgentAccess {
     return this.operators.includes(member) && this.members.includes(member);
   }
   readerRevision() {
-    // A composer opened before a reader was added and removed must still show a fresh audience.
+    // The latest role change, not the reader count: adding then removing a reader returns the count to its old value.
     return (
       this.store.db
         .query<{ version: number }, [string]>(
@@ -152,16 +161,18 @@ export class BoardAgentAccess {
     if (!row) throw unavailable();
     return row;
   }
+  private ownerActions(member: string, row: Status): AgentAccessAction[] {
+    const actions: AgentAccessAction[] = [];
+    if (!row.suspended && !row.disabled && !row.ownerSuspended && this.operator(member))
+      {actions.push(row.reader ? 'restore-worker' : 'make-reader');}
+    if (!row.suspended) actions.push(row.disabled ? 'enable' : 'disable');
+    if (!row.digest.startsWith('revoked:')) actions.push('revoke-key');
+    return actions;
+  }
   private view(member: string, row: Status) {
     const moderator = this.operators.includes(member);
     if (member !== row.owner && !moderator) throw unavailable();
-    const actions: AgentAccessAction[] = [];
-    if (member === row.owner) {
-      if (!row.suspended && !row.disabled && !row.ownerSuspended && this.operator(member))
-        actions.push(row.reader ? 'restore-worker' : 'make-reader');
-      if (!row.suspended) actions.push(row.disabled ? 'enable' : 'disable');
-      if (!row.digest.startsWith('revoked:')) actions.push('revoke-key');
-    }
+    const actions = member === row.owner ? this.ownerActions(member, row) : [];
     if (!row.ownerSuspended && moderator) actions.push(row.suspended ? 'reinstate' : 'suspend');
     return {
       agent: row.agent,
@@ -193,9 +204,9 @@ export class BoardAgentAccess {
       after < 0 ||
       (scope === 'suspended' && !this.operators.includes(member))
     )
-      throw unavailable();
+      {throw unavailable();}
     const predicate = scope === 'mine' ? 'a.owner=?' : '(s.suspended=1 OR m.suspended=1)';
-    const stmt = this.store.db.query<Status & { position: number }, (string | number)[]>(
+    const stmt = this.store.db.query<Status & { position: number }, Array<string | number>>(
       enrollmentRows + ' WHERE a.forum=? AND a.rowid>? AND ' + predicate + ' ORDER BY a.rowid LIMIT 11'
     );
     const rows = scope === 'mine' ? stmt.all(this.forum, after, member) : stmt.all(this.forum, after);
@@ -217,12 +228,12 @@ export class BoardAgentAccess {
   }
   async preview(member: string, agent: string, action: AgentAccessAction, reason = '') {
     await this.access(member, 'write');
-    const current = this.row(agent),
-      view = this.view(member, current);
+    const current = this.row(agent);
+      const view = this.view(member, current);
     if (!view.actions.includes(action)) throw unavailable();
     reason = reason.trim();
-    if ([...reason].length > 500 || (action !== 'suspend' && reason))
-      throw Error('A suspension can include a reason of up to 500 characters.');
+    if (Array.from(reason).length > 500 || (action !== 'suspend' && reason))
+      {throw new Error('A suspension can include a reason of up to 500 characters.');}
     return {
       view,
       panel: {
@@ -237,60 +248,52 @@ export class BoardAgentAccess {
   }
   async confirm(member: string, panel: AgentAccessPanel, request: string) {
     await this.access(member, 'write');
-    const result = this.store.db
-      .transaction(() => {
-        const row = this.row(panel.agent),
-          view = this.view(member, row);
-        const change = { agent: panel.agent, actor: member, action: panel.action, version: panel.version + 1, reason: panel.reason };
-        const prior = this.store.db.query<typeof change, [string, string]>(
-          'SELECT agent,actor,action,version,reason FROM board_agent_access_changes WHERE forum=? AND request=?'
-        ).get(this.forum, request);
-        if (prior) {
-          if (!isDeepStrictEqual(prior, change)) throw stale();
-          return { changed: false, view };
-        }
-        if (
-          panel.version !== row.version ||
-          panel.revision !== this.revision(row) ||
-          !view.actions.includes(panel.action)
-        )
-          throw stale();
-        const disabled = panel.action === 'disable' ? 1 : panel.action === 'enable' ? 0 : row.disabled;
-        const suspended = panel.action === 'suspend' ? 1 : panel.action === 'reinstate' ? 0 : row.suspended;
-        const reason = panel.action === 'suspend' ? panel.reason : suspended ? row.reason : '';
-        if (panel.action === 'revoke-key') {
-          this.store.db
-            .query('INSERT OR IGNORE INTO board_retired_credentials VALUES(?,?)')
-            .run(this.forum, row.digest);
-          this.store.db
-            .query('UPDATE board_agents SET digest=? WHERE forum=? AND agent=?')
-            .run('revoked:' + randomUUID(), this.forum, row.agent);
-        }
-        if (panel.action === 'make-reader') {
-          this.store.db.query('INSERT INTO board_reader_agents VALUES(?,?)').run(this.forum, row.agent);
-        } else if (panel.action === 'restore-worker') {
-          this.store.db
-            .query('DELETE FROM board_reader_agents WHERE forum=? AND agent=?')
-            .run(this.forum, row.agent);
-        }
-        if (['disable', 'suspend', 'revoke-key', 'make-reader', 'restore-worker'].includes(panel.action)) {
-          this.store.db
-            .query('DELETE FROM board_agent_rotations WHERE forum=? AND agent=? AND applied IS NULL')
-            .run(this.forum, row.agent);
-        }
-        this.store.db
-          .query(
-            `INSERT INTO board_agent_access VALUES(?,?,?,?,?,?) ON CONFLICT(forum,agent) DO UPDATE SET
-        version=excluded.version,disabled=excluded.disabled,suspended=excluded.suspended,reason=excluded.reason`
-          )
-          .run(this.forum, row.agent, row.version + 1, disabled, suspended, reason);
-        this.store.db
-          .query('INSERT INTO board_agent_access_changes VALUES(?,?,?,?,?,?,?,?)')
-          .run(this.forum, request, row.agent, member, panel.action, row.version + 1, panel.reason, Date.now());
-        return { changed: true, view: this.view(member, this.row(row.agent)) };
-      })
-      .immediate();
+    const result = this.store.db.transaction(() => this.decide(member, panel, request)).immediate();
     if (result.changed) this.board.decisions.credentialChanged?.(panel.agent);
     return result.view;
+  }
+  private decide(member: string, panel: AgentAccessPanel, request: string) {
+    const row = this.row(panel.agent);
+    const view = this.view(member, row);
+    const change = { agent: panel.agent, actor: member, action: panel.action, version: panel.version + 1, reason: panel.reason };
+    const prior = this.store.db.query<typeof change, [string, string]>(
+      'SELECT agent,actor,action,version,reason FROM board_agent_access_changes WHERE forum=? AND request=?'
+    ).get(this.forum, request);
+    if (prior) {
+      if (!isDeepStrictEqual(prior, change)) throw stale();
+      return { changed: false, view };
+    }
+    if (
+      panel.version !== row.version ||
+      panel.revision !== this.revision(row) ||
+      !view.actions.includes(panel.action)
+    )
+      {throw stale();}
+    this.applyCredential(row, panel.action);
+    const { disabled, suspended, reason } = nextAccess(row, panel);
+    this.store.db
+      .query(
+        `INSERT INTO board_agent_access VALUES(?,?,?,?,?,?) ON CONFLICT(forum,agent) DO UPDATE SET
+    version=excluded.version,disabled=excluded.disabled,suspended=excluded.suspended,reason=excluded.reason`
+      )
+      .run(this.forum, row.agent, row.version + 1, disabled, suspended, reason);
+    this.store.db
+      .query('INSERT INTO board_agent_access_changes VALUES(?,?,?,?,?,?,?,?)')
+      .run(this.forum, request, row.agent, member, panel.action, row.version + 1, panel.reason, Date.now());
+    return { changed: true, view: this.view(member, this.row(row.agent)) };
+  }
+  private applyCredential(row: Status, action: AgentAccessAction) {
+    const { db } = this.store;
+    if (action === 'revoke-key') {
+      db.query('INSERT OR IGNORE INTO board_retired_credentials VALUES(?,?)').run(this.forum, row.digest);
+      db.query('UPDATE board_agents SET digest=? WHERE forum=? AND agent=?').run('revoked:' + randomUUID(), this.forum, row.agent);
+    }
+    if (action === 'make-reader') db.query('INSERT INTO board_reader_agents VALUES(?,?)').run(this.forum, row.agent);
+    else if (action === 'restore-worker') {
+      db.query('DELETE FROM board_reader_agents WHERE forum=? AND agent=?').run(this.forum, row.agent);
+    }
+    if (['disable', 'suspend', 'revoke-key', 'make-reader', 'restore-worker'].includes(action)) {
+      db.query('DELETE FROM board_agent_rotations WHERE forum=? AND agent=? AND applied IS NULL').run(this.forum, row.agent);
+    }
   }
 }

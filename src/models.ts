@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { pagedItems, readThread } from './codex.js';
 import { connectedAt } from './types.js';
 import { actionRow, discordButton } from './components.js';
@@ -17,35 +18,35 @@ export function workerModelChoice(value: string, effort?: string): WorkerModel {
 
 export interface ModelOption {
   id: string; model: string; displayName: string; description: string; hidden: boolean;
-  supportedReasoningEfforts: { reasoningEffort: string; description: string }[];
+  supportedReasoningEfforts: Array<{ reasoningEffort: string; description: string }>;
   defaultReasoningEffort: string;
 }
 type Settings = { model: string | null; effort: string | null; provider: string | null };
 const modelActions = ['model', 'effort', 'prev', 'next', 'refresh', 'apply'] as const;
 export type ModelAction = typeof modelActions[number];
+/** A picker as drawn: the session's settings and the agent's models at that moment, and the choice on screen. */
 export interface ModelPicker {
-  token: string; revision: number; userId: string; threadId: string; channelId: string; epoch: string; expiresAt: number;
   current: Settings; models: ModelOption[]; selected: number; effort: string | null; page: number; notice: string;
 }
-const expired = () => new Error('This model picker is out of date. Run `/diswarm model` again.');
+/** One click on a picker: the control, and the choice on screen when the picker was drawn. */
+export interface ModelControl { action: ModelAction; page: number; model: string | null; effort: string | null }
+const malformed = () => new Error('Unknown model control. Run `/diswarm model` again.');
+/** A short fixed-length name for a model, so a choice fits in a Discord custom id. */
+export const modelKey = (model: string) => createHash('sha256').update(model).digest('hex').slice(0, 12);
 const settings = (thread: Thread): Settings => ({ model: thread.model ?? null,
   effort: thread.reasoningEffort ?? null, provider: thread.modelProvider ?? null });
-const sameSettings = (a: Settings, b: Settings) => a.model === b.model && a.effort === b.effort && a.provider === b.provider;
 function selectedEffort(model: ModelOption | undefined, preferred: string | null): string | null {
   const options = model?.supportedReasoningEfforts ?? [];
   return options.find(o => o.reasoningEffort === preferred)?.reasoningEffort
     ?? options.find(o => o.reasoningEffort === model?.defaultReasoningEffort)?.reasoningEffort
     ?? null;
 }
-function index(value: string | undefined, length: number): number {
-  if (!value || !/^\d+$/.test(value) || !Number.isSafeInteger(Number(value)) || Number(value) >= length) throw new Error('Unknown model or effort selection. Run `/diswarm model` again.');
-  return Number(value);
-}
-export function parseModelControl(id: string): { token: string; revision: number; action: ModelAction } {
-  const [prefix, kind, token, revision, value, extra] = id.split(':');
-  const action = modelActions.find(action => action === value);
-  if (prefix !== 'dx' || kind !== 'model' || !token || !/^\d+$/.test(revision ?? '') || extra !== undefined || !action) throw expired();
-  return { token, revision: Number(revision), action };
+const controlPattern = new RegExp(`^dx:model:(${modelActions.join('|')}):(\\d{1,4}):(-|[0-9a-f]{12}):([^:]+)$`);
+const isModelAction = (value: string | undefined): value is ModelAction => modelActions.some(action => action === value);
+export function parseModelControl(id: string): ModelControl {
+  const [, action, page, model, effort] = controlPattern.exec(id) ?? [];
+  if (!isModelAction(action) || page === undefined || model === undefined || effort === undefined) throw malformed();
+  return { action, page: Number(page), model: model === '-' ? null : model, effort: effort === '-' ? null : decodeURIComponent(effort) };
 }
 
 export async function availableModels(
@@ -70,17 +71,12 @@ export async function availableModels(
   return [...models.values()];
 }
 
-/**
- * Provider-neutral access to a session's model settings. `epoch` identifies the
- * connection; a picker opened on one epoch can never apply through another.
- */
+/** Provider-neutral access to a session's model settings. `epoch` identifies the connection one interaction works through. */
 export interface ModelCatalog {
   readonly name: string;
   /** The agent takes a change before its next response, even in a running turn. Otherwise it reads settings as a turn starts. */
   readonly immediate?: true;
   epoch(): string;
-  /** Throws when the connection is gone or changed since `epoch`. */
-  check(epoch: string): void;
   read(binding: Binding, epoch: string): Promise<Settings>;
   list(current: Settings, epoch: string): Promise<ModelOption[]>;
   apply(binding: Binding, choice: { model: string; effort: string | null }, epoch: string): Promise<void>;
@@ -93,7 +89,6 @@ export function codexModelCatalog(codex: CodexPort, eligible: (thread: Thread) =
   return {
     name: 'Codex',
     epoch: () => codex.epoch,
-    check,
     async read(binding, epoch) {
       check(epoch);
       const thread = await readThread(codex, binding.threadId);
@@ -110,109 +105,142 @@ export function codexModelCatalog(codex: CodexPort, eligible: (thread: Thread) =
   };
 }
 
-/** Private, short-lived drafts. Selecting an option never writes session settings. */
+interface PickerView { current: Settings; models: ModelOption[]; model: string | null; effort: string | null; notice: string; page?: number }
+interface PickerState { epoch: string; current: Settings; models: ModelOption[]; chosen: ModelOption | undefined; effort: string | null; page: number; notice: string }
+
+function draw(view: PickerView): ModelPicker {
+  const { current, models, model, effort, notice, page } = view;
+  const selected = model === null ? -1 : models.findIndex(m => m.model === model);
+  const pages = Math.max(1, Math.ceil(models.length / 25));
+  return { current, models, selected, effort: selected < 0 ? null : effort, notice,
+    page: Math.min(pages - 1, Math.max(0, page ?? Math.floor(Math.max(selected, 0) / 25))) };
+}
+const drawState = (state: PickerState, notice = state.notice): ModelPicker =>
+  draw({ current: state.current, models: state.models, model: state.chosen?.model ?? null, effort: state.effort, notice, page: state.page });
+const offers = (model: ModelOption, effort: string) => model.supportedReasoningEfforts.some(o => o.reasoningEffort === effort);
+const unofferedEffort = 'That effort is not offered for this model. Choose another.';
+
+/**
+ * The model picker. Each click carries the choice on screen and is applied to the session's
+ * settings as they are now, so a picker opened earlier still works; Refresh redraws it.
+ */
 export class Models {
-  private pickers = new Map<string, ModelPicker>();
-  constructor(private catalog: ModelCatalog) {}
+  constructor(private readonly catalog: ModelCatalog) {}
   private get words() {
     return this.catalog.immediate
       ? { hint: 'Choose a model and effort, then Apply. Changes apply from the next response.', saved: 'Saved. It applies from the next response, also in a turn that is running.' }
       : { hint: 'Choose a model and effort, then Apply. Changes affect subsequent turns.', saved: 'Saved for subsequent turns. Any current turn keeps its existing settings.' };
   }
-  private remember(binding: Binding, userId: string, epoch: string, current: Settings, models: ModelOption[], notice = this.words.hint): ModelPicker {
-    for (const [token, picker] of this.pickers) if (picker.expiresAt <= Date.now() || picker.epoch !== epoch) this.pickers.delete(token);
-    if (this.pickers.size >= 200) this.pickers.delete(this.pickers.keys().next().value!);
-    const selected = models.findIndex(m => m.model === current.model);
-    const picker: ModelPicker = { token: crypto.randomUUID(), revision: 0, userId, threadId: binding.threadId,
-      channelId: binding.channelId, epoch, expiresAt: Date.now() + 15 * 60_000, current, models, selected,
-      effort: models[selected]?.supportedReasoningEfforts.find(o => o.reasoningEffort === current.effort)?.reasoningEffort ?? null,
-      page: Math.max(0, Math.floor(selected / 25)), notice };
-    this.pickers.set(picker.token, picker);
-    return structuredClone(picker);
-  }
-  async open(binding: Binding, userId: string): Promise<ModelPicker> {
+  private async now(binding: Binding) {
     const epoch = this.catalog.epoch();
     const current = await this.catalog.read(binding, epoch);
-    const models = await this.catalog.list(current, epoch);
-    return this.remember(binding, userId, epoch, current, models);
+    return { epoch, current, models: await this.catalog.list(current, epoch) };
   }
-  async act(binding: Binding, userId: string, token: string, revision: number, action: ModelAction, value?: string): Promise<ModelPicker> {
-    const picker = this.pickers.get(token);
-    if (!picker || picker.userId !== userId || picker.threadId !== binding.threadId || picker.channelId !== binding.channelId
-      || picker.revision !== revision || picker.expiresAt <= Date.now()) throw expired();
-    this.catalog.check(picker.epoch);
-    // Claim this revision before awaiting anything; duplicate Apply clicks cannot write twice.
-    picker.revision++;
-    picker.notice = this.words.hint;
-    if (action === 'model') {
-      const selected = index(value, picker.models.length);
-      if (Math.floor(selected / 25) !== picker.page) throw expired();
-      picker.selected = selected;
-      picker.effort = selectedEffort(picker.models[selected], picker.effort);
-    } else if (action === 'effort') {
-      const efforts = picker.models[picker.selected]?.supportedReasoningEfforts ?? [];
-      picker.effort = efforts[index(value, efforts.length)]!.reasoningEffort;
-    } else if (action === 'prev' || action === 'next') {
-      picker.page = pageBounds(picker.models.length, 25, picker.page + (action === 'next' ? 1 : -1)).index;
-    } else if (action === 'refresh') {
-      this.pickers.delete(token);
-      return this.open(binding, userId);
-    } else if (action === 'apply') {
-      this.pickers.delete(token);
-      const chosen = picker.models[picker.selected];
-      if (!chosen) throw new Error('Choose a model before applying. Run `/diswarm model` again.');
-      const models = await this.catalog.list(picker.current, picker.epoch);
-      const current = await this.catalog.read(binding, picker.epoch);
-      if (!sameSettings(current, picker.current)) throw new Error('Session settings changed since this picker opened. Run `/diswarm model` again to see them.');
-      const available = models.find(m => m.model === chosen.model);
-      if (!available || (picker.effort !== null && !available.supportedReasoningEfforts.some(o => o.reasoningEffort === picker.effort))) {
-        throw new Error('That model or effort is no longer available. Run `/diswarm model` again.');
-      }
-      if (current.model === chosen.model && (picker.effort === null || current.effort === picker.effort)) {
-        return this.remember(binding, userId, picker.epoch, current, models, 'These settings are already active.');
-      }
-      // No retry after an uncertain response: the daemon may have accepted it.
-      try {
-        await this.catalog.apply(binding, { model: chosen.model, effort: picker.effort }, picker.epoch);
-        const confirmed = await this.catalog.read(binding, picker.epoch);
-        if (confirmed.provider !== current.provider || confirmed.model !== chosen.model ||
-          (picker.effort !== null && confirmed.effort !== picker.effort)) throw new Error('Different settings reported');
-        return this.remember(binding, userId, picker.epoch, confirmed, models, this.words.saved);
-      } catch {
-        throw new Error('Could not confirm the model change. Run `/diswarm model` to check the current settings before trying again.');
-      }
+  async open(binding: Binding): Promise<ModelPicker> {
+    const { current, models } = await this.now(binding);
+    const shown = models.find(m => m.model === current.model);
+    // An effort the agent did not report stays unset until one is chosen.
+    const effort = shown?.supportedReasoningEfforts.find(o => o.reasoningEffort === current.effort)?.reasoningEffort ?? null;
+    return draw({ current, models, model: current.model, effort, notice: this.words.hint });
+  }
+  async act(binding: Binding, control: ModelControl, value?: string): Promise<ModelPicker> {
+    if (control.action === 'refresh') return this.open(binding);
+    const { epoch, current, models } = await this.now(binding);
+    const chosen = byKey(models, control.model);
+    const notice = control.model !== null && !chosen ? 'The model chosen earlier is no longer offered. Choose one from the current list.' : this.words.hint;
+    const state: PickerState = { epoch, current, models, chosen, effort: control.effort, page: control.page, notice };
+    if (control.action === 'apply') return this.apply(binding, state);
+    if (control.action === 'model') pickModel(state, value);
+    else if (control.action === 'effort') pickEffort(state, value);
+    else state.page = pageBounds(models.length, 25, state.page + (control.action === 'next' ? 1 : -1)).index;
+    return drawState(state);
+  }
+  private async apply(binding: Binding, state: PickerState): Promise<ModelPicker> {
+    const { chosen, effort, current } = state;
+    if (!chosen) return drawState(state, state.notice === this.words.hint ? 'Choose a model, then Apply.' : state.notice);
+    const unchanged = unappliable(state, chosen);
+    if (unchanged) return unchanged;
+    // After an uncertain response the agent may already have taken the change, so it is reported as uncertain.
+    try {
+      await this.catalog.apply(binding, { model: chosen.model, effort }, state.epoch);
+      const confirmed = await this.catalog.read(binding, state.epoch);
+      const taken = confirmed.provider === current.provider && confirmed.model === chosen.model && (effort === null || confirmed.effort === effort);
+      return drawState({ ...state, current: confirmed }, taken ? this.words.saved
+        : 'The session reports different settings from the ones chosen. The current ones are shown above.');
+    } catch {
+      return drawState(state, 'Could not confirm the model change. Choose Refresh to see the current settings before trying again.');
     }
-    return structuredClone(picker);
   }
 }
 
-export function modelPickerPayload(picker: ModelPicker) {
-  const id = (action: ModelAction) => `dx:model:${picker.token}:${picker.revision}:${action}`;
-  const selected = picker.models[picker.selected];
+function unappliable(state: PickerState, chosen: ModelOption): ModelPicker | undefined {
+  const { effort, current } = state;
+  if (effort !== null && !offers(chosen, effort)) return drawState({ ...state, effort: selectedEffort(chosen, null) }, unofferedEffort);
+  if (current.model === chosen.model && (effort === null || current.effort === effort)) return drawState(state, 'These settings are already active.');
+  return undefined;
+}
+
+function byKey(models: ModelOption[], key: string | null | undefined) {
+  return key === null || key === undefined ? undefined : models.find(m => modelKey(m.model) === key);
+}
+
+function pickModel(state: PickerState, value: string | undefined): void {
+  const picked = byKey(state.models, value);
+  if (picked) { state.chosen = picked; state.effort = selectedEffort(picked, state.effort); }
+  else state.notice = 'That model is no longer offered. Choose one from the current list.';
+}
+
+function pickEffort(state: PickerState, value: string | undefined): void {
+  if (value !== undefined && state.chosen && offers(state.chosen, value)) state.effort = value;
+  else state.notice = unofferedEffort;
+}
+
+type ControlId = (action: ModelAction) => string;
+
+function modelMenu(picker: ModelPicker, id: ControlId) {
   const { items: models, pages, start } = pageOf(picker.models, 25, picker.page);
-  const modelMenu = new StringSelectMenuBuilder().setCustomId(id('model'))
+  const options = models.map((m, i) => ({ label: compact(m.displayName || m.model, 100), value: modelKey(m.model),
+    ...(m.description ? { description: compact(m.description, 100) } : {}), default: picker.selected === start + i }));
+  const menu = new StringSelectMenuBuilder().setCustomId(id('model'))
     .setPlaceholder(pages > 1 ? `Model · page ${picker.page + 1}/${pages}` : 'Model').setDisabled(!models.length)
-    .addOptions(models.length ? models.map((m, i) => ({ label: compact(m.displayName || m.model, 100), value: String(start + i),
-      ...(m.description ? { description: compact(m.description, 100) } : {}), default: picker.selected === start + i }))
-      : [{ label: 'No models available', value: 'none' }]);
+    .addOptions(options.length ? options : [{ label: 'No models available', value: 'none' }]);
+  return { menu, pages };
+}
+
+function effortMenu(picker: ModelPicker, selected: ModelOption | undefined, id: ControlId) {
   const efforts = selected?.supportedReasoningEfforts ?? [];
-  const effortMenu = new StringSelectMenuBuilder().setCustomId(id('effort')).setPlaceholder('Reasoning effort').setDisabled(!efforts.length)
-    .addOptions(efforts.length ? efforts.map((o, i) => ({ label: compact(o.reasoningEffort, 100), value: String(i),
-      ...(o.description ? { description: compact(o.description, 100) } : {}), default: picker.effort === o.reasoningEffort }))
-      : [{ label: selected ? 'No reasoning options' : 'Choose a model first', value: 'none' }]);
+  const options = efforts.map(o => ({ label: compact(o.reasoningEffort, 100), value: o.reasoningEffort,
+    ...(o.description ? { description: compact(o.description, 100) } : {}), default: picker.effort === o.reasoningEffort }));
+  return new StringSelectMenuBuilder().setCustomId(id('effort')).setPlaceholder('Reasoning effort').setDisabled(!efforts.length)
+    .addOptions(options.length ? options : [{ label: selected ? 'No reasoning options' : 'Choose a model first', value: 'none' }]);
+}
+
+function pickerButtons(picker: ModelPicker, selected: ModelOption | undefined, pages: number, id: ControlId) {
   const buttons = actionRow(
     discordButton(id('apply'), 'Apply', ButtonStyle.Primary).setDisabled(!selected),
     discordButton(id('refresh'), 'Refresh'));
-  if (pages > 1) buttons.addComponents(
+  if (pages > 1) {buttons.addComponents(
     discordButton(id('prev'), 'Previous').setDisabled(!picker.page),
-    discordButton(id('next'), 'Next').setDisabled(picker.page === pages - 1));
+    discordButton(id('next'), 'Next').setDisabled(picker.page === pages - 1));}
+  return buttons;
+}
+
+function pickerText(picker: ModelPicker, selected: ModelOption | undefined): string {
   const current = `${picker.current.model ?? 'Unknown model'} · ${picker.current.effort ?? 'Effort not reported'}`;
   const offPage = selected && Math.floor(picker.selected / 25) !== picker.page
     ? `\nSelected: ${escapeMarkdown(compact(`${selected.displayName || selected.model} · ${picker.effort ?? 'No effort selected'}`, 160))}` : '';
+  return `**Session model**\nCurrent: ${escapeMarkdown(compact(current, 160))}${offPage}\n${picker.notice}`;
+}
+
+export function modelPickerPayload(picker: ModelPicker) {
+  const selected = picker.selected < 0 ? undefined : picker.models[picker.selected];
+  const effort = picker.effort !== null && encodeURIComponent(picker.effort).length <= 40 ? encodeURIComponent(picker.effort) : '-';
+  const id: ControlId = action => `dx:model:${action}:${picker.page}:${selected ? modelKey(selected.model) : '-'}:${effort}`;
+  const { menu, pages } = modelMenu(picker, id);
   const container = new ContainerBuilder().setAccentColor(0x7289da)
-    .addTextDisplayComponents(new TextDisplayBuilder().setContent(`**Session model**\nCurrent: ${escapeMarkdown(compact(current, 160))}${offPage}\n${picker.notice}`))
-    .addActionRowComponents(actionRow(modelMenu))
-    .addActionRowComponents(actionRow(effortMenu))
-    .addActionRowComponents(buttons);
+    .addTextDisplayComponents(new TextDisplayBuilder().setContent(pickerText(picker, selected)))
+    .addActionRowComponents(actionRow(menu))
+    .addActionRowComponents(actionRow(effortMenu(picker, selected, id)))
+    .addActionRowComponents(pickerButtons(picker, selected, pages, id));
   return { flags: MessageFlags.IsComponentsV2 as const, components: [container], allowedMentions: { parse: [] as const } };
 }

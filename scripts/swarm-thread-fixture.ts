@@ -9,12 +9,12 @@ import type { BoardService } from '../src/board-service.js';
 import { profilePhone } from './swarm-profile-fixture.js';
 import { verifyPrivateForumBodies } from './swarm-chat-fixture.js';
 
-export async function verifyForumThread(
-  board: BoardService,
-  config: Config,
-  rest: REST,
-  owner: string,
-  guest: string,
+export async function verifyForumThread({ board, config, rest, owner, guest, proof }: {
+  board: BoardService;
+  config: Config;
+  rest: REST;
+  owner: string;
+  guest: string;
   proof: {
     task: string;
     channel: string;
@@ -24,28 +24,28 @@ export async function verifyForumThread(
     evidence: string;
     reviewedPatchSha256: string;
     protocol?: { reply: string; file: string };
-  }
-) {
+  };
+}) {
   assert(proof.protocol);
   const { task, channel, board: name, path, agent, evidence, protocol } = proof;
-  const spaces = board.spaces!,
-    actor = 'agent:' + agent;
+  const spaces = board.spaces!;
+    const actor = 'agent:' + agent;
   const cli = credentialCommands(boardCommands(config.stateDir), join(config.stateDir, 'replacement-agent.key'), 'space');
-  const grant = await spaces.grant({ member: owner }, name, path, actor, 'writer', 'thread-worker');
-  const guestGrant = await spaces.grant(
-    { member: owner },
+  const grant = await spaces.grant({ reader: { member: owner }, name, pattern: path, target: actor, rights: 'writer', request: 'thread-worker' });
+  const guestGrant = await spaces.grant({
+    reader: { member: owner },
     name,
-    path,
-    'discord:' + guest,
-    'writer',
-    'thread-guest'
-  );
-  const phone = (member: string) => profilePhone(() => board, config, channel, member);
+    pattern: path,
+    target: 'discord:' + guest,
+    rights: 'writer',
+    request: 'thread-guest'
+  });
+  const phone = (member: string) => profilePhone({ board: () => board, config, channel, member });
   const openFileDiscussion = async (member: string) => {
     const device = phone(member);
     const page = await device({ command: 'space', strings: { board: name, path } });
-    const choices = page.controls.find((c: any) => c.placeholder === 'Open a message');
-    const option = choices.options.find((o: any) => o.label.startsWith(protocol.reply + ' ·'));
+    const choices = page.controls.find((c: { placeholder?: string }) => c.placeholder === 'Open a message');
+    const option = choices!.options!.find((o: { label: string }) => o.label.startsWith(protocol.reply + ' ·'));
     assert(option);
     const source = await device({ select: page.control('Open a message'), values: [option.value] });
     const discussion = await device({ button: source.control('Open thread') });
@@ -56,17 +56,17 @@ export async function verifyForumThread(
   const ownerForm = await openFileDiscussion(owner);
   const body = 'Checked the attached patch for ' + task;
   const input = {
-    submit: ownerForm.modal.custom_id,
+    submit: ownerForm.modal!.custom_id,
     fields: { body },
     selectedFields: { as: ['self'] },
     id: 'thread-mobile-proof'
   };
   const ownerDevice = phone(owner);
   const mobile = await ownerDevice(input);
-  assert.equal(mobile.embeds[0].description, body);
+  assert.equal(mobile.embeds[0]!.description, body);
   await ownerDevice(input);
   const first = await cli('thread', name, path, protocol.reply);
-  const human = first.items.find((r: any) => r.text === body);
+  const human = first.items.find((r: { text: string }) => r.text === body);
   assert.equal(human.replyTo, protocol.reply);
   const args = [
     'reply',
@@ -85,16 +85,16 @@ export async function verifyForumThread(
   const view = await cli('thread', name, path, worker.id);
   assert.equal(view.root.id, evidence);
   assert.deepEqual(
-    view.items.map((m: any) => m.id),
+    view.items.map((m: { id: string }) => m.id),
     [protocol.reply, human.id, worker.id]
   );
   assert.equal(view.replies, 3);
   assert.equal(view.participants, 2);
   const threads = await cli('threads', name, path);
-  assert.equal(threads.items.find((i: any) => i.id === evidence)?.replies, 3);
-  await spaces.revoke({ member: owner }, name, guestGrant.id, 'thread-withdraw-guest');
+  assert.equal(threads.items.find((i: { id: string }) => i.id === evidence)?.replies, 3);
+  await spaces.revoke({ reader: { member: owner }, name, id: guestGrant.id, request: 'thread-withdraw-guest' });
   const denied = await phone(guest)({
-    submit: guestForm.modal.custom_id,
+    submit: guestForm.modal!.custom_id,
     fields: { body: 'Withdrawn ' + body },
     selectedFields: { as: ['self'] }
   });
@@ -103,7 +103,7 @@ export async function verifyForumThread(
   await cli('file', name, path, protocol.reply, protocol.file, '--output', target);
   const bytes = await readFile(target);
   assert.equal(createHash('sha256').update(bytes).digest('hex'), proof.reviewedPatchSha256);
-  await spaces.revoke({ member: owner }, name, grant.id, 'thread-withdraw-worker');
+  await spaces.revoke({ reader: { member: owner }, name, id: grant.id, request: 'thread-withdraw-worker' });
   await assert.rejects(cli('thread', name, path, worker.id), /unavailable/i);
   const checked = await verifyPrivateForumBodies(rest, channel, [body]);
   return {

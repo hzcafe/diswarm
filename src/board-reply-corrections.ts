@@ -1,4 +1,4 @@
-import { authorDelivery, revisedDelivery } from './board-author-delivery.js';
+import { authorDelivery, revisedDelivery, type AuthorDelivery } from './board-author-delivery.js';
 import { hasTable } from './sqlite-columns.js';
 import type { BoardService } from './board-service.js';
 import {
@@ -15,40 +15,51 @@ import { outboxDelivery, type Store } from './store.js';
 import type { Delivery, UploadedFile } from './types.js';
 
 const unavailable = () => new Error('This reply is unavailable for correction.');
+export type CorrectionEdit = { revision: number; text: string | null };
+type CopyRow = NonNullable<ReturnType<typeof outboxDelivery>>;
+
+function confirmedMessage(row: CopyRow) {
+  if (row.blocked || row.failure)
+    {throw new Error('Discord could not verify the previous delivery of this reply.');}
+  if (!row.message || row.pending || row.partial)
+    {throw new RetryCorrection('Wait for Discord to confirm the previous version of this reply.');}
+  return row.message;
+}
 
 export class BoardReplyCorrections {
   constructor(
-    private store: Store,
-    private board: BoardService,
-    private managed: ManagedTaskWriter
+    private readonly store: Store,
+    private readonly board: BoardService,
+    private readonly managed: ManagedTaskWriter
   ) {}
 
-  private original(member: string, selection: ReplySelection) {
+  // Detached recovery preserves the original managed delivery. Only its recovered
+  // mapping authorizes the source writer to take over that specific Discord message.
+  private recoveredMapping(delivery: AuthorDelivery, selection: ReplySelection, message: string | null) {
+    const ref = delivery.boardTask;
+    const managed = ref.managedReply;
+    if (!managed) return true;
     const { task, channel, boundary, entry } = selection;
+    return managed.marker === ref.contributor.marker &&
+      managed.recordAfter === boundary &&
+      hasTable(this.store.db, 'board_native_discussion_copies') &&
+      !!this.store.db
+        .query(
+          `SELECT 1 FROM board_native_discussion_copies WHERE forum=? AND authority=? AND native=?
+            AND task=? AND entry=? AND channel=? AND message=? AND boundary=? AND direction='outgoing'`
+        )
+        .get(this.board.tasks.forum, managed.origin, managed.native, task, entry, channel, message, boundary);
+  }
+
+  private original(member: string, selection: ReplySelection) {
+    const { channel, entry } = selection;
     const forum = this.board.tasks.forum;
     const key = 'board-entry:' + forum + ':' + entry;
     const row = outboxDelivery(this.store.db, key, channel);
-    if (!row) return;
+    if (!row) return undefined;
     const delivery: Delivery = JSON.parse(row.payload);
-    if (!authorDelivery(delivery, forum, selection, member)) return;
-    const ref = delivery.boardTask;
-    // Detached recovery preserves the original managed delivery. Only its recovered
-    // mapping authorizes the source writer to take over that specific Discord message.
-    if (ref.managedReply) {
-      const managed = ref.managedReply;
-      if (
-        managed.marker !== ref.contributor.marker ||
-        managed.recordAfter !== boundary ||
-        !hasTable(this.store.db, 'board_native_discussion_copies') ||
-        !this.store.db
-          .query(
-            `SELECT 1 FROM board_native_discussion_copies WHERE forum=? AND authority=? AND native=?
-            AND task=? AND entry=? AND channel=? AND message=? AND boundary=? AND direction='outgoing'`
-          )
-          .get(forum, managed.origin, managed.native, task, entry, channel, row.message, boundary)
-      )
-        return;
-    }
+    if (!authorDelivery(delivery, forum, selection, member)) return undefined;
+    if (!this.recoveredMapping(delivery, selection, row.message)) return undefined;
     return { key, row, delivery };
   }
 
@@ -73,7 +84,7 @@ export class BoardReplyCorrections {
     if (!copy) throw unavailable();
     const task = this.board.inThread(selection.channel);
     if (task?.id !== selection.task || task.recordAfter !== selection.boundary) throw unavailable();
-    const tip = replyTip(this.store.db, this.board.tasks.forum, task, this.board.tasks.forum, selection.entry);
+    const tip = replyTip(this.store.db, this.board.tasks.forum, task, { selected: selection.entry });
     if (tip.actor !== 'discord:' + member || tip.entry !== selection.entry) throw unavailable();
     return { copy, task, tip };
   }
@@ -82,56 +93,42 @@ export class BoardReplyCorrections {
     await this.access(member, selection);
     const park = this.board.writerHandoff();
     if (park?.state === 'native')
-      return this.managed.readCorrection(park, member, selection, () => this.access(member, selection));
+      {return this.managed.readCorrection(park, member, selection, () => this.access(member, selection));}
     this.requireSourceWriter();
     return this.sourceReply(member, selection).tip;
   }
 
-  async change(member: string, request: string, selection: ReplySelection, revision: number, text: string | null) {
+  async change(member: string, request: string, selection: ReplySelection, { revision, text }: CorrectionEdit) {
     await this.access(member, selection);
     const actor = 'discord:' + member;
     const input = correctionInput(selection, revision, text);
     const park = this.board.writerHandoff();
     if (park?.state === 'native')
-      return this.managed.correct(park, member, request, selection, revision, text, () =>
+      {return this.managed.correct(park, { member, request, selection, previous: revision, text, authorize: () =>
         this.access(member, selection)
-      );
+      });}
     return this.board.transaction(() => {
       const { copy, task, tip } = this.sourceReply(member, selection);
-      return this.board.tasks.write(actor, request, input, () => {
+      return this.board.tasks.write({ actor, request, input }, () => {
         // A retransmitted interaction can read its committed receipt under either writer.
         // Only a new mutation needs the source writer.
         this.requireSourceWriter();
         if (tip.revision !== revision)
-          throw new RetryCorrection('The reply changed. Review its current version before continuing.');
+          {throw new RetryCorrection('The reply changed. Review its current version before continuing.');}
         if (tip.removed) throw new Error('This reply was withdrawn.');
         const { row, key, delivery } = copy;
-        if (row.blocked || row.failure)
-          throw new Error('Discord could not verify the previous delivery of this reply.');
-        if (!row.message || row.pending || row.partial)
-          throw new RetryCorrection('Wait for Discord to confirm the previous version of this reply.');
+        const message = confirmedMessage(row);
         checkCorrectionText(text, delivery.artifacts);
-        const entry =
-          text === null
-            ? this.board.tasks.withdrawPublishedEntry(task, actor, tip.entry)
-            : this.board.tasks.editPublishedEntry(
-                task,
-                actor,
-                Date.now(),
-                tip.entry,
-                {
-                  text,
-                  files: delivery.artifacts,
-                  replyTo: delivery.boardTask.replyTo
-                },
-                true
-              );
+        const edit = text === null ? null : {
+          text, files: delivery.artifacts, replyTo: delivery.boardTask.replyTo, at: Date.now(), selected: true
+        };
+        const entry = this.board.tasks.revisePublishedEntry(task, actor, tip.entry, edit);
         if (text === null)
-          refreshRecoveredCopy(this.store.db, this.board.tasks.forum, selection.channel, row.message, []);
+          {refreshRecoveredCopy(this.store.db, this.board.tasks.forum, { channel: selection.channel, message, remaining: [] });}
         const previousFiles: UploadedFile[] = JSON.parse(
-          this.store.getMeta('attachments:' + selection.channel + ':' + row.message) ?? '[]'
+          this.store.getMeta('attachments:' + selection.channel + ':' + message) ?? '[]'
         );
-        this.store.revise(key, revisedDelivery(delivery, entry, row.message, revision, previousFiles, text));
+        this.store.revise(key, revisedDelivery(delivery, { entry, message, previous: revision, previousFiles, text }));
         return { seq: entry };
       });
     }, false);

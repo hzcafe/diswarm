@@ -44,7 +44,7 @@ test('a model-only launch preserves the configured reasoning effort and permissi
       requests.push(params);
       expect(params.permissions).toBe(workerProfile(spec));
       expect(params.config).toBeUndefined();
-      return {
+      const reply: unknown = {
         thread,
         cwd: spec.cwd,
         runtimeWorkspaceRoots: [spec.cwd],
@@ -53,7 +53,8 @@ test('a model-only launch preserves the configured reasoning effort and permissi
         approvalsReviewer: 'user',
         model: 'chosen',
         reasoningEffort: 'host-default'
-      } as T;
+      };
+      return reply as T;
     }
   }) satisfies CodexPort;
   await openWorkerSession(client, spec, undefined, { model: 'chosen' });

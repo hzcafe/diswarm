@@ -7,6 +7,7 @@ import { openBoardAuthority, boardPrincipal } from '../src/board-authority.js';
 import { snapshotLiveRegistry } from '../src/board-backup.js';
 import { recoverBoardTasks } from '../src/board-task-recovery.js';
 import { fixture, alice, bob, config, forum } from './board-navigation-fixture.js';
+import type { Interaction } from 'discord.js';
 import { DiscordAdapter } from '../src/discord.js';
 import { prepareDiscordPayload } from '../src/components.js';
 import type { Delivery, UploadedFile, UploadFile } from '../src/types.js';
@@ -32,7 +33,15 @@ test('replaying attachment metadata preserves the signed author correction', () 
 });
 
 type Fixture = ReturnType<typeof fixture>;
-const control = (v: any, i = 0) => v.components[0].components[i].data.custom_id as string;
+type PressReply = {
+  content: string;
+  custom_id?: string;
+  components: Array<{ components: Array<{ value?: string; data: { custom_id: string; label?: string } }> }>;
+};
+type Components = ReturnType<typeof prepareDiscordPayload>['payload']['components'];
+type EditPayload = { files: unknown[]; components: Components; attachments: Array<{ id: string; filename: string }> };
+type FakeChannel = { parent?: unknown; messages: unknown };
+const control = (v: PressReply, i = 0) => v.components[0]!.components[i]!.data.custom_id;
 type InteractionHost = Pick<Fixture, 'store' | 'board'>;
 const inspect = (f: InteractionHost, entry: number, member = alice) => press(f, undefined, { entry, member });
 async function press(
@@ -40,9 +49,10 @@ async function press(
   customId?: string,
   options: { member?: string; channel?: string; text?: string; entry?: number } = {}
 ) {
-  let response: any;
+  let response: PressReply | undefined;
   const modal = options.text !== undefined;
-  const input: any = {
+  const input = {
+    deferred: false,
     id: crypto.randomUUID(),
     guildId: '6',
     commandName: 'diswarm',
@@ -63,76 +73,76 @@ async function press(
     deferUpdate: async () => {
       input.deferred = true;
     },
-    reply: async (v: any) => {
+    reply: async (v: PressReply) => {
       response = v;
     },
-    editReply: async (v: any) => {
+    editReply: async (v: PressReply) => {
       response = v;
     },
-    showModal: async (v: any) => {
+    showModal: async (v: { toJSON(): PressReply }) => {
       response = v.toJSON();
     }
   };
-  await (new DiscordAdapter(config, f.store, f.board) as any).interact(input);
-  return response;
+  await new DiscordAdapter(config, f.store, f.board)['interact'](input as unknown as Interaction);
+  return response!;
 }
 
 test('author corrects and withdraws the same bot reply, with stale draft, lost acknowledgement and scoped file access', async () => {
-  const f = fixture(),
-    scratch = await mkdtemp(join(tmpdir(), 'dx-correction-'));
+  const f = fixture();
+    const scratch = await mkdtemp(join(tmpdir(), 'dx-correction-'));
   try {
-    const task = f.root('Media work', '90'),
-      neighbor = f.root('Elsewhere', '91');
+    const task = f.root('Media work', '90');
+      const neighbor = f.root('Elsewhere', '91');
     const before = await f.run('reply-tip', task.id);
-    const data = Buffer.from('unique attachment'),
-      hash = Bun.SHA256.hash(data, 'hex');
+    const data = Buffer.from('unique attachment');
+      const hash = Bun.SHA256.hash(data, 'hex');
     const file: UploadFile = { name: 'poster.txt', hash, kind: 'file', size: data.length, data };
     const { data: _, ...artifact } = file;
-    const entry = f.board.post(
-      'discord:' + alice,
-      'original',
-      { text: 'initial' },
-      task.id,
-      { text: 'initial caption', after: before.entry, files: [artifact] },
-      [file]
-    ).seq;
-    const key = 'board-entry:' + forum + ':' + entry,
-      message = '400';
+    const entry = f.board.post({
+      actor: 'discord:' + alice,
+      request: 'original',
+      input: { text: 'initial' },
+      id: task.id,
+      entry: { text: 'initial caption', after: before.entry, files: [artifact] },
+      files: [file]
+    }).seq;
+    const key = 'board-entry:' + forum + ':' + entry;
+      const message = '400';
     const first = f.store.outgoing().find((r) => r.key === key)!;
     const initial: Delivery = JSON.parse(first.payload);
-    f.board.tasks.label('discord:' + alice, 'mark', task.id, entry, { annotation: 'withdrawn label value' }, {});
-    f.board.tasks.react('discord:' + bob, 'react', task.id, entry, 'heart', true);
+    f.board.tasks.label({ actor: 'discord:' + alice, request: 'mark' }, task.id, { entry, changes: { annotation: 'withdrawn label value' }, expected: {} });
+    f.board.tasks.react({ actor: 'discord:' + bob, request: 'react' }, task.id, { entry, emoji: 'heart', on: true });
     const child = f.post(
       task.id,
       { text: 'child keeps its parent', source: { channel: '90', message: '402', replyTo: message } },
       'discord:' + bob
     );
     for (const row of f.store.outgoing())
-      f.store.delivered(row, row.key === key ? message : String(500 + row.revision));
+      {f.store.delivered(row, row.key === key ? message : String(500 + row.revision));}
     const originalReceipt = [{ name: file.name, hash, id: '401' }];
     f.store.setMeta('attachments:90:' + message, JSON.stringify(originalReceipt));
     const show = async () => press(f, control(await inspect(f, entry)));
     expect((await inspect(f, entry, bob)).components).toEqual([]);
     const native = f.post(task.id, { text: 'from Discord', source: { channel: '90', message: '650' } });
     expect((await inspect(f, native)).components).toEqual([]);
-    const panel = await show(),
-      second = await show();
+    const panel = await show();
+      const second = await show();
     expect(panel.content).toContain('initial caption');
     expect((await press(f, control(panel), { member: bob })).custom_id).toBeUndefined();
     expect((await press(f, control(panel), { channel: '91' })).custom_id).toBeUndefined();
-    const edit = await press(f, control(panel)),
-      stale = await press(f, control(second));
-    expect(edit.components[0].components[0].value).toBe('initial caption');
+    const edit = await press(f, control(panel));
+      const stale = await press(f, control(second));
+    expect(edit.components[0]!.components[0]!.value).toBe('initial caption');
     const changed = await press(f, edit.custom_id, { text: 'updated caption' });
     expect(changed.content).toMatch(/Correction recorded at entry/);
     expect((await press(f, edit.custom_id, { text: 'updated caption' })).content).toBe(changed.content);
-    const correction = Number(changed.content.match(/(\d+)\./)[1]);
+    const correction = Number(changed.content.match(/(\d+)\./)![1]);
     const conflict = await press(f, stale.custom_id, { text: 'my\nother draft' });
     expect(conflict.content).toContain('updated caption');
     expect(conflict.content).toContain('reply changed');
     await f.restart();
     const reopened = await press(f, control(conflict));
-    expect(reopened.components[0].components[0].value).toBe('my\nother draft');
+    expect(reopened.components[0]!.components[0]!.value).toBe('my\nother draft');
     expect((await f.board.readEvidence(task.id, correction, hash, true)).toString()).toBe(data.toString());
 
     let components = prepareDiscordPayload(initial, [file]).payload.components;
@@ -145,21 +155,22 @@ test('author corrects and withdraws the same bot reply, with stale draft, lost a
       components,
       attachments: new Map(attachments.map((a) => [a.id, a]))
     });
-    const adapter = new DiscordAdapter(config, f.store, f.board) as any;
+    const adapter = new DiscordAdapter(config, f.store, f.board);
     Object.defineProperty(adapter.client, 'user', { value: { id: '900' } });
-    adapter.deliveryChannel = async () => ({
+    const deliveryChannel = async (): Promise<FakeChannel> => ({
       messages: {
         fetch: async () => current(),
-        edit: async (id: string, payload: any) => {
+        edit: async (id: string, payload: EditPayload) => {
           expect(id).toBe(message);
           expect(payload.files).toHaveLength(0);
           components = payload.components;
-          attachments = payload.attachments.map((a: any) => ({ id: a.id, name: a.filename }));
+          attachments = payload.attachments.map((a) => ({ id: a.id, name: a.filename }));
           writes++;
           return current();
         }
       }
     });
+    adapter['deliveryChannel'] = deliveryChannel as unknown as DiscordAdapter['deliveryChannel'];
     async function deliver() {
       const row = f.store.outgoing().find((r) => r.key === key)!;
       expect(row.message).toBe(message);
@@ -174,12 +185,12 @@ test('author corrects and withdraws the same bot reply, with stale draft, lost a
     }
     const pending = await press(f, reopened.custom_id, { text: 'keep my unsent edit' });
     expect(pending.content).toContain('Wait for Discord');
-    expect((await press(f, control(pending))).components[0].components[0].value).toBe('keep my unsent edit');
+    expect((await press(f, control(pending))).components[0]!.components[0]!.value).toBe('keep my unsent edit');
     let linked = task;
     const destination = { parent: { type: 15, guildId: config.guildId } };
     await expect(
-      (DiscordAdapter.prototype as any).deliveryChannel.call(
-        {
+      DiscordAdapter.prototype['deliveryChannel'].call(
+        ({
           config,
           channel: async () => destination,
           board: {
@@ -189,7 +200,7 @@ test('author corrects and withdraws the same bot reply, with stale draft, lost a
               return true;
             }
           }
-        },
+        }) as unknown as DiscordAdapter,
         '90',
         JSON.parse(f.store.outgoing().find((r) => r.key === key)!.payload)
       )
@@ -203,7 +214,7 @@ test('author corrects and withdraws the same bot reply, with stale draft, lost a
     expect(JSON.stringify(components)).toContain('updated caption');
     const oldRemove = await press(f, control(second, 1));
     expect(oldRemove.content).toContain('reply changed');
-    expect(oldRemove.components[0].components[1].data.label).toBe('Withdraw');
+    expect(oldRemove.components[0]!.components[1]!.data.label).toBe('Withdraw');
     const ask = await press(f, control(await show(), 1));
     expect(ask.content).toContain('Child replies will stay');
     const confirm = control(ask);
@@ -218,9 +229,9 @@ test('author corrects and withdraws the same bot reply, with stale draft, lost a
     expect((await inspect(f, correction, bob)).content).not.toContain('updated caption');
     expect((await inspect(f, entry, bob)).content).toContain('withdrawn');
     for (const seq of [entry, correction])
-      await expect(f.board.readEvidence(task.id, seq, hash, true)).rejects.toThrow(/removed|No such/);
+      {await expect(f.board.readEvidence(task.id, seq, hash, true)).rejects.toThrow(/removed|No such/);}
     expect((await f.board.readEvidence(task.id, entry, hash, false)).toString()).toBe(data.toString());
-    const visible = f.board.tasks.events(child - 1, task.id, true)[0];
+    const visible = f.board.tasks.events(child - 1, task.id, { currentDiscussion: true })[0];
     expect(visible).toMatchObject({ seq: child, source: { replyTo: message }, text: 'child keeps its parent' });
     expect((await f.run('reply-tip', neighbor.id)).text).toBe('Elsewhere');
     expect((await f.mobile('caption')).content).not.toContain('updated caption');
@@ -231,7 +242,7 @@ test('author corrects and withdraws the same bot reply, with stale draft, lost a
     await f.restart();
     expect((await inspect(f, entry)).components).toEqual([]);
     expect(
-      (await f.run('history', task.id)).some((e: any) => e.revises === entry && e.type === 'message.deleted')
+      (await f.run('history', task.id)).some((e: { revises?: number; type: string }) => e.revises === entry && e.type === 'message.deleted')
     ).toBe(true);
     await f.run('drain');
     for (const row of f.store.outgoing()) f.store.delivered(row, '801');
@@ -254,14 +265,14 @@ test('author corrects and withdraws the same bot reply, with stale draft, lost a
     const root = manifest.mappings.find((m) => m.source === task.id)!.upstream;
     try {
       const { replies } = await (await api.request('discord:' + bob, '/messages/' + root)).json();
-      expect(replies.find((m: any) => m.id === tombstone.native)).toMatchObject({
+      expect(replies.find((m: { id: string }) => m.id === tombstone.native)).toMatchObject({
         deleted: true,
         text: '',
         attachments: [],
         labels: {},
         by: { actor: boardPrincipal('discord:' + alice) }
       });
-      expect(replies.find((m: any) => m.id === childCopy.native)).toMatchObject({
+      expect(replies.find((m: { id: string }) => m.id === childCopy.native)).toMatchObject({
         replyTo: tombstone.native,
         text: 'child keeps its parent'
       });
@@ -282,12 +293,12 @@ test('author corrects and withdraws the same bot reply, with stale draft, lost a
         'unique attachment',
         'withdrawn label value'
       ])
-        expect(nativeLog).not.toContain(secret);
+        {expect(nativeLog).not.toContain(secret);}
     } finally {
       journal.close();
     }
     expect((await stageBoardTasks(f.dir, forum, join(scratch, 'stage'), 'live')).reused).toBe(true);
-    await checkPublicationAndTampering(f, scratch, stage.directory, task.id, tombstone, fork);
+    await checkPublicationAndTampering(f, { scratch, stage: stage.directory, task: task.id, copy: tombstone, fork });
     const ticket = (await checkTaskCutover(f.dir, forum, stage.directory, 0)).handoff!.ticket;
     await activateTaskWriter(f.dir, forum, stage.directory, ticket);
     const replay = async (host: InteractionHost) => {
@@ -306,19 +317,19 @@ test('author corrects and withdraws the same bot reply, with stale draft, lost a
     expect((await press(f, confirm)).content).toContain('unavailable');
     f.access(async () => true);
     const laterSource = { channel: '90', message: '903', replyTo: message };
-    const later = await f.board.recordDiscordReply(
-      'discord:' + bob,
-      'discord-message:903:0',
-      { action: 'discord-post', task: task.id, source: laterSource },
+    const later = await f.board.recordDiscordReply({
+      actor: 'discord:' + bob,
+      request: 'discord-message:903:0',
+      input: { action: 'discord-post', task: task.id, source: laterSource },
       task,
-      { text: 'late reply to withdrawn parent', source: laterSource },
-      []
-    );
+      entry: { text: 'late reply to withdrawn parent', source: laterSource },
+      files: []
+    });
     if (later === 'deferred') throw new Error('Expected the managed writer to record the child.');
     const nativeBody = 'Long reply from the managed writer. '.repeat(107);
-    const nativeReply = await f.board.postLocal('discord:' + bob, 'managed-composer', task.id, nativeBody, {
+    const nativeReply = await f.board.postLocal({ actor: 'discord:' + bob, request: 'managed-composer', id: task.id, text: nativeBody, options: {
       after: later.seq
-    });
+    } });
     const generated = { id: '905', name: 'reply.txt', hash: Bun.SHA256.hash(nativeBody, 'hex') };
     const deliverNative = () =>
       f.board.deliverNativeCards(
@@ -339,7 +350,7 @@ test('author corrects and withdraws the same bot reply, with stale draft, lost a
     const checked = await openBoardAuthority(stopped);
     try {
       const { replies } = await (await checked.request('discord:' + bob, '/messages/' + root)).json();
-      expect(replies.find((m: any) => m.text === 'late reply to withdrawn parent')).toMatchObject({
+      expect(replies.find((m: { text: string }) => m.text === 'late reply to withdrawn parent')).toMatchObject({
         replyTo: tombstone.native,
         re: root
       });
@@ -354,21 +365,21 @@ test('author corrects and withdraws the same bot reply, with stale draft, lost a
         .quiet()
         .json();
     const db = new Store(join(restored.directory, 'discordex.sqlite'));
-    const archive = new BoardService(
-      db,
+    const archive = new BoardService({
+      store: db,
       forum,
-      () => {},
-      undefined,
-      async () => true
-    );
+      flush: () => {},
+      config: undefined,
+      discordAccess: async () => true
+    });
     try {
       await replay({ store: db, board: archive });
       await expect(archive.readEvidence(task.id, entry, hash, true)).rejects.toThrow(/removed|No such/);
-      expect(archive.tasks.events(child - 1, task.id, true)[0]).toMatchObject({
+      expect(archive.tasks.events(child - 1, task.id, { currentDiscussion: true })[0]).toMatchObject({
         seq: child,
         source: { replyTo: message }
       });
-      expect(archive.tasks.events(later.seq - 1, task.id, true)[0]).toMatchObject({
+      expect(archive.tasks.events(later.seq - 1, task.id, { currentDiscussion: true })[0]).toMatchObject({
         seq: later.seq,
         source: laterSource
       });
@@ -376,10 +387,7 @@ test('author corrects and withdraws the same bot reply, with stale draft, lost a
       expect(db.outgoing().some((r) => r.key === key)).toBe(false);
       await checkRecoveredAuthor(
         { store: db, board: archive },
-        restored.directory,
-        scratch,
-        nativeReply.seq,
-        generated
+        { registryDir: restored.directory, scratch, entry: nativeReply.seq, generated }
       );
     } finally {
       await archive.close();
@@ -393,11 +401,13 @@ test('author corrects and withdraws the same bot reply, with stale draft, lost a
 
 async function checkPublicationAndTampering(
   f: Fixture,
-  scratch: string,
-  stage: string,
-  task: string,
-  copy: NonNullable<StageReport['discussion']>['copies'][number],
-  fork: string
+  { scratch, stage, task, copy, fork }: {
+    scratch: string;
+    stage: string;
+    task: string;
+    copy: NonNullable<StageReport['discussion']>['copies'][number];
+    fork: string;
+  }
 ) {
   const source = join(scratch, 'source-copy');
   await mkdir(source);
@@ -416,7 +426,7 @@ async function checkPublicationAndTampering(
     await native.close();
   }
   const db = new Store(join(source, 'discordex.sqlite'));
-  const registry = new BoardService(db, forum, () => {});
+  const registry = new BoardService({ store: db, forum, flush: () => {} });
   registry.listen(source);
   try {
     const args = ['publish-reply', task, stage, fork, child, '--profile', 'publisher'];
@@ -446,17 +456,14 @@ async function checkPublicationAndTampering(
     raw.close();
   }
   await expect(checkTaskCutover(f.dir, forum, altered)).rejects.toThrow('file-free placeholder');
-  await expect(recoverBoardTasks(f.dir, altered, fork, join(scratch, 'invalid-recovery'))).rejects.toThrow(
+  await expect(recoverBoardTasks({ backup: f.dir, stage: altered, changed: fork, output: join(scratch, 'invalid-recovery') })).rejects.toThrow(
     'file-free placeholder'
   );
 }
 
 async function checkRecoveredAuthor(
   host: InteractionHost,
-  registryDir: string,
-  scratch: string,
-  entry: number,
-  generated: UploadedFile
+  { registryDir, scratch, entry, generated }: { registryDir: string; scratch: string; entry: number; generated: UploadedFile }
 ) {
   const { store: db, board: archive } = host;
   const recoveredKey = 'board-entry:' + forum + ':' + entry;
@@ -491,17 +498,17 @@ async function checkRecoveredAuthor(
     previous: entry,
     previousFiles: [generated]
   });
-  const gateway = new DiscordAdapter(config, db, archive) as any;
+  const gateway = new DiscordAdapter(config, db, archive);
   Object.defineProperty(gateway.client, 'user', { value: { id: '900' } });
   let components = prepareDiscordPayload(original).payload.components;
   let shown = new Map([[generated.id, { id: generated.id, name: generated.name }]]);
   const current = () => ({ id: '904', channelId: '90', author: { id: '900' }, components, attachments: shown });
   const writes: string[] = [];
-  gateway.channel = async () => ({
+  const gatewayChannel = async (): Promise<FakeChannel> => ({
     parent: { type: 15, guildId: config.guildId },
     messages: {
       fetch: async () => current(),
-      edit: async (id: string, payload: any) => {
+      edit: async (id: string, payload: EditPayload) => {
         expect(id).toBe('904');
         expect(payload.attachments).toEqual([]);
         expect(payload.files).toHaveLength(0);
@@ -512,6 +519,7 @@ async function checkRecoveredAuthor(
       }
     }
   });
+  gateway['channel'] = gatewayChannel as unknown as DiscordAdapter['channel'];
   expect((await gateway.edit('90', '904', revised)).retryAttachments).toBeFalsy();
   await gateway.edit('90', '904', revised);
   expect(writes).toEqual(['904']);
@@ -539,9 +547,9 @@ async function checkRecoveredAuthor(
 test('a native reaction preserves the content revision and the accepted author edit remains identifiable after restart', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'dx-author-native-'));
   let native = await openBoardAuthority(dir);
-  const author = 'discord:' + alice,
-    reader = 'discord:' + bob,
-    grants = { 'x-board-can': 'tasks/7=read,post,react' };
+  const author = 'discord:' + alice;
+    const reader = 'discord:' + bob;
+    const grants = { 'x-board-can': 'tasks/7=read,post,react' };
   const post = (actor: string, path: string, body: unknown) =>
     native.request(actor, path, {
       method: 'POST',
@@ -568,7 +576,7 @@ test('a native reaction preserves the content revision and the accepted author e
     const path = '/messages/' + message.id;
     const read = async () => {
       const r = await native.request(reader, '/messages/' + task.id, { headers: grants });
-      return (await r.json()).replies.find((m: any) => m.id === message.id);
+      return (await r.json()).replies.find((m: { id: string }) => m.id === message.id);
     };
     const getFile = (actor: string) => native.request(actor, '/attachments/' + file, { headers: grants });
     expect(
@@ -602,7 +610,7 @@ test('a native reaction preserves the content revision and the accepted author e
       { headers: grants }
     );
     const history = (await page.json()).events.filter(
-      (e: any) => e.message?.id === message.id && e.type === 'message.edited'
+      (e: { type: string; message?: { id: string } }) => e.message?.id === message.id && e.type === 'message.edited'
     );
     expect(history).toHaveLength(1);
     expect(history[0].message).toMatchObject({
@@ -617,8 +625,8 @@ test('a native reaction preserves the content revision and the accepted author e
 });
 
 test('managed author controls preserve staged and new replies, scoped evidence, and the confirmed Discord edits across cold recovery', async () => {
-  const f = fixture(),
-    scratch = await mkdtemp(join(tmpdir(), 'dx-live-correction-'));
+  const f = fixture();
+    const scratch = await mkdtemp(join(tmpdir(), 'dx-live-correction-'));
   try {
     const task = f.root('Release notes', '90');
     const bytes = Buffer.from('Retained by author through a writer transfer.');
@@ -631,14 +639,14 @@ test('managed author controls preserve staged and new replies, scoped evidence, 
     };
     const { data: _, ...artifact } = file;
     const { entry: tip } = await f.run('reply-tip', task.id);
-    const staged = f.board.post(
-      'discord:' + alice,
-      'compose',
-      { text: 'before transfer' },
-      task.id,
-      { text: 'before transfer', after: tip, files: [artifact] },
-      [file]
-    ).seq;
+    const staged = f.board.post({
+      actor: 'discord:' + alice,
+      request: 'compose',
+      input: { text: 'before transfer' },
+      id: task.id,
+      entry: { text: 'before transfer', after: tip, files: [artifact] },
+      files: [file]
+    }).seq;
     const key = 'board-entry:' + forum + ':' + staged;
     const original = JSON.parse(f.store.outgoing().find((r) => r.key === key)!.payload) as Delivery;
     await f.run('drain');
@@ -669,24 +677,24 @@ test('managed author controls preserve staged and new replies, scoped evidence, 
     const accepted = await press(f, modal, { text: '' });
     expect(accepted.content).toMatch(/Correction recorded at entry/);
     expect((await press(f, modal, { text: '' })).content).toBe(accepted.content);
-    const seq = Number(accepted.content.match(/(\d+)\./)[1]);
+    const seq = Number(accepted.content.match(/(\d+)\./)![1]);
     expect((await f.board.readEvidence(task.id, seq, file.hash, true)).toString()).toBe(bytes.toString());
     const conflict = await press(f, staleModal, { text: 'saved competing draft' });
     expect(conflict.content).toContain('reply changed');
-    expect((await press(f, control(conflict))).components[0].components[0].value).toBe('saved competing draft');
+    expect((await press(f, control(conflict))).components[0]!.components[0]!.value).toBe('saved competing draft');
     const pending = await modalFor(seq, alice);
     expect((await press(f, pending, { text: 'too early' })).content).toContain('confirm the previous version');
     await expect(f.run('seal-native', ticket)).rejects.toThrow();
     type Display = {
       parts: ReturnType<typeof prepareDiscordPayload>['payload']['components'];
-      files: { id: string; name: string }[];
+      files: Array<{ id: string; name: string }>;
     };
     const copies = new Map<string, Display>([
       ['810', { parts: prepareDiscordPayload(original, [file]).payload.components, files: receipt }]
     ]);
     const writes: string[] = [];
     const mirror = async (id: string, payload: Delivery) => {
-      const adapter = new DiscordAdapter(config, f.store, f.board) as any;
+      const adapter = new DiscordAdapter(config, f.store, f.board);
       Object.defineProperty(adapter.client, 'user', { value: { id: '900' } });
       const shown = copies.get(id)!;
       const current = () => ({
@@ -696,20 +704,21 @@ test('managed author controls preserve staged and new replies, scoped evidence, 
         components: shown.parts,
         attachments: new Map(shown.files.map((a) => [a.id, a]))
       });
-      adapter.channel = async () => ({
+      const mirrorChannel = async (): Promise<FakeChannel> => ({
         parent: { type: 15, guildId: '6' },
         messages: {
           fetch: async () => current(),
-          edit: async (target: string, body: any) => {
+          edit: async (target: string, body: EditPayload) => {
             expect(target).toBe(id);
             expect(body.files).toHaveLength(0);
             shown.parts = body.components;
-            shown.files = body.attachments.map((a: { id: string }) => shown.files.find((f) => f.id === a.id)!);
+            shown.files = body.attachments.map((a: { id: string }) => shown.files.find((kept) => kept.id === a.id)!);
             writes.push(id);
             return current();
           }
         }
       });
+      adapter['channel'] = mirrorChannel as unknown as DiscordAdapter['channel'];
       return adapter.edit('90', id, payload);
     };
     let lose = true;
@@ -755,13 +764,13 @@ test('managed author controls preserve staged and new replies, scoped evidence, 
     await drain();
     expect(writes).toEqual(['810']);
     expect(copies.get('810')!.files).toEqual(receipt);
-    const second = await f.board.postLocal('discord:' + bob, 'native-compose', task.id, nativeBody, { after: staged });
+    const second = await f.board.postLocal({ actor: 'discord:' + bob, request: 'native-compose', id: task.id, text: nativeBody, options: { after: staged } });
     await drain();
     expect((await inspect(f, second.seq, alice)).components).toEqual([]);
     const other = await modalFor(second.seq, bob);
     const changed = await press(f, other, { member: bob, text: 'Short native reply' });
     expect(changed.content).toMatch(/Correction recorded at entry/);
-    const changedEntry = Number(changed.content.match(/(\d+)\./)[1]);
+    const changedEntry = Number(changed.content.match(/(\d+)\./)![1]);
     await drain();
     expect(copies.get('920')!.files).toEqual([]);
     expect(JSON.parse(f.store.getMeta('attachments:90:920')!)).toEqual([generated]);
@@ -775,31 +784,42 @@ test('managed author controls preserve staged and new replies, scoped evidence, 
     expect(copies.get('810')!.files).toEqual([]);
     expect(JSON.parse(f.store.getMeta('attachments:90:810')!)).toEqual(receipt);
     const childSource = { channel: '90', message: '930', replyTo: '920' };
-    await f.board.recordDiscordReply(
-      'discord:' + alice,
-      'discord-message:930:0',
-      { action: 'discord-post', task: task.id, source: childSource },
+    await f.board.recordDiscordReply({
+      actor: 'discord:' + alice,
+      request: 'discord-message:930:0',
+      input: { action: 'discord-post', task: task.id, source: childSource },
       task,
-      { text: 'still attached to the same parent', source: childSource },
-      []
-    );
+      entry: { text: 'still attached to the same parent', source: childSource },
+      files: []
+    });
     await drain();
     const head = await f.run('seal-native', ticket);
     const cli = (process.env.DISWARM_ACCEPTANCE_BINARY ?? process.env.DISCORDEX_ACCEPTANCE_BINARY)
       ? [(process.env.DISWARM_ACCEPTANCE_BINARY ?? process.env.DISCORDEX_ACCEPTANCE_BINARY)]
       : [process.execPath, join(import.meta.dir, '../src/cli.ts')];
+    const missing = await mkdtemp(join(scratch, 'missing-delivery-'));
+    snapshotLiveRegistry(f.dir, missing);
+    {
+      using db = new Database(join(missing, 'discordex.sqlite'));
+      const removed = db.query(`DELETE FROM board_managed_replies WHERE forum=? AND ticket=? AND event IN (
+        SELECT event FROM board_managed_requests WHERE forum=? AND ticket=? AND json_extract(command,'$.action')='correct-reply'
+        AND json_type(command,'$.text')='null')`).run(forum, ticket, forum, ticket);
+      expect(removed.changes).toBe(1);
+    }
+    await expect(recoverBoardTasks({ backup: missing, stage: head.stage, changed: head.writer, output: join(scratch, 'missing-output') }))
+      .rejects.toThrow('correction differs');
     const altered = join(scratch, 'altered-registry');
     await mkdir(altered);
     snapshotLiveRegistry(f.dir, altered);
     const bad = new Store(join(altered, 'discordex.sqlite'));
     try {
-      const key = 'managed-attachments:' + ticket + ':' + staged + ':90:810';
-      expect(JSON.parse(bad.getMeta(key)!)).toEqual(receipt);
-      bad.setMeta(key, JSON.stringify([{ ...receipt[0], id: '819' }]));
+      const attachmentsKey = 'managed-attachments:' + ticket + ':' + staged + ':90:810';
+      expect(JSON.parse(bad.getMeta(attachmentsKey)!)).toEqual(receipt);
+      bad.setMeta(attachmentsKey, JSON.stringify([{ ...receipt[0], id: '819' }]));
     } finally {
       bad.close();
     }
-    await expect(recoverBoardTasks(altered, head.stage, head.writer, join(scratch, 'refused'))).rejects.toThrow(
+    await expect(recoverBoardTasks({ backup: altered, stage: head.stage, changed: head.writer, output: join(scratch, 'refused') })).rejects.toThrow(
       'correction differs'
     );
     const recovered =
@@ -807,13 +827,13 @@ test('managed author controls preserve staged and new replies, scoped evidence, 
         .quiet()
         .json();
     const db = new Store(join(recovered.directory, 'discordex.sqlite'));
-    const board = new BoardService(
-      db,
+    const board = new BoardService({
+      store: db,
       forum,
-      () => {},
-      undefined,
-      async () => true
-    );
+      flush: () => {},
+      config: undefined,
+      discordAccess: async () => true
+    });
     try {
       expect((await press({ board, store: db }, other, { member: bob, text: 'Short native reply' })).content).toBe(
         changed.content

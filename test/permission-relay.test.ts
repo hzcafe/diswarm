@@ -18,7 +18,7 @@ test('cancelling a form while its answer is being validated expires it without r
         accept: submit => submit('accepted'), decline: submit => submit('declined'), cancel: submit => submit('cancelled'),
         form: async submit => { await validation.promise; submit('accepted'); },
       },
-    }, controller.signal, () => 'withdrawn', () => {});
+    }, { signal: controller.signal, refused: () => 'withdrawn', cancelled: () => {} });
     const approval = store.pendingApprovals()[0]!;
     const submitted = relay.answer(approval, { actor: 'owner', action: 'form', privateReview: approval.packet,
       receipt: { actor: 'owner', interaction: 'click', action: 'form' } });

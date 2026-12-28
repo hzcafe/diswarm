@@ -7,18 +7,33 @@ import { boardCli, type BoardService } from '../src/board-service.js';
 import { interactAssignment } from '../src/discord-assignments.js';
 import type { Config } from '../src/config.js';
 
+interface AssignmentReply {
+  content: string;
+  components: Array<{ toJSON(): { components: Array<{ custom_id: string; options: Array<{ value: string }> }> } }>;
+}
+
 /** The pilot bot uses the production assignment picker in process. The upload uses a real Discord post. */
-export async function shareAssignedEvidence(board: BoardService, config: Config, owner: string, channel: ThreadChannel,
-  agent: string, task: string, workspaceRoot: string, received: Promise<string>, verify: (seq:number,message:string,bytes:Buffer)=>Promise<string>) {
+export async function shareAssignedEvidence({ board, config, owner, channel, agent, task, workspaceRoot, received, verify }: {
+  board: BoardService;
+  config: Config;
+  owner: string;
+  channel: ThreadChannel;
+  agent: string;
+  task: string;
+  workspaceRoot: string;
+  received: Promise<string>;
+  verify: (seq:number,message:string,bytes:Buffer)=>Promise<string>;
+}) {
   const select = async (target:string) => {
-    let response:any;
+    let response: AssignmentReply | undefined;
     const handle = async (custom?:string) => interactAssignment({channel,channelId:channel.id,guildId:config.guildId,user:{id:owner},id:randomUUID(),
       isChatInputCommand:()=>!custom,isStringSelectMenu:()=>Boolean(custom),isButton:()=>false,customId:custom,values:[target],
-      deferReply:async()=>{},deferUpdate:async()=>{},editReply:async(v:any)=>{response=v;},
-      reply:async(v:any)=>{throw new Error(v.content);},followUp:async(v:any)=>{throw new Error(v.content);}
+      deferReply:async()=>{},deferUpdate:async()=>{},editReply:async(v:AssignmentReply)=>{response=v;},
+      reply:async(v:{content:string})=>{throw new Error(v.content);},followUp:async(v:{content:string})=>{throw new Error(v.content);}
     } as unknown as Parameters<typeof interactAssignment>[0],board,config);
     await handle();
-    const menu = response.components[0].toJSON().components[0];
+    assert(response);
+    const menu = response.components[0]!.toJSON().components[0]!;
     assert(menu.options.some((o:{value:string})=>o.value===target));
     await handle(menu.custom_id);
     assert.match(response.content,/Assigned to/);

@@ -66,7 +66,7 @@ export function recordNativeEnrollment(db: Database, forum: string, agent: strin
   const handoff = writerHandoff(db, forum);
   if (!sourceFenced(handoff)) return;
   if (!db.inTransaction || handoff?.state !== 'native' || !/^\d{1,20}$/.test(forum))
-    throw new Error('The task writer is parked or sealed.');
+    {throw new Error('The task writer is parked or sealed.');}
   db.exec(`CREATE TABLE IF NOT EXISTS board_native_enrollments(
     forum TEXT NOT NULL,ticket TEXT NOT NULL,agent TEXT NOT NULL,owner TEXT NOT NULL,PRIMARY KEY(forum,ticket,agent));`);
   const name = 'dx_park_' + forum + '_board_agents_INSERT';
@@ -85,19 +85,19 @@ export function recordNativeEnrollment(db: Database, forum: string, agent: strin
   db.query('INSERT INTO board_native_enrollments VALUES(?,?,?,?)').run(forum, handoff.ticket, agent, owner);
 }
 
-export function parkWriter(
-  db: Database,
-  forum: string,
-  expectedGeneration: number,
-  stage: StageReport,
-  ready: boolean
-) {
+export type ParkRequest = { expectedGeneration: number; stage: StageReport; ready: boolean };
+
+const alreadyParked = (old: Park | undefined, { expectedGeneration, stage }: ParkRequest) =>
+  old?.state === 'parked' && old.generation === expectedGeneration + 1 && matchesStage(old, stage);
+
+export function parkWriter(db: Database, forum: string, request: ParkRequest): Park | undefined {
+  const { expectedGeneration, stage, ready } = request;
   if (!db.inTransaction) throw new Error('Park the task writer in the checked source transaction.');
   const old = writerHandoff(db, forum);
-  if (old?.state === 'parked' && old.generation === expectedGeneration + 1 && matchesStage(old, stage)) return old;
-  if (!ready) return;
+  if (old && alreadyParked(old, request)) return old;
+  if (!ready) return undefined;
   if (sourceFenced(old) || (old?.generation ?? 0) !== expectedGeneration)
-    throw new Error('The writer generation changed. Refresh the cutover check.');
+    {throw new Error('The writer generation changed. Refresh the cutover check.');}
   const receipt: Park = {
     state: 'parked',
     ticket: randomUUID(),
@@ -111,13 +111,9 @@ export function parkWriter(
   return receipt;
 }
 
-export function transferWriter(
-  db: Database,
-  forum: string,
-  ticket: string,
-  directory: string,
-  head?: Park['sealedHead']
-) {
+export type TransferRequest = { ticket: string; directory: string; head?: Park['sealedHead'] };
+
+export function transferWriter(db: Database, forum: string, { ticket, directory, head }: TransferRequest) {
   if (!db.inTransaction) throw new Error('Transfer the writer in its checked transaction.');
   const before = writerHandoff(db, forum);
   if (
@@ -126,7 +122,7 @@ export function transferWriter(
     before.state !== (head ? 'native' : 'parked') ||
     (head && before.directory !== directory)
   )
-    throw new Error('The task writer handoff changed.');
+    {throw new Error('The task writer handoff changed.');}
   const next: Park = {
     ...before,
     directory,
@@ -142,20 +138,20 @@ export function releaseWriter(db: Database, forum: string, ticket: string, detac
     .transaction(() => {
       const park = writerHandoff(db, forum);
       if (!park || park.ticket !== ticket)
-        throw new Error('The ticket does not identify the current task writer handoff.');
+        {throw new Error('The ticket does not identify the current task writer handoff.');}
       if (park.state === 'released') return park;
       if (
         park.state !== 'parked' &&
         !(
           park.state === 'sealed' &&
           detachedHead &&
-          park.sealedHead?.cursor === detachedHead.cursor &&
+          park.sealedHead.cursor === detachedHead.cursor &&
           park.sealedHead.sha256 === detachedHead.sha256
         )
       )
-        throw new Error('The task writer was transferred. Recover its changes before rollback.');
+        {throw new Error('The task writer was transferred. Recover its changes before rollback.');}
       guards(db, forum, false);
-      const { directory, sealedHead, ...base } = park;
+      const { directory: _directory, sealedHead: _sealedHead, ...base } = park;
       const receipt: Park = { ...base, state: 'released', generation: park.generation + 1 };
       db.query('UPDATE meta SET value=? WHERE key=?').run(JSON.stringify(receipt), key(forum));
       return receipt;

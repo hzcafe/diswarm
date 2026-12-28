@@ -14,24 +14,44 @@ export function previewNote(preview: string): string | undefined {
   try { JSON.parse(preview); return undefined; } catch { return 'The preview was shortened. Approve once allows the entire tool call.'; }
 }
 
-export function toolRequestDetails(request: { tool: string; description: string; preview: string }, cwd?: string): string[] {
+type ToolRequest = { tool: string; description: string; preview: string };
+
+const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object';
+const otherInput = (rest: Record<string, unknown>) => Object.keys(rest).length ? '**Other input**\n' + fenced('json', JSON.stringify(rest, null, 2)) : '';
+const signedLines = (sign: string, text: unknown) => typeof text === 'string' ? text.split('\n').map(line => sign + line) : [];
+
+function parsedPreview(preview: string): unknown {
+  try { return JSON.parse(preview); } catch { return undefined; }
+}
+
+function shellDetails(description: string, input: Record<string, unknown>, cwd: string | undefined): string[] | undefined {
+  const { command, description: purpose, ...rest } = input;
+  if (typeof command !== 'string') return undefined;
+  return [description, typeof purpose === 'string' && purpose.trim() && purpose !== description ? '-# ' + purpose.trim().replace(/\s+/g, ' ') : '',
+    fenced('sh', command), cwd ? '**Working directory**\n`' + cwd.replace(/`/g, 'ˋ') + '`' : '',
+    otherInput(rest)].filter(Boolean);
+}
+
+// A file change reads as a Codex one does: the file, then what goes out and what comes in.
+function fileChangeDetails(tool: 'Edit' | 'Write', description: string, edit: Record<string, unknown>): string[] | undefined {
+  const { file_path, old_string, new_string, content, ...rest } = edit;
+  if (typeof file_path !== 'string') return undefined;
+  const change = tool === 'Edit' ? [...signedLines('-', old_string), ...signedLines('+', new_string)] : signedLines('+', content);
+  if (!change.length) return undefined;
+  return [description, '**File**\n`' + file_path.replace(/`/g, 'ˋ') + '`', fenced('diff', change.join('\n')), otherInput(rest)].filter(Boolean);
+}
+
+function specificDetails(request: ToolRequest, input: unknown, cwd: string | undefined): string[] | undefined {
+  const { tool, description } = request;
+  if (!isRecord(input)) return undefined;
+  if (tool === 'Bash') return shellDetails(description, input, cwd);
+  if (tool === 'Edit' || tool === 'Write') return fileChangeDetails(tool, description, input);
+  return undefined;
+}
+
+export function toolRequestDetails(request: ToolRequest, cwd?: string): string[] {
   const { tool, description, preview } = request;
-  let input: unknown;
-  try { input = JSON.parse(preview); } catch { input = undefined; }
-  if (tool === 'Bash' && input && typeof input === 'object' && typeof (input as { command?: unknown }).command === 'string') {
-    const { command, description: purpose, ...rest } = input as Record<string, unknown>;
-    return [description, typeof purpose === 'string' && purpose.trim() && purpose !== description ? '-# ' + purpose.trim().replace(/\s+/g, ' ') : '',
-      fenced('sh', command as string), cwd ? '**Working directory**\n`' + cwd.replace(/`/g, 'ˋ') + '`' : '',
-      Object.keys(rest).length ? '**Other input**\n' + fenced('json', JSON.stringify(rest, null, 2)) : ''].filter(Boolean);
-  }
-  const edit = input && typeof input === 'object' ? input as Record<string, unknown> : undefined;
-  if (edit && typeof edit.file_path === 'string' && (tool === 'Edit' || tool === 'Write')) {
-    // A file change reads as a Codex one does: the file, then what goes out and what comes in.
-    const lines = (sign: string, text: unknown) => typeof text === 'string' ? text.split('\n').map(line => sign + line) : [];
-    const { file_path, old_string, new_string, content, ...rest } = edit;
-    const change = tool === 'Edit' ? [...lines('-', old_string), ...lines('+', new_string)] : lines('+', content);
-    if (change.length) return [description, '**File**\n`' + file_path.replace(/`/g, 'ˋ') + '`', fenced('diff', change.join('\n')),
-      Object.keys(rest).length ? '**Other input**\n' + fenced('json', JSON.stringify(rest, null, 2)) : ''].filter(Boolean);
-  }
-  return ['**Tool request**', fenced('json', JSON.stringify(input === undefined ? { tool, description, input_preview: preview } : { tool, description, input }, null, 2))];
+  const input = parsedPreview(preview);
+  return specificDetails(request, input, cwd)
+    ?? ['**Tool request**', fenced('json', JSON.stringify(input === undefined ? { tool, description, input_preview: preview } : { tool, description, input }, null, 2))];
 }

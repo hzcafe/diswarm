@@ -1,0 +1,178 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": [
+    "typescript",
+    "unicorn",
+    "oxc",
+    "import"
+  ],
+  "categories": {
+    "correctness": "error",
+    "suspicious": "error"
+  },
+  "rules": {
+    "import/no-cycle": "error",
+    "typescript/ban-ts-comment": [
+      "error",
+      {
+        "ts-ignore": true,
+        "ts-nocheck": true,
+        "ts-expect-error": true
+      }
+    ],
+    "typescript/no-explicit-any": "error",
+    "typescript/no-non-null-assertion": "error",
+    "typescript/consistent-type-assertions": [
+      "error",
+      {
+        "assertionStyle": "as",
+        "objectLiteralTypeAssertions": "never"
+      }
+    ],
+    "typescript/no-unsafe-type-assertion": "error",
+    "typescript/switch-exhaustiveness-check": "error",
+    "typescript/no-floating-promises": "error",
+    "typescript/no-unnecessary-condition": "error",
+    "eslint/complexity": [
+      "error",
+      {
+        "max": 10
+      }
+    ],
+    "eslint/max-depth": [
+      "error",
+      {
+        "max": 3
+      }
+    ],
+    "eslint/max-lines": [
+      "error",
+      {
+        "max": 300,
+        "skipBlankLines": true,
+        "skipComments": true
+      }
+    ],
+    "eslint/max-lines-per-function": [
+      "error",
+      {
+        "max": 50,
+        "skipBlankLines": true,
+        "skipComments": true
+      }
+    ],
+    "eslint/max-params": [
+      "error",
+      {
+        "max": 4
+      }
+    ],
+    "eslint/max-nested-callbacks": [
+      "error",
+      {
+        "max": 3
+      }
+    ],
+    "eslint/no-control-regex": "off",
+    "import/no-default-export": "error",
+    "import/no-mutable-exports": "error",
+    "typescript/no-namespace": "error",
+    "typescript/consistent-type-exports": "error",
+    "eslint/no-var": "error",
+    "eslint/prefer-const": "error",
+    "eslint/one-var": [
+      "error",
+      "never"
+    ],
+    "eslint/no-use-before-define": [
+      "error",
+      {
+        "functions": false,
+        "classes": false,
+        "typedefs": false
+      }
+    ],
+    "eslint/eqeqeq": [
+      "error",
+      "always",
+      {
+        "null": "ignore"
+      }
+    ],
+    "eslint/no-array-constructor": "error",
+    "eslint/no-object-constructor": "error",
+    "eslint/no-new-wrappers": "error",
+    "eslint/no-multi-str": "error",
+    "typescript/no-wrapper-object-types": "error",
+    "typescript/array-type": [
+      "error",
+      {
+        "default": "array-simple"
+      }
+    ],
+    "eslint/no-eval": "error",
+    "eslint/no-new-func": "error",
+    "typescript/no-implied-eval": "error",
+    "eslint/no-debugger": "error",
+    "eslint/no-extend-native": "error",
+    "eslint/prefer-rest-params": "error",
+    "eslint/prefer-spread": "error",
+    "eslint/guard-for-in": "error",
+    "typescript/no-for-in-array": "error",
+    "eslint/curly": [
+      "error",
+      "multi-line"
+    ],
+    "eslint/default-case": "error",
+    "eslint/default-case-last": "error",
+    "unicorn/throw-new-error": "error",
+    "typescript/only-throw-error": "error",
+    "typescript/prefer-promise-reject-errors": "error",
+    "typescript/explicit-member-accessibility": [
+      "error",
+      {
+        "accessibility": "no-public"
+      }
+    ],
+    "typescript/prefer-readonly": "error",
+    "eslint/no-useless-constructor": "error"
+  },
+  "overrides": [
+    {
+      "files": [
+        "src/board-task-recovery.ts",
+        "src/board-publication-edit.ts",
+        "src/board-reply-revision.ts",
+        "src/board-managed-replies.ts",
+        "src/board-recovered-files.ts",
+        "src/board-managed-discord-*.ts"
+      ],
+      "rules": {
+        "typescript/no-unsafe-member-access": "error"
+      }
+    },
+    {
+      "files": [
+        "src/board-managed-discord-*.ts"
+      ],
+      "rules": {
+        "typescript/no-unsafe-assignment": "error"
+      }
+    },
+    {
+      "files": [
+        "test/**",
+        "scripts/**"
+      ],
+      "rules": {
+        "eslint/max-lines": "off",
+        "eslint/max-lines-per-function": "off",
+        "eslint/max-nested-callbacks": "off",
+        "typescript/no-non-null-assertion": "off",
+        "typescript/no-unsafe-type-assertion": "off",
+        "eslint/complexity": "off",
+        "typescript/await-thenable": "off"
+      }
+    }
+  ]
+}

@@ -5,29 +5,29 @@ import type { Config } from '../src/config.js';
 import { interactSpaces } from '../src/discord-spaces.js';
 import { chatDevice } from './swarm-chat-fixture.js';
 
-export async function verifyForumPostingRules(
-  board: BoardService,
-  config: Config,
-  channel: string,
-  owner: string,
-  agent: string,
-  keyFile: string,
-  name: string,
-  task: string,
-  sha256: string
-) {
-  const member = { member: owner },
-    lane = 'automation/posting-rules';
+export async function verifyForumPostingRules({ board, config, channel, owner, agent, keyFile, name, task, sha256 }: {
+  board: BoardService;
+  config: Config;
+  channel: string;
+  owner: string;
+  agent: string;
+  keyFile: string;
+  name: string;
+  task: string;
+  sha256: string;
+}) {
+  const member = { member: owner };
+    const lane = 'automation/posting-rules';
   const marker = 'Private rule review ' + task + ' ' + sha256;
-  const phone = chatDevice(
-    (i) => interactSpaces(i, board, config),
-    config.guildId,
-    config.boardForumId!,
+  const phone = chatDevice({
+    invoke: (i) => interactSpaces(i, board, config),
+    guild: config.guildId,
+    forum: config.boardForumId!,
     channel,
-    owner
-  );
-  await board.spaces!.channel(member, name, lane, true, 'rules-channel');
-  const writer = await board.spaces!.grant(member, name, lane, 'agent:' + agent, 'writer', 'rules-writer');
+    owner,
+  });
+  await board.spaces!.channel({ reader: member, name, path: lane, privateChannel: true, request: 'rules-channel' });
+  const writer = await board.spaces!.grant({ reader: member, name, pattern: lane, target: 'agent:' + agent, rights: 'writer', request: 'rules-writer' });
   const client = await openBoardConnection(config.stateDir, name, lane, keyFile);
   const request = async (path: string, body?: unknown) => {
     const response = await fetch(client.url + path, {
@@ -42,7 +42,7 @@ export async function verifyForumPostingRules(
     const start = await phone({ button: channelView.control('Posting rules') });
     const form = await phone({ button: start.control('Add or replace rule') });
     const preview = await phone({
-      submit: form.modal.custom_id,
+      submit: form.modal!.custom_id,
       fields: {
         id: 'private-draft',
         source: 'all',
@@ -53,7 +53,7 @@ export async function verifyForumPostingRules(
     });
     const sample = await phone({ button: preview.control('Try a message') });
     const simulated = await phone({
-      submit: sample.modal.custom_id,
+      submit: sample.modal!.custom_id,
       fields: { source: 'api', kind: 'post', body: 'Draft: ' + marker }
     });
     assert(simulated.content.includes('Declined'));
@@ -69,7 +69,7 @@ export async function verifyForumPostingRules(
       const current = await phone({ command: 'space', strings: { board: name, path: lane } });
       const home = await phone({ button: current.control('Posting rules') });
       const dialog = await phone({ button: home.control('Add or replace rule') });
-      const check = await phone({ submit: dialog.modal.custom_id, fields });
+      const check = await phone({ submit: dialog.modal!.custom_id, fields });
       const saved = await phone({ button: check.control('Apply this change') });
       assert(saved.content.includes('Saved revision ' + expected));
     };
@@ -90,7 +90,7 @@ export async function verifyForumPostingRules(
     assert.equal((await request('/messages/' + message.id + '/edit', { text: 'Draft: ' + marker })).status, 422);
     const history = (await request('/messages?channel=' + lane)).data.messages;
     assert.deepEqual(
-      history.map((m: any) => m.id),
+      history.map((m: { id: string }) => m.id),
       [message.id]
     );
     assert.equal(history[0].text, marker);
@@ -106,6 +106,6 @@ export async function verifyForumPostingRules(
     };
   } finally {
     await client.close();
-    await board.spaces!.revoke(member, name, writer.id, 'withdraw-rules-writer');
+    await board.spaces!.revoke({ reader: member, name, id: writer.id, request: 'withdraw-rules-writer' });
   }
 }

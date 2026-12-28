@@ -47,25 +47,27 @@ function checkReportSources(body: string, docs: ReturnType<typeof receipts>) {
     assert(body.includes('worker ' + w.id + ' · session ' + w.thread + ' · turn ' + w.turn));
     const document = JSON.parse(w.input);
     if (w.role === 'find')
-      for (const finding of document) assert(body.includes(finding.observation) && body.includes(finding.evidence));
+      {for (const finding of document) assert(body.includes(finding.observation) && body.includes(finding.evidence));}
     if (w.role === 'verify') for (const verdict of document) assert(body.includes('Verification · ' + verdict.reason));
-    if (w.role === 'report' && !Array.isArray(document)) {
-      assert(body.includes(document.summary));
-      for (const issue of document.issues) {
-        assert(body.includes('Suggested fix · ' + issue.fix));
-        for (const id of issue.findings) assert(body.includes('[confirmed] ' + id + ' ·'));
-      }
-    }
+    if (w.role === 'report' && !Array.isArray(document)) checkReportIssues(body, document);
   }
 }
 
-async function verifierReads(codex: CodexPort, workers: { role: string; id: string; thread: string; turn: string }[]) {
+function checkReportIssues(body: string, document: { summary: string; issues: Array<{ fix: string; findings: string[] }> }) {
+  assert(body.includes(document.summary));
+  for (const issue of document.issues) {
+    assert(body.includes('Suggested fix · ' + issue.fix));
+    for (const id of issue.findings) assert(body.includes('[confirmed] ' + id + ' ·'));
+  }
+}
+
+async function verifierReads(codex: CodexPort, workers: Array<{ role: string; id: string; thread: string; turn: string }>) {
   const reads = [];
-  for (const w of workers.filter((w) => w.role === 'verify')) {
+  for (const w of workers.filter((x) => x.role === 'verify')) {
     const { thread } = await codex.request<{ thread: Thread }>('thread/read', { threadId: w.thread });
     assert.equal(thread.threadSource, 'discordex-swarm/' + w.id);
-    let cursor: string | null = null,
-      turn: Turn | undefined;
+    let cursor: string | null = null;
+      let turn: Turn | undefined;
     do {
       const page: { data: Turn[]; nextCursor?: string | null } = await codex.request('thread/turns/list', {
         threadId: w.thread,
@@ -81,9 +83,9 @@ async function verifierReads(codex: CodexPort, workers: { role: string; id: stri
     const source = turn.items?.find(
       (i) =>
         i.type === 'commandExecution' &&
-        i.exitCode === 0 &&
+        i.exitCode === 0 && typeof i.aggregatedOutput === 'string' &&
         /^\s*(?:2\s+)?export const length = \(start: number, end: number\) => end - start \+ 1;\s*$/m.test(
-          i.aggregatedOutput ?? ''
+          i.aggregatedOutput
         )
     );
     assert(source, 'The verifier turn must show the actual fixture source line.');
@@ -100,12 +102,12 @@ export async function verifyReviewScenario(
   signal: AbortSignal
 ) {
   const { store, board, adapter, forum, task } = ctx;
-  const run = await startPilotReview(ctx),
-    origin = task.channel!;
+  const run = await startPilotReview(ctx);
+    const origin = task.channel!;
   console.log('Review run', run, 'in post', origin);
   await addPilotReviewArea(ctx, run, 'range.ts', 'Check the documented empty range against the implementation.');
-  const key = 'board-run:' + forum.forum + ':' + run,
-    button = 'dx:run:report:' + run;
+  const key = 'board-run:' + forum.forum + ':' + run;
+    const button = 'dx:run:report:' + run;
   let summary: string;
   for (;;) {
     signal.throwIfAborted();
@@ -130,7 +132,7 @@ export async function verifyReviewScenario(
     await Bun.sleep(800);
   }
   const docs = receipts(store, run);
-  assert.deepEqual(docs.map((w) => w.role).sort(), ['find', 'find', 'report', 'verify', 'verify']);
+  assert.deepEqual(docs.map((w) => w.role).toSorted(), ['find', 'find', 'report', 'verify', 'verify']);
   assert.equal(new Set(docs.map((w) => w.thread)).size, 5);
   assert(docs.every((w) => w.stage === 'ended' && w.turn));
   const steps = store.db
@@ -140,7 +142,7 @@ export async function verifyReviewScenario(
     >('SELECT task,post FROM board_pipeline_steps WHERE run=? ORDER BY position')
     .all(run);
   assert.equal(steps.length, 4);
-  assert.deepEqual(docs.map((d) => d.task).sort(), [...steps.map((s) => s.task), task.id].sort());
+  assert.deepEqual(docs.map((d) => d.task).toSorted(), [...steps.map((s) => s.task), task.id].toSorted());
   const messages = [origin, summary];
   for (const [index, s] of steps.entries()) {
     const child = await board.readTask(s.task);
@@ -159,8 +161,8 @@ export async function verifyReviewScenario(
     assert(JSON.stringify((await forum.read(s.post, card)).components).includes('completed'));
     messages.push(s.post, card);
   }
-  const report = await readPilotReview(ctx, button),
-    body = report.toString();
+  const report = await readPilotReview(ctx, button);
+    const body = report.toString();
   assert.match(body, /\[confirmed\] 1\.\d+ · (?:low|medium|high) · "range\.ts":2/);
   assert.match(body, /\[confirmed\] 2\.\d+ · (?:low|medium|high) · "range\.ts":2/);
   assert(body.includes('Issue 1 · 2 confirmed citations'));
@@ -175,26 +177,87 @@ export async function verifyReviewScenario(
     summary,
     revision,
     steps,
-    workers: docs.map(({ input, ...worker }) => worker),
+    workers: docs.map(({ input: _input, ...worker }) => worker),
     inspected,
     reportSha256: Bun.SHA256.hash(report, 'hex'),
     messages
   };
 }
 
+type Scenario = Awaited<ReturnType<typeof verifyReviewScenario>>;
+/** A result saved before the daemon recheck existed carries no verifier reads. */
+type SavedScenario = Omit<Scenario, 'inspected'> & Partial<Pick<Scenario, 'inspected'>>;
+
+async function recheckDaemon(socketPath: string, saved: SavedScenario) {
+  const client = new CodexClient(socketPath);
+  try {
+    const ready = once(client, 'ready', { signal: AbortSignal.timeout(15000) });
+    client.start();
+    await ready;
+    const inspected = await verifierReads(client, saved.workers);
+    if (saved.inspected) assert.deepEqual(inspected, saved.inspected);
+    return inspected;
+  } finally {
+    client.stop();
+  }
+}
+
+async function recheckRestored({ store, board, adapter, forum, saved, input, daemon, isolation }: {
+  store: Store;
+  board: BoardService;
+  adapter: DiscordAdapter;
+  forum: PilotForum;
+  saved: SavedScenario;
+  input: string;
+  daemon?: string;
+  isolation: ReturnType<typeof observeProduction>;
+}) {
+  adapter.client.rest.setToken(discordToken()!);
+  await adapter.client.guilds.fetch(forum.guild);
+  const run = store.db
+    .query<Run, string[]>('SELECT * FROM board_runs WHERE id=? AND forum=? AND channel=?')
+    .get(saved.run, forum.forum, saved.origin)!;
+  assert.equal(run.revision, saved.revision);
+  const review = new ReviewScenario(store.db, board);
+  assert.equal(board.inThread(saved.origin)?.id, run.task);
+  assert(await board.postAccess(forum.bot, run.channel, 'read'));
+  assert(await review.audience(run, run.task, forum.bot));
+  const report = review.report(run);
+  const rows = receipts(store, run.id);
+  assert.deepEqual(
+    rows.map(({ input: _input, ...w }) => w),
+    saved.workers
+  );
+  checkReportSources(report, rows);
+  assert.equal(Bun.SHA256.hash(report, 'hex'), saved.reportSha256);
+  assert.equal(Bun.SHA256.hash(await readFile(join(input, 'review-report.txt')), 'hex'), saved.reportSha256);
+  assert(
+    JSON.stringify((await forum.read(saved.origin, saved.summary)).components).includes('dx:run:report:' + run.id)
+  );
+  for (const s of saved.steps) assert((await forum.read(s.post, s.post)).content.includes(run.id));
+  const inspected = daemon ? await recheckDaemon(daemon, saved) : undefined;
+  console.log(
+    JSON.stringify({
+      run: run.id,
+      roles: saved.workers.map((w) => w.role),
+      inspected,
+      sha256: saved.reportSha256,
+      isolation: isolation?.(saved.workers, saved.messages)
+    })
+  );
+}
+
 if (import.meta.main) {
   const [directory, binary, history] = process.argv.slice(2);
   assert(directory && binary, 'Supply the Review evidence directory and the release executable.');
   assert(!history || history === '--daemon', 'Choose --daemon to recheck recorded Codex turns.');
-  const input = resolve(directory),
-    saved = JSON.parse(await readFile(join(input, 'result.json'), 'utf8')) as Awaited<
-      ReturnType<typeof verifyReviewScenario>
-    >;
-  const live = await readConfig(),
-    forum = await PilotForum.connect(live.guildId, live.boardForumId);
+  const input = resolve(directory);
+    const saved = JSON.parse(await readFile(join(input, 'result.json'), 'utf8')) as SavedScenario;
+  const live = await readConfig();
+    const forum = await PilotForum.connect(live.guildId, live.boardForumId);
   const isolation = observeProduction(live.stateDir);
-  const scratch = await mkdtemp(join(tmpdir(), 'dx-review-cold-')),
-    source = new Database(registryPath(input), { readonly: true });
+  const scratch = await mkdtemp(join(tmpdir(), 'dx-review-cold-'));
+    const source = new Database(registryPath(input), { readonly: true });
   try {
     const park = writerHandoff(source, forum.forum);
     assert(park?.state === 'sealed' && park.directory && /^writer-[\w-]+$/.test(park.directory));
@@ -210,60 +273,20 @@ if (import.meta.main) {
         .json();
     const store = new Store(registryPath(copy.directory));
     const config = { ...live, stateDir: copy.directory, allowedUserIds: [forum.bot] };
-    const board = new BoardService(
+    // The board's access callback runs only after the adapter below exists.
+    const late: { adapter?: DiscordAdapter } = {};
+    const board = new BoardService({
       store,
-      forum.forum,
-      () => {},
+      forum: forum.forum,
+      flush: () => {},
       config,
-      (member, post, mode, id) => discordDecisionAccess(adapter.client, config, member, post, mode, id)
-    );
-    const adapter: DiscordAdapter = new DiscordAdapter(config, store, board);
+      discordAccess: (member, post, mode, id) =>
+        late.adapter ? discordDecisionAccess(late.adapter.client, config, { owner: member, id: post, mode, message: id }) : Promise.resolve(false)
+    });
+    const adapter = new DiscordAdapter(config, store, board);
+    late.adapter = adapter;
     try {
-      adapter.client.rest.setToken(discordToken()!);
-      await adapter.client.guilds.fetch(forum.guild);
-      const run = store.db
-        .query<Run, string[]>('SELECT * FROM board_runs WHERE id=? AND forum=? AND channel=?')
-        .get(saved.run, forum.forum, saved.origin)!;
-      assert.equal(run.revision, saved.revision);
-      const review = new ReviewScenario(store.db, board);
-      assert.equal(board.inThread(saved.origin)?.id, run.task);
-      assert(await board.postAccess(forum.bot, run.channel, 'read'));
-      assert(await review.audience(run, run.task, forum.bot));
-      const report = review.report(run),
-        rows = receipts(store, run.id);
-      assert.deepEqual(
-        rows.map(({ input, ...w }) => w),
-        saved.workers
-      );
-      checkReportSources(report, rows);
-      assert.equal(Bun.SHA256.hash(report, 'hex'), saved.reportSha256);
-      assert.equal(Bun.SHA256.hash(await readFile(join(input, 'review-report.txt')), 'hex'), saved.reportSha256);
-      assert(
-        JSON.stringify((await forum.read(saved.origin, saved.summary)).components).includes('dx:run:report:' + run.id)
-      );
-      for (const s of saved.steps) assert((await forum.read(s.post, s.post)).content.includes(run.id));
-      let inspected;
-      if (history) {
-        const client = new CodexClient(live.socketPath);
-        try {
-          const ready = once(client, 'ready', { signal: AbortSignal.timeout(15000) });
-          client.start();
-          await ready;
-          inspected = await verifierReads(client, saved.workers);
-          if (saved.inspected) assert.deepEqual(inspected, saved.inspected);
-        } finally {
-          client.stop();
-        }
-      }
-      console.log(
-        JSON.stringify({
-          run: run.id,
-          roles: saved.workers.map((w) => w.role),
-          inspected,
-          sha256: saved.reportSha256,
-          isolation: isolation?.(saved.workers, saved.messages)
-        })
-      );
+      await recheckRestored({ store, board, adapter, forum, saved, input, daemon: history ? live.socketPath : undefined, isolation });
     } finally {
       await board.close();
       await adapter.client.destroy();

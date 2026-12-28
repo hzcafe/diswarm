@@ -21,17 +21,18 @@ export const select = (label: string, action: string, key: string, values: strin
 export function selectRows(label: string, action: string, key: string, values: string[]): Rows {
   return values.length ? [select(label, action, key, values)] : [];
 }
-export function choiceMenu<S extends object>(label: string, action: string, options: readonly { id: string; label: string }[],
-  state: S, save: (page: S & { choices: string[]; next?: string }) => string, next?: string | null) {
+type ChoicePage<S> = { state: S; save: (page: S & { choices: string[]; next?: string }) => string; next?: string | null };
+export function choiceMenu<S extends object>(label: string, action: string, options: ReadonlyArray<{ id: string; label: string }>,
+  { state, save, next }: ChoicePage<S>) {
   const token = save({ ...state, choices: options.map(option => option.id), next: next ?? undefined });
-  const menu = select(label, action, token, options.map(option => option.label));
-  const rows: Rows = options.length ? [menu] : [];
-  return { token, menu, rows };
+  return { token, rows: selectRows(label, action, token, options.map(option => option.label)) };
 }
-export const field = (key: string, label: string, max: number, long = false, required = true) =>
-  textInput(key, label, max, long ? TextInputStyle.Paragraph : TextInputStyle.Short, required);
+export type FieldOptions = { long?: boolean; required?: boolean };
+export const field = (key: string, label: string, max: number, { long = false, required = true }: FieldOptions = {}) =>
+  textInput(key, label, max, long ? TextInputStyle.Paragraph : TextInputStyle.Short).setRequired(required);
 
-export function listPage<T>(items: T[], size: number, current: number, action: string | undefined, previous: string, next: string) {
+type ListPaging = { size: number; current: number; action: string | undefined; previous: string; next: string };
+export function listPage<T>(items: T[], { size, current, action, previous, next }: ListPaging) {
   const step = action === next ? 1 : action === previous ? -1 : 0;
   const { index, items: slice, more: hasMore } = pageOf(items, size, current + step);
   return {
@@ -43,7 +44,7 @@ export function listPage<T>(items: T[], size: number, current: number, action: s
 }
 
 export function panelValue<T>(value: T | undefined, error: string): T {
-  if (!value) throw Error(error);
+  if (!value) throw new Error(error);
   return value;
 }
 
@@ -62,11 +63,11 @@ type SpaceViewContext = {
 };
 
 type BoardPanel = SpaceViewContext & {
-  board: readonly [reader: { member: string }, name: string];
+  board: { readonly reader: { member: string }; readonly name: string };
 };
 type ChannelPanel = SpaceViewContext & {
   contextReader: { member: string; context: string };
-  channel: readonly [reader: { member: string }, board: string, path: string];
+  channel: { readonly reader: { member: string }; readonly name: string; readonly path: string };
   rights: Awaited<ReturnType<BoardSpaces['explain']>>;
   cursorFor: (nextAction: string) => string | undefined;
   request: string;

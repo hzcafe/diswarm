@@ -9,18 +9,18 @@ import type { Config } from '../src/config.js';
 import { interactSpaces } from '../src/discord-spaces.js';
 import { chatDevice, verifyPrivateForumBodies } from './swarm-chat-fixture.js';
 
-export async function verifyForumHistory(
-  board: BoardService,
-  config: Config,
-  rest: REST,
-  channel: string,
-  owner: string,
-  name: string,
-  task: string,
-  patchSha256: string
-) {
-  const path = 'archive/illustration',
-    forum = config.boardForumId!;
+export async function verifyForumHistory({ board, config, rest, channel, owner, name, task, patchSha256 }: {
+  board: BoardService;
+  config: Config;
+  rest: REST;
+  channel: string;
+  owner: string;
+  name: string;
+  task: string;
+  patchSha256: string;
+}) {
+  const path = 'archive/illustration';
+    const forum = config.boardForumId!;
   const localConfig = join(config.stateDir, 'history-local-config.json');
   await writeFile(
     localConfig,
@@ -57,41 +57,41 @@ export async function verifyForumHistory(
   ]);
   assert.equal(code, 0, err);
   const prepared = JSON.parse(out);
-  const phone = chatDevice((i) => interactSpaces(i, board, config), config.guildId, forum, channel, owner);
+  const phone = chatDevice({ invoke: (i) => interactSpaces(i, board, config), guild: config.guildId, forum, channel, owner });
   const manager = await phone({ command: 'space', strings: { board: name } });
   const form = await phone({ button: manager.control('Create channel') });
-  const home = await phone({ submit: form.modal.custom_id, fields: { path, audience: 'inherited' } });
+  const home = await phone({ submit: form.modal!.custom_id, fields: { path, audience: 'inherited' } });
   const prepare = await phone({ button: home.control('Import history') });
-  const preview = await phone({ submit: prepare.modal.custom_id, fields: { digest: prepared.digest } });
-  const report = JSON.parse(preview.files[0].attachment.toString());
+  const preview = await phone({ submit: prepare.modal!.custom_id, fields: { digest: prepared.digest } });
+  const report = JSON.parse(preview.files[0]!.attachment.toString());
   assert.equal(report.counts.messages, 3);
   const apply = preview.control('Import this history');
   const confirmed = await phone({ button: apply });
   assert(confirmed.content.includes('History imported'));
   const imported = await phone({ button: confirmed.control('Channel') });
   assert.deepEqual(
-    imported.embeds.map((e: any) => e.title.split(' · ').at(-1)),
+    imported.embeds.map((e) => e.title!.split(' · ').at(-1)),
     ['h1', 'h3', 'h2']
   );
   const doc = await phone({ button: imported.control('Channel document') });
-  assert.equal(doc.embeds[0].description, 'Current doc');
+  assert.equal(doc.embeds[0]!.description, 'Current doc');
   const search = await phone({ button: imported.control('Search archive') });
-  const hits = await phone({ submit: search.modal.custom_id, fields: { query: 'nested' } });
+  const hits = await phone({ submit: search.modal!.custom_id, fields: { query: 'nested' } });
   const nested = await phone({ select: hits.control('Open a message'), values: ['0'] });
   const parent = await phone({ button: nested.control('Parent message') });
-  assert.equal(parent.embeds[0].description, 'reply');
+  assert.equal(parent.embeds[0]!.description, 'reply');
   const root = await phone({ button: parent.control('Parent message') });
-  assert(root.embeds[0].description.includes('@all @operator'));
+  assert(root.embeds[0]!.description!.includes('@all @operator'));
   const storage = await phone({ select: root.control('Download a file'), values: ['1'] });
-  const fileSha256 = createHash('sha256').update(storage.files[0].attachment).digest('hex');
+  const fileSha256 = createHash('sha256').update(storage.files[0]!.attachment).digest('hex');
   assert.equal(fileSha256, 'dd25bead90903b9fc27406f642b27f1919e4f22a2b5a4ae0969a59f59d84e8ea');
-  const live = await board.spaces!.post(
-    { member: owner },
+  const live = await board.spaces!.post({
+    reader: { member: owner },
     name,
     path,
-    'Live entry after reviewed import',
-    'after-import'
-  );
+    text: 'Live entry after reviewed import',
+    request: 'after-import'
+  });
   const archivedBounds=[new Date(0).toISOString(),new Date(400000).toISOString()];
   const stats=async(target:string,bounds:string[]=[])=>JSON.parse(await boardCli(config.stateDir,['analytics',owner,'space',name,target,...bounds]));
   const archived=await stats(path,archivedBounds);
@@ -115,18 +115,18 @@ export async function verifyForumHistory(
   const exportPreview = await phone({ button: imported.control('Export history') });
   assert(exportPreview.content.includes('4 messages'));
   const exported = await phone({ button: exportPreview.control('Download ZIP') });
-  assert.equal(exported.files[0].name, 'channel-history.zip');
-  const exportBytes = exported.files[0].attachment;
+  assert.equal(exported.files[0]!.name, 'channel-history.zip');
+  const exportBytes = exported.files[0]!.attachment;
   const exportSha256 = createHash('sha256').update(exportBytes).digest('hex');
   await writeFile(join(config.stateDir, 'channel-history.zip'), exportBytes, { flag: 'wx', mode: 0o600 });
   const replay = await phone({ button: apply });
   assert(replay.content.includes('Previously imported'));
-  assert.equal(JSON.parse(replay.files[0].attachment.toString()).applied, false);
+  assert.equal(JSON.parse(replay.files[0]!.attachment.toString()).applied, false);
   const checkedForumMessages = await verifyPrivateForumBodies(rest, channel, [
-    root.embeds[0].description,
+    root.embeds[0]!.description!,
     'Current doc'
   ]);
-  assert(!JSON.stringify(board.tasks.events(0, task)).includes(root.embeds[0].description));
+  assert(!JSON.stringify(board.tasks.events(0, task)).includes(root.embeds[0]!.description!));
   return {
     task,
     channel,

@@ -10,24 +10,24 @@ import type { Config } from '../src/config.js';
 import type { Store } from '../src/store.js';
 import { chatDevice, verifyPrivateForumBodies } from './swarm-chat-fixture.js';
 
-export async function verifyForumChannelMembers(
-  board: BoardService,
-  store: Store,
-  config: Config,
-  rest: REST,
-  post: string,
-  owner: string,
-  name: string,
-  task: string,
-  agent: string,
-  patch: Uint8Array
-) {
-  const viewer = { member: owner },
-    spaces = board.spaces!,
-    lane = 'members/review-' + task.slice(0, 8),
-    target = 'agent:' + agent,
-    creator = 'discord:' + owner;
-  const phone = chatDevice((i) => interactSpaces(i, board, config), config.guildId, config.boardForumId!, post, owner);
+export async function verifyForumChannelMembers({ board, store, config, rest, post, owner, name, task, agent, patch }: {
+  board: BoardService;
+  store: Store;
+  config: Config;
+  rest: REST;
+  post: string;
+  owner: string;
+  name: string;
+  task: string;
+  agent: string;
+  patch: Uint8Array;
+}) {
+  const viewer = { member: owner };
+    const spaces = board.spaces!;
+    const lane = 'members/review-' + task.slice(0, 8);
+    const target = 'agent:' + agent;
+    const creator = 'discord:' + owner;
+  const phone = chatDevice({ invoke: (i) => interactSpaces(i, board, config), guild: config.guildId, forum: config.boardForumId!, channel: post, owner });
   const open = async () => {
     const channel = await phone({ command: 'space', strings: { board: name, path: lane } });
     const info = await phone({ button: channel.control('Channel info') });
@@ -35,11 +35,11 @@ export async function verifyForumChannelMembers(
   };
   const key = join(config.stateDir, 'replacement-agent.key');
   const cli = credentialCommands(boardCommands(config.stateDir), key, 'space');
-  await spaces.channel(viewer, name, lane, true, 'member-lane');
-  const grant = await spaces.grant(viewer, name, lane, target, 'writer', 'participate');
+  await spaces.channel({ reader: viewer, name, path: lane, privateChannel: true, request: 'member-lane' });
+  const grant = await spaces.grant({ reader: viewer, name, pattern: lane, target, rights: 'writer', request: 'participate' });
   const conn = await openBoardConnection(config.stateDir, name, lane, key);
-  const headers = { authorization: 'Bearer ' + conn.token },
-    marker = 'Private member evidence ' + task;
+  const headers = { authorization: 'Bearer ' + conn.token };
+    const marker = 'Private member evidence ' + task;
   const sha256 = createHash('sha256').update(patch).digest('hex');
   const send = async (body: unknown) => {
     const response = await fetch(conn.url + '/messages', {
@@ -90,7 +90,7 @@ export async function verifyForumChannelMembers(
     assert.equal((await leave()).version, 4);
     assert.equal((await leave()).version, 4);
     const add = await phone({ button: (await open()).control('Add member') });
-    const confirm = await phone({ submit: add.modal.custom_id, fields: { target } });
+    const confirm = await phone({ submit: add.modal!.custom_id, fields: { target } });
     const invited = await phone({ button: confirm.control('Confirm add') });
     assert(invited.content.includes(agent));
     const roster = await cli('members', name, lane);
@@ -107,7 +107,7 @@ export async function verifyForumChannelMembers(
           .update(new Uint8Array(await downloaded.arrayBuffer()))
           .digest('hex') === sha256
     );
-    await spaces.revoke(viewer, name, grant.id, 'withdraw-member-access');
+    await spaces.revoke({ reader: viewer, name, id: grant.id, request: 'withdraw-member-access' });
     assert(!(await open()).content.includes(agent));
     await assert.rejects(cli('members', name, lane), /unavailable/);
     assert.equal((await fetch(conn.url + '/attachments/' + file, { headers })).status, 404);

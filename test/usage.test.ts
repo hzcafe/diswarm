@@ -8,13 +8,13 @@ const window = (usedPercent: number, windowDurationMins = 10_080): RateLimitWind
 const limits = (usedPercent: number): AccountRateLimits => ({ rateLimits: { limitId: 'codex', primary: window(usedPercent) } });
 
 test('the allowance bar shows remaining quota and derives its label from the actual window', () => {
-  const delivery = usageCard(limits(35), undefined, undefined, now);
+  const delivery = usageCard(limits(35), { now });
   expect(delivery.content).toContain('Weekly allowance · 65% left');
   expect(delivery.content).toContain('\n🟦🟦🟦🟦🟦🟦⬛⬛⬛⬛\n');
   expect(delivery.content).toContain(`Resets <t:${now + 3600}:R>`);
   expect(delivery.content).not.toContain('Session tokens');
   expect(delivery.card?.footer).toBe('Host account · Shared across sessions');
-  expect(usageCard({ rateLimits: { primary: window(10, 300), secondary: window(80) } }, null).content)
+  expect(usageCard({ rateLimits: { primary: window(10, 300), secondary: window(80) } }, { session: null }).content)
     .toContain('5-hour allowance · 90% left');
 });
 
@@ -26,7 +26,7 @@ test('missing metrics stay unavailable, while zero, exhausted, and fractional al
   expect(usageCard(limits(99.99)).content).toContain('<0.1% left');
   expect(usageCard(limits(0.01)).content).toContain('99.9% left');
   for (const invalid of [null, undefined, NaN, Infinity]) {
-    const rendered = usageCard(limits(invalid as any));
+    const rendered = usageCard(limits(invalid as unknown as number));
     expect(rendered.content).toContain('Usage unavailable');
     expect(rendered.content).not.toContain('% left');
     expect(rendered.content).not.toMatch(/[🟦🟨🟥⬛]/u);
@@ -40,7 +40,7 @@ test('backend blocking overrides apparently available quota and past reset times
   expect(blocked.content).toContain('currently blocked');
   expect(blocked.card?.tone).toBe('danger');
   expect(blocked.content).toContain('65% left');
-  const expired = usageCard({ rateLimits: { primary: { ...window(100), resetsAt: now - 10 } } }, undefined, undefined, now);
+  const expired = usageCard({ rateLimits: { primary: { ...window(100), resetsAt: now - 10 } } }, { now });
   expect(expired.content).toContain('0% left');
   expect(expired.content).toContain('Reset time passed');
   expect(expired.card?.tone).toBe('danger');
@@ -78,10 +78,10 @@ test('multiple quota buckets prefer the authoritative map and fit within a compa
 
 test('session tokens are independently timestamped and do not claim to be remaining allowance', () => {
   const snapshot = tokenUsageSnapshot({ total: { totalTokens: 123456, inputTokens: 120000, outputTokens: 3456 } }, now);
-  const rendered = usageCard(limits(35), snapshot);
+  const rendered = usageCard(limits(35), { session: snapshot });
   expect(rendered.content).toContain('Session tokens · 123,456 used');
   expect(rendered.content).toContain(`120,000 in · 3,456 out · Last reported <t:${now}:R>`);
-  expect(usageCard(limits(35), null).content).toContain('after the next usage update');
+  expect(usageCard(limits(35), { session: null }).content).toContain('after the next usage update');
   for (const invalid of [null, {}, { total: {} }, { total: { totalTokens: null, inputTokens: 1, outputTokens: 1 } }]) {
     expect(tokenUsageSnapshot(invalid)).toBeNull();
   }
@@ -92,14 +92,14 @@ test('a Codex session card shows how full the context window is and what the ses
   const total = { totalTokens: 900_000, inputTokens: 880_000, outputTokens: 20_000 };
   const snapshot = tokenUsageSnapshot({ total, last: { totalTokens: 68_000 }, modelContextWindow: 272_000 }, now);
   expect(snapshot?.context).toEqual({ usedPercent: 25, windowTokens: 272_000 });
-  const rendered = usageCard(limits(35), snapshot, undefined, now, { usd: 1.5, estimate: true, note: 'Estimated by Codex, not a bill' });
+  const rendered = usageCard(limits(35), { session: snapshot, now, cost: { usd: 1.5, estimate: true, note: 'Estimated by Codex, not a bill' } });
   expect(rendered.content).toContain('**Context · 25% used**\n-# Context window of 272,000 tokens');
   expect(rendered.content).toContain('**Session cost · $1.50 estimated**\n-# Estimated by Codex, not a bill');
-  expect(usageCard(limits(35), snapshot, undefined, now, { usd: 2, estimate: false }).content).toContain('**Session cost · $2.00**');
+  expect(usageCard(limits(35), { session: snapshot, now, cost: { usd: 2, estimate: false } }).content).toContain('**Session cost · $2.00**');
   // A missing window or latest response leaves the line out. Nothing is shown as zero.
   for (const partial of [{ total }, { total, last: { totalTokens: 5 } }, { total, last: { totalTokens: 5 }, modelContextWindow: 0 }, { total, modelContextWindow: 272_000 }]) {
     expect(tokenUsageSnapshot(partial, now)?.context).toBeUndefined();
-    expect(usageCard(limits(35), tokenUsageSnapshot(partial, now)).content).not.toContain('Context');
+    expect(usageCard(limits(35), { session: tokenUsageSnapshot(partial, now) }).content).not.toContain('Context');
   }
   expect(tokenUsageSnapshot({ total, last: { totalTokens: 300_000 }, modelContextWindow: 272_000 }, now)?.context?.usedPercent).toBe(100);
 });

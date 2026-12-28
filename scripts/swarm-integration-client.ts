@@ -7,10 +7,10 @@ import { board } from '@vercel/board';
 const [lane, task, sha] = process.argv.slice(2);
 assert(lane && task && sha && /^[a-f0-9]{64}$/.test(sha));
 const client = board().as(null);
-const key = 'ticket-desk',
-  destination = key + ':reviews';
-const nonce = randomBytes(24),
-  timestamp = String(Math.floor(Date.now() / 1000));
+const key = 'ticket-desk';
+  const destination = key + ':reviews';
+const nonce = randomBytes(24);
+  const timestamp = String(Math.floor(Date.now() / 1000));
 const eventId = 'review-' + task;
 const text = 'Private provider receipt ' + task + ' ' + sha;
 const payload = JSON.stringify({ eventId, text, author: 'scripted-reviewer', ticket: task });
@@ -24,22 +24,22 @@ const webhook = Bun.serve({
   maxRequestBodySize: 8192,
   async fetch(request) {
     if (request.method !== 'POST' || new URL(request.url).pathname !== '/webhooks/' + key)
-      return new Response(null, { status: 404 });
-    const raw = await request.text(),
-      when = request.headers.get('x-ticket-timestamp') ?? '',
-      signature = request.headers.get('x-ticket-signature') ?? '';
+      {return new Response(null, { status: 404 });}
+    const raw = await request.text();
+      const when = request.headers.get('x-ticket-timestamp') ?? '';
+      const signature = request.headers.get('x-ticket-signature') ?? '';
     if (
       !/^\d{10}$/.test(when) ||
       Math.abs(Date.now() / 1000 - Number(when)) > 300 ||
       !/^[a-f0-9]{64}$/.test(signature) ||
       !timingSafeEqual(sign(when, raw), Buffer.from(signature, 'hex'))
     )
-      return new Response(null, { status: 401 });
+      {return new Response(null, { status: 401 });}
     const ticket = JSON.parse(raw);
     if (
       ![ticket.eventId, ticket.author, ticket.ticket, ticket.text].every((v) => typeof v === 'string' && v.length > 0)
     )
-      return new Response(null, { status: 400 });
+      {return new Response(null, { status: 400 });}
     await client.inboxPush(key, [
       {
         id: ticket.eventId,
@@ -67,15 +67,15 @@ const webhook = Bun.serve({
   }
 });
 const remote = new Map<string, string>();
-let deliveries = 0,
-  lookups = 0;
+let deliveries = 0;
+  let lookups = 0;
 const ticketServer = Bun.serve({
   hostname: '127.0.0.1',
   port: 0,
   async fetch(request) {
     const id = new URL(request.url).pathname;
     if (!id.startsWith('/reviews/') || !/^\/reviews\/[a-f0-9]{64}$/.test(id))
-      return new Response(null, { status: 404 });
+      {return new Response(null, { status: 404 });}
     if (request.method === 'GET') {
       lookups++;
       return remote.has(id) ? new Response(remote.get(id)) : new Response(null, { status: 404 });

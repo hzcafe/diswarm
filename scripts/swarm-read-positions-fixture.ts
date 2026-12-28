@@ -10,32 +10,32 @@ import type { Store } from '../src/store.js';
 import { interactSpaces } from '../src/discord-spaces.js';
 import { chatDevice, verifyPrivateForumBodies } from './swarm-chat-fixture.js';
 
-export async function verifyForumReadPositions(
-  board: BoardService,
-  store: Store,
-  config: Config,
-  rest: REST,
-  post: string,
-  owner: string,
-  name: string,
-  task: string,
-  agent: string,
-  patch: Buffer
-) {
-  const s = board.spaces!,
-    reader = { member: owner },
-    target = 'agent:' + agent,
-    path = 'reads/' + task.slice(0, 8);
-  const marker = 'Private read positions ' + task,
-    key = join(config.stateDir, 'replacement-agent.key');
+export async function verifyForumReadPositions({ board, store, config, rest, post, owner, name, task, agent, patch }: {
+  board: BoardService;
+  store: Store;
+  config: Config;
+  rest: REST;
+  post: string;
+  owner: string;
+  name: string;
+  task: string;
+  agent: string;
+  patch: Buffer;
+}) {
+  const s = board.spaces!;
+    const reader = { member: owner };
+    const target = 'agent:' + agent;
+    const path = 'reads/' + task.slice(0, 8);
+  const marker = 'Private read positions ' + task;
+    const key = join(config.stateDir, 'replacement-agent.key');
   const cli = credentialCommands(boardCommands(config.stateDir), key, 'space');
-  await s.channel(reader, name, path, true, 'read-channel');
-  const grant = await s.grant(reader, name, path, target, 'writer', 'read-writer');
-  const root = (await s.post(reader, name, path, marker, 'read-root')).id;
+  await s.channel({ reader, name, path, privateChannel: true, request: 'read-channel' });
+  const grant = await s.grant({ reader, name, pattern: path, target, rights: 'writer', request: 'read-writer' });
+  const root = (await s.post({ reader, name, path, text: marker, request: 'read-root' })).id;
   const worker = await cli('unread', name, path);
   assert.equal(worker.unread, 1);
   const c = await openBoardConnection(config.stateDir, name, path, key);
-  let file: string, attachmentMessage: string, latest: string;
+  let file: string; let attachmentMessage: string; let latest: string;
   try {
     const auth = { authorization: 'Bearer ' + c.token };
     const send = async (body: object) => {
@@ -56,13 +56,13 @@ export async function verifyForumReadPositions(
     file = (await upload.json()).attachment.id;
     attachmentMessage = await send({ re: root, text: marker + ' reviewed candidate', attachments: [file] });
     await send({ channel: path, text: marker + ' ready' });
-    const phone = chatDevice(
-      (i) => interactSpaces(i, board, config),
-      config.guildId,
-      config.boardForumId!,
-      post,
-      owner
-    );
+    const phone = chatDevice({
+      invoke: (i) => interactSpaces(i, board, config),
+      guild: config.guildId,
+      forum: config.boardForumId!,
+      channel: post,
+      owner,
+    });
     const page = await phone({ command: 'space', strings: { board: name, path } });
     const info = await phone({ button: page.control('Channel info') });
     const inbox = await phone({ button: info.control('Unread') });
@@ -81,10 +81,10 @@ export async function verifyForumReadPositions(
   assert.equal((await cli('mark-read', name, worker.receipt)).channels, 1);
   assert.equal((await cli('unread', name, path)).unread, 0);
   await assert.rejects(s.markRead(reader, name, worker.receipt), /unavailable/);
-  const pending = await s.unread(reader, name, path);
+  const pending = await s.unread({ reader, name, path });
   assert.deepEqual([pending.unread, pending.forMe, pending.threads], [1, 1, 1]);
-  assert((await s.download(reader, name, path, attachmentMessage, file, post)).bytes.equals(patch));
-  await s.revoke(reader, name, grant.id, 'read-revoke');
+  assert((await s.download({ reader, name, path, messageId: attachmentMessage, fileId: file, post })).bytes.equals(patch));
+  await s.revoke({ reader, name, id: grant.id, request: 'read-revoke' });
   await assert.rejects(cli('unread', name, path), /unavailable/);
   await assert.rejects(cli('mark-read', name, worker.receipt), /unavailable/);
   assert(!JSON.stringify(board.tasks.events(0, task)).includes(marker));

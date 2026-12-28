@@ -8,6 +8,7 @@ import type { BoardService } from './board-service.js';
 
 export function threadIn(channel: Channel | null | undefined, parent: string | undefined) {
   if (parent && channel?.isThread() && channel.parentId === parent) return channel;
+  return undefined;
 }
 
 export function inBoardForum(input: Pick<BaseInteraction, 'channelId' | 'channel'>, forum?: string) {
@@ -20,13 +21,14 @@ export function forumPanelLocation(input: Pick<BaseInteraction, 'channelId' | 'c
     const member = input.user.id;
     return { channel, forum, member, actor: 'discord:' + member };
   }
+  return undefined;
 }
 
-type Suggestions = { name: string; value: string }[];
+type Suggestions = Array<{ name: string; value: string }>;
 export async function autocompleteWithin(input: AutocompleteInteraction, milliseconds: number,
   find: (signal: AbortSignal) => Promise<Suggestions>) {
   if (milliseconds <= 0) return input.respond([]);
-  const stop = new AbortController(), expired = Promise.withResolvers<[]>();
+  const stop = new AbortController(); const expired = Promise.withResolvers<[]>();
   const timer = setTimeout(() => { expired.resolve([]); stop.abort(); }, milliseconds);
   let choices: Suggestions;
   try {
@@ -71,18 +73,23 @@ export async function panelError(
 
 export type PanelInput = ChatInputCommandInteraction | ButtonInteraction | ModalSubmitInteraction | StringSelectMenuInteraction;
 
+// Interactions built without a gateway payload can lack the modal type checks.
+function freshModal(input: { isModalSubmit?: () => boolean; isFromMessage?: () => boolean }) {
+  return Boolean(input.isModalSubmit?.() && !input.isFromMessage?.());
+}
+
 export async function deferPanel(input: PanelInput, newReply = false) {
-  if (newReply || input.isChatInputCommand() || (input.isModalSubmit?.() && !input.isFromMessage?.()))
-    await input.deferReply({ flags: MessageFlags.Ephemeral });
+  if (newReply || input.isChatInputCommand() || freshModal(input))
+    {await input.deferReply({ flags: MessageFlags.Ephemeral });}
   else await input.deferUpdate();
 }
 
 type ForumInput = Exclude<PanelInput, ModalSubmitInteraction>;
 export type BoardButtonHandler = (input: ChatInputCommandInteraction | ButtonInteraction, board: BoardService | undefined) => Promise<void>;
 type Control = ReturnType<BoardService['browser']['load']>;
-type PanelSource<C> =
+type PanelSource<C> = { channel: string; request: string } & (
   | { kind: 'command'; options: ChatInputCommandInteraction['options'] }
-  | { kind: 'control'; control: C; token: string; input: ButtonInteraction | StringSelectMenuInteraction };
+  | { kind: 'control'; control: C; token: string; input: ButtonInteraction | StringSelectMenuInteraction });
 
 export function savedForumPanel<K extends Control['kind'], S>(
   spec: {
@@ -100,15 +107,15 @@ export function savedForumPanel<K extends Control['kind'], S>(
       const service = board && spec.service(board);
       const location = service && forumPanelLocation(input, board.tasks.forum);
       if (!board || !service || !input.guildId || !location)
-        throw Error('Open ' + spec.location + ' in the Board forum or one of its posts.');
+        {throw new Error('Open ' + spec.location + ' in the Board forum or one of its posts.');}
       const { actor, member, channel } = location;
       const save = (control: Extract<Control, { kind: K }>) => spec.prefix + board.browser.save(actor, channel, control);
       let source: PanelSource<Extract<Control, { kind: K }>>;
-      if (input.isChatInputCommand()) source = { kind: 'command', options: input.options };
+      if (input.isChatInputCommand()) source = { kind: 'command', options: input.options, channel, request: input.id };
       else {
         const token = input.customId.slice(spec.prefix.length);
         const control = board.browser.load(actor, channel, token, spec.stale, ...spec.kinds);
-        source = { kind: 'control', control, token, input };
+        source = { kind: 'control', control, token, input, channel, request:input.id };
       }
       await input.editReply({ ...defaults, ...await render(service, member, source, save) });
     } catch (error) {
@@ -129,7 +136,7 @@ export const menuPanel = accepts((input): input is Exclude<PanelInput, ModalSubm
 export const formPanel = accepts((input): input is Exclude<PanelInput, StringSelectMenuInteraction> =>
   input.isChatInputCommand() || input.isButton() || input.isModalSubmit());
 export const componentForm = accepts(input => input.isButton() || input.isModalSubmit());
-type PanelKey = BoardSlashRoute | `${'board' | 'task' | 'factory' | 'run'}/*` | `dx:${string}`;
-export function panelRoutes(entries: [keys: PanelKey[], handle: Handler][]) {
+type PanelKey = BoardSlashRoute | `${'board' | 'task' | 'run'}/*` | `dx:${string}`;
+export function panelRoutes(entries: Array<[keys: PanelKey[], handle: Handler]>) {
   return new Map<string, Handler>(entries.flatMap(([keys, handle]) => keys.map(key => [key, handle] as const)));
 }

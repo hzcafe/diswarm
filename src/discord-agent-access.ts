@@ -5,11 +5,20 @@ import { compact } from './render.js';
 import {
   ButtonStyle,
   escapeMarkdown,
+  type ActionRowBuilder,
+  type ButtonBuilder,
   type AutocompleteInteraction,
   type ChatInputCommandInteraction
 } from 'discord.js';
 import type { BoardService } from './board-service.js';
-import type { AgentAccessAction } from './board-agent-access.js';
+import { agentAccessActions, type AccessList, type AgentAccessAction, type AgentAccessPanel } from './board-agent-access.js';
+
+type Access = BoardService['agentAccess'];
+type AccessView = Awaited<ReturnType<Access['inspect']>>;
+type Save = (control: AgentAccessPanel | AccessList) => string;
+interface Settings { agent: string; action: AgentAccessAction | null; reason: string }
+interface Outcome { view: AccessView; detail: string; confirmation?: ActionRowBuilder<ButtonBuilder> | undefined }
+const dangerous: readonly AgentAccessAction[] = ['disable', 'suspend', 'revoke-key', 'make-reader', 'restore-worker'];
 
 const effect: Record<AgentAccessAction, string> = {
   'make-reader':
@@ -54,21 +63,62 @@ export async function autocompleteAgentAccess(
     !input.channelId ||
     !inBoardForum(input, forum)
   )
-    return input.respond([]);
+    {return input.respond([]);}
   try {
-    const rows = await board.agentAccess.candidates(input.user.id, String(input.options.getFocused()));
+    const rows = await board.agentAccess.candidates(input.user.id, input.options.getFocused());
     return input.respond(rows.map((r) => ({ name: (r.name + ' · ' + r.agent).slice(0, 100), value: r.agent })));
   } catch {
     return input.respond([]);
   }
 }
 
+function accessAction(value: string | null) {
+  if (value === null) return null;
+  const action = agentAccessActions.find(known => known === value);
+  if (!action) throw new Error('Choose an agent access action from the list.');
+  return action;
+}
+
 function accessRequest(options: ChatInputCommandInteraction['options']) {
-  const agent = options.getString('agent'), list = options.getString('list');
-  const action = options.getString('action') as AgentAccessAction | null, reason = options.getString('reason') ?? '';
+  const agent = options.getString('agent'); const list = options.getString('list');
+  const action = accessAction(options.getString('action')); const reason = options.getString('reason') ?? '';
   if (agent && !list) return { kind: 'settings', agent, action, reason } as const;
-  if (agent || action || reason) throw Error('Choose an agent to change access, or open a list on its own.');
+  if (agent || action || reason) throw new Error('Choose an agent to change access, or open a list on its own.');
   return { kind: 'agentAccessList', scope: list === 'suspended' ? 'suspended' : 'mine', after: 0 } as const;
+}
+
+async function accessList(access: Access, member: string, { scope, after }: AccessList, save: Save) {
+  const data = await access.list(member, scope, after);
+  const rows = data.items.map(
+    (v) => compact(escapeMarkdown(v.name), 60) + ' · ' + status(v) + ' · `' + v.agent + '`'
+  );
+  return {
+    content: [
+      scope === 'suspended' ? 'Suspended agents' : 'Your agents',
+      ...rows,
+      ...(rows.length ? [] : ['No enrollments on this page.'])
+    ].join('\n'),
+    components: data.next === null ? [] : [actionRow(discordButton(save({ kind: 'agentAccessList', scope, after: data.next }), 'Next page'))]
+  };
+}
+
+async function settings(access: Access, member: string, { agent, action, reason }: Settings, save: Save): Promise<Outcome> {
+  if (!action) {
+    if (reason) throw new Error('Choose Suspend agent to supply a reason.');
+    const view = await access.inspect(member, agent);
+    return { view, detail: 'Available actions · ' + view.actions.map((a) => labels[a]).join(', ') };
+  }
+  const result = await access.preview(member, agent, action, reason);
+  const button = discordButton(save(result.panel), labels[action], dangerous.includes(action) ? ButtonStyle.Danger : ButtonStyle.Primary);
+  return {
+    view: result.view,
+    confirmation: actionRow(button),
+    detail: effect[action] + (reason ? '\nReason · ' + escapeMarkdown(reason) : '')
+  };
+}
+
+async function confirmed(access: Access, member: string, { token, ...panel }: AgentAccessPanel & { token: string }): Promise<Outcome> {
+  return { view: await access.confirm(member, panel, token), detail: 'Recorded action · ' + labels[panel.action] };
 }
 
 export const interactAgentAccess: BoardButtonHandler = savedForumPanel({
@@ -76,46 +126,10 @@ export const interactAgentAccess: BoardButtonHandler = savedForumPanel({
   location: 'agent access', stale: 'Open agent access again.', fallback: 'Agent access is unavailable.'
 }, async (access, member, source, save) => {
   const request = source.kind === 'command' ? accessRequest(source.options) : { ...source.control, token: source.token };
-  if (request.kind === 'agentAccessList') {
-    const { scope, after } = request;
-    const data = await access.list(member, scope, after);
-    const rows = data.items.map(
-      (v) => compact(escapeMarkdown(v.name), 60) + ' · ' + status(v) + ' · `' + v.agent + '`'
-    );
-    return {
-      content: [
-        scope === 'suspended' ? 'Suspended agents' : 'Your agents',
-        ...rows,
-        ...(rows.length ? [] : ['No enrollments on this page.'])
-      ].join('\n'),
-      components: data.next === null ? [] : [actionRow(discordButton(save({ kind: 'agentAccessList', scope, after: data.next }), 'Next page'))]
-    };
-  }
-  let view, confirmation, detail: string;
-  if (request.kind === 'settings') {
-    const { agent, action, reason } = request;
-    if (action) {
-      const result = await access.preview(member, agent, action, reason);
-      view = result.view;
-      const button = discordButton(
-        save(result.panel),
-        labels[action],
-        ['disable', 'suspend', 'revoke-key', 'make-reader', 'restore-worker'].includes(action)
-        ? ButtonStyle.Danger
-        : ButtonStyle.Primary
-      );
-      confirmation = actionRow(button);
-      detail = effect[action] + (reason ? '\nReason · ' + escapeMarkdown(reason) : '');
-    } else {
-      if (reason) throw Error('Choose Suspend agent to supply a reason.');
-      view = await access.inspect(member, agent);
-      detail = 'Available actions · ' + view.actions.map((a) => labels[a]).join(', ');
-    }
-  } else {
-    const { token, ...panel } = request;
-    view = await access.confirm(member, panel, token);
-    detail = 'Recorded action · ' + labels[panel.action];
-  }
+  if (request.kind === 'agentAccessList') return accessList(access, member, request, save);
+  const { view, detail, confirmation } = request.kind === 'settings'
+    ? await settings(access, member, request, save)
+    : await confirmed(access, member, request);
   const lines = [
     escapeMarkdown(view.name) + ' · ' + status(view),
     'Agent `' + view.agent + '` · Owner <@' + view.owner + '>',
@@ -124,3 +138,4 @@ export const interactAgentAccess: BoardButtonHandler = savedForumPanel({
   ];
   return { content: lines.filter(Boolean).join('\n'), components: confirmation ? [confirmation] : [] };
 });
+

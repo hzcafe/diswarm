@@ -11,7 +11,7 @@ function utcTimestamp(value: string) {
 export function analyticsCommandWindow(args: string[], defaultDays: number) {
   const [command, member, start, end] = args;
   if (!member || (args.length !== 2 && args.length !== 4))
-    throw Error('Use board ' + command + ' OPERATOR_ID [FROM_UTC TO_UTC].');
+    {throw new Error('Use board ' + command + ' OPERATOR_ID [FROM_UTC TO_UTC].');}
   const now = Date.now();
   return {
     member,
@@ -29,5 +29,5 @@ export function checkAnalyticsWindow(from: number, to: number) {
     to > 253402300800000 ||
     to - from > 365 * day
   )
-    throw Error('Choose a UTC window up to 365 days with the start before the end.');
+    {throw new Error('Choose a UTC window up to 365 days with the start before the end.');}
 }

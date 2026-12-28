@@ -5,24 +5,26 @@ import { join } from 'node:path';
 import { alice, bob, config, fixture, forum } from './board-navigation-fixture.js';
 import { profilePhone, rosterProfile } from '../scripts/swarm-profile-fixture.js';
 
+const noop = () => {};
+
 test('task profiles use readable discussions, count original authors and preserve the latest declared runtime on a retry', async () => {
-  const manager = '333333333333333333',
-    opts = { allowedUserIds: [alice, bob, manager], boardOperatorUserIds: [manager] };
-  let withdrawOnLookup = () => {};
+  const manager = '333333333333333333';
+    const opts = { allowedUserIds: [alice, bob, manager], boardOperatorUserIds: [manager] };
+  let withdrawOnLookup = noop;
   const f = fixture(async (kind, id) => {
     if (kind === 'actor' && id === alice) withdrawOnLookup();
     return [];
   }, opts);
-  const phone = (member: string) => profilePhone(() => f.board, config, forum, member);
-  const key = join(f.dir, 'worker.key'),
-    otherKey = join(f.dir, 'other.key');
+  const phone = (member: string) => profilePhone({ board: () => f.board, config, channel: forum, member });
+  const key = join(f.dir, 'worker.key');
+    const otherKey = join(f.dir, 'other.key');
   let showSecret = false;
   f.access(async (member, ch) => member === alice || ch !== '82' || showSecret);
   try {
-    const first = f.root('Open', '81'),
-      hidden = f.root('Hidden', '82');
-    const a = await f.run('pair', alice, 'Orion', '--credential-file', key),
-      actor = 'agent:' + a.agent;
+    const first = f.root('Open', '81');
+      const hidden = f.root('Hidden', '82');
+    const a = await f.run('pair', alice, 'Orion', '--credential-file', key);
+      const actor = 'agent:' + a.agent;
     const b = await f.run('pair', alice, 'Hidden-sibling', '--credential-file', otherKey);
     const worker = credentialCommands(f.run, key);
     await worker('runtime', 'set', '{"model":"declared","tools":["bun","bun"]}', '--request-id', 'register');
@@ -30,22 +32,22 @@ test('task profiles use readable discussions, count original authors and preserv
     f.post(first.id, { text: 'visible' }, actor);
     f.post(hidden.id, { text: 'hidden' }, actor);
     f.post(hidden.id, { text: 'hidden sibling' }, 'agent:' + b.agent);
-    const guest = phone(bob),
-      owner = phone(alice);
+    const guest = phone(bob);
+      const owner = phone(alice);
     const show = (m: ReturnType<typeof phone>, id: string) =>
       m({ command: 'directory', strings: { profile: id } });
     const get = async (m: ReturnType<typeof phone>, id: string) => {
-      const card = await show(m, id),
-        download = await m({ button: card.control('Download details') });
-      return JSON.parse(download.files[0].attachment.toString());
+      const card = await show(m, id);
+        const download = await m({ button: card.control('Download details') });
+      return JSON.parse(download.files[0]!.attachment.toString());
     };
     const partial = await get(guest, actor);
     expect(partial.activity.channels).toEqual([{ channel: '81', count: 1 }]);
     expect(partial.runtime.fields).toEqual({ model: 'declared', tools: ['bun'] });
-    expect(partial.activity.daily.reduce((n: number, d: any) => n + d.count, 0)).toBe(1);
+    expect(partial.activity.daily.reduce((n: number, d: { count: number }) => n + d.count, 0)).toBe(1);
     expect(partial.activity.first).toBe(partial.activity.last);
     expect((await show(guest, 'agent:' + b.agent)).content).toContain('unavailable');
-    expect((await get(guest, 'discord:' + alice)).agents.map((a: any) => a.agent)).toEqual([a.agent]);
+    expect((await get(guest, 'discord:' + alice)).agents.map((entry: { agent: string }) => entry.agent)).toEqual([a.agent]);
     const original = { channel: '81', message: '123', author: alice };
     f.post(first.id, { text: 'original', source: original }, actor);
     f.post(first.id, { text: 'edited', source: { ...original, editedAt: Date.now() } }, actor);
@@ -57,10 +59,10 @@ test('task profiles use readable discussions, count original authors and preserv
     const old = await show(owner, actor);
     const modal = await owner({ button: old.control('Edit runtime') });
     await worker('runtime', 'set', '{"host":"explicit fixture host"}');
-    expect((await owner({ submit: modal.modal.custom_id, body: 'null' })).content).toContain('changed');
+    expect((await owner({ submit: modal.modal!.custom_id, body: 'null' })).content).toContain('changed');
     const fresh = await show(owner, actor);
     const clear = await owner({ button: fresh.control('Edit runtime') });
-    await owner({ submit: clear.modal.custom_id, body: 'null' });
+    await owner({ submit: clear.modal!.custom_id, body: 'null' });
     await worker('runtime', 'set', '{"tools":["bun"],"model":"declared"}', '--request-id', 'register');
     expect((await get(guest, actor)).runtime).toBe(null);
     await expect(worker('runtime', 'set', '{"version":"different"}', '--request-id', 'register')).rejects.toThrow(
@@ -112,18 +114,18 @@ test('runtime and picture edits replay independently and roll back with their re
 
 test('a named Board profile keeps private channels out of counts and a withdrawn roster clears old attachments', async () => {
   const f = fixture(undefined, { boardSpaces: true, allowedUserIds: [alice, bob], boardOperatorUserIds: [alice] });
-  const founder = { member: alice },
-    guest = profilePhone(() => f.board, config, '81', bob);
+  const founder = { member: alice };
+    const guest = profilePhone({ board: () => f.board, config, channel: '81', member: bob });
   const key = join(f.dir, 'worker.key');
   try {
     const { agent } = await f.run('pair', alice, 'Worker', '--credential-file', key);
-    const target = 'agent:' + agent,
-      spaces = f.board.spaces!,
-      name = 'lab';
+    const target = 'agent:' + agent;
+      const spaces = f.board.spaces!;
+      const name = 'lab';
     await spaces.create(founder, name);
     for (const path of ['show', 'hide']) {
-      await spaces.channel(founder, name, path, true, path);
-      await spaces.grant(founder, name, path, target, 'writer', 'agent-' + path);
+      await spaces.channel({ reader: founder, name, path, privateChannel: true, request: path });
+      await spaces.grant({ reader: founder, name, pattern: path, target, rights: 'writer', request: 'agent-' + path });
       await f.run('space', 'post', name, path, 'one', '--credential-file', key);
     }
     const connection = await openBoardConnection(f.dir, name, 'hide', key);
@@ -144,19 +146,40 @@ test('a named Board profile keeps private channels out of counts and a withdrawn
     const actual = await f.run('space', 'profile', name, 'me', '--credential-file', key);
     expect(actual.activity.count).toBe(3);
     expect(actual.activity.via).toEqual([{ profile: 'reviewer', count: 1 }]);
-    const g = await spaces.grant(founder, name, 'show', 'discord:' + bob, 'reader', 'person');
+    const g = await spaces.grant({ reader: founder, name, pattern: 'show', target: 'discord:' + bob, rights: 'reader', request: 'person' });
     const profile = await rosterProfile(guest, name, 'show', target);
     const data = await guest({ button: profile.control('Download details') });
-    const partial = JSON.parse(data.files[0].attachment.toString());
+    const partial = JSON.parse(data.files[0]!.attachment.toString());
     expect(partial.activity.channels).toEqual([{ channel: 'show', count: 1 }]);
     expect(partial.owner).toBeUndefined();
     expect(partial.activity.via).toEqual([]);
-    expect(profile.controls.some((c: any) => c.label === 'Edit runtime')).toBe(false);
-    await spaces.revoke(founder, name, g.id, 'revoke');
+    expect(profile.controls.some((c: { label?: string }) => c.label === 'Edit runtime')).toBe(false);
+    await spaces.revoke({ reader: founder, name, id: g.id, request: 'revoke' });
     const lost = await guest({ button: profile.control('Download details') });
     expect(lost.content).toContain('unavailable');
     expect(lost.files).toHaveLength(0);
     expect(lost.embeds).toHaveLength(0);
+  } finally {
+    await f.close();
+  }
+});
+
+test('a directory profile returns to its original page across a restart', async () => {
+  const f = fixture();
+  try {
+    const task = f.root('Reports', '81');
+    for (let i = 0; i < 6; i++) {
+      const { agent } = await f.run('pair', alice, 'Reviewer', '--credential-file', join(f.dir, i + '.key'));
+      f.post(task.id, { text: 'Reviewed' }, 'agent:' + agent);
+    }
+    const phone = profilePhone({ board: () => f.board, config, channel: forum, member: alice });
+    const first = await phone({ command: 'directory', strings: { query: 'Reviewer' } });
+    const next = first.control('Next page');
+    await f.restart();
+    const second = await phone({ button: next });
+    const profile = await phone({ button: second.control('Reviewer') });
+    expect(profile.control('Back')).toBe(next);
+    expect((await phone({ button: profile.control('Back') })).content).toBe(second.content);
   } finally {
     await f.close();
   }

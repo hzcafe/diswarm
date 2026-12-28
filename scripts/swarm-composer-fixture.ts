@@ -9,12 +9,12 @@ import type { Config } from '../src/config.js';
 import { profilePhone } from './swarm-profile-fixture.js';
 import { verifyPrivateForumBodies } from './swarm-chat-fixture.js';
 
-export async function verifyForumComposer(
-  board: BoardService,
-  config: Config,
-  rest: REST,
-  owner: string,
-  guest: string,
+export async function verifyForumComposer({ board, config, rest, owner, guest, proof }: {
+  board: BoardService;
+  config: Config;
+  rest: REST;
+  owner: string;
+  guest: string;
   proof: {
     task: string;
     channel: string;
@@ -23,34 +23,34 @@ export async function verifyForumComposer(
     agent: string;
     reviewedPatchSha256: string;
     protocol?: { reply: string; file: string };
-  }
-) {
+  };
+}) {
   assert(proof.protocol);
-  const spaces = board.spaces!,
-    founder = { member: owner },
-    actor = 'agent:' + proof.agent,
-    human = 'discord:' + owner;
+  const spaces = board.spaces!;
+    const founder = { member: owner };
+    const actor = 'agent:' + proof.agent;
+    const human = 'discord:' + owner;
   const key = join(config.stateDir, 'replacement-agent.key');
   const cli = credentialCommands(boardCommands(config.stateDir), key, 'space');
-  const user = profilePhone(() => board, config, proof.channel, owner),
-    viewer = profilePhone(() => board, config, proof.channel, guest);
+  const user = profilePhone({ board: () => board, config, channel: proof.channel, member: owner });
+    const viewer = profilePhone({ board: () => board, config, channel: proof.channel, member: guest });
   const lane = () => user({ command: 'space', strings: { board: proof.board, path: proof.path } });
-  const grant = await spaces.grant(founder, proof.board, proof.path, actor, 'writer', 'composer-worker');
-  const guestGrant = await spaces.grant(
-    founder,
-    proof.board,
-    proof.path,
-    'discord:' + guest,
-    'writer',
-    'composer-guest'
-  );
-  const alias = 'pilot-editor',
-    url = 'https://cdn.discordapp.com/embed/avatars/0.png',
-    second = 'https://cdn.discordapp.com/embed/avatars/1.png';
+  const grant = await spaces.grant({ reader: founder, name: proof.board, pattern: proof.path, target: actor, rights: 'writer', request: 'composer-worker' });
+  const guestGrant = await spaces.grant({
+    reader: founder,
+    name: proof.board,
+    pattern: proof.path,
+    target: 'discord:' + guest,
+    rights: 'writer',
+    request: 'composer-guest'
+  });
+  const alias = 'pilot-editor';
+    const url = 'https://cdn.discordapp.com/embed/avatars/0.png';
+    const second = 'https://cdn.discordapp.com/embed/avatars/1.png';
   const body = 'Composer proof ' + proof.task;
   const form = await user({ button: (await lane()).control('Write') });
   const first = await user({
-    submit: form.modal.custom_id,
+    submit: form.modal!.custom_id,
     fields: { body, name: alias, avatar: url },
     selectedFields: { as: ['custom'] },
     id: 'pilot-composer-human'
@@ -62,10 +62,10 @@ export async function verifyForumComposer(
     )
   );
   const picker = await user({ button: first.control('Write') });
-  const opts = picker.modal.components.find((x: any) => x.component?.custom_id === 'as').component.options;
-  assert(opts.some((o: any) => o.value === 'profile:' + alias));
+  const opts = picker.modal!.components.find((x: { component?: { custom_id: string } }) => x.component?.custom_id === 'as')!.component!.options;
+  assert(opts!.some((o: { value: string }) => o.value === 'profile:' + alias));
   const selection = await user({
-    submit: picker.modal.custom_id,
+    submit: picker.modal!.custom_id,
     fields: { body: body + ' again' },
     selectedFields: { as: ['profile:' + alias] },
     id: 'pilot-composer-again'
@@ -120,13 +120,13 @@ export async function verifyForumComposer(
     )
   });
   assert(
-    !privateForm.modal.components.some((c: any) =>
-      c.component?.options?.some((o: any) => o.value === 'profile:' + alias)
+    !privateForm.modal!.components.some((c: { component?: { options?: Array<{ value: string }> } }) =>
+      c.component?.options?.some((o) => o.value === 'profile:' + alias)
     )
   );
-  await spaces.revoke(founder, proof.board, guestGrant.id, 'composer-withdraw-member');
+  await spaces.revoke({ reader: founder, name: proof.board, id: guestGrant.id, request: 'composer-withdraw-member' });
   const denied = await viewer({
-    submit: privateForm.modal.custom_id,
+    submit: privateForm.modal!.custom_id,
     fields: { body: 'Withdrawn ' + body, name: alias },
     selectedFields: { as: ['custom'] }
   });
@@ -135,10 +135,10 @@ export async function verifyForumComposer(
   assert.equal(protectedMessage.participant.actor, actor);
   const file = join(config.stateDir, 'composer-reviewed.patch');
   await cli('file', proof.board, proof.path, proof.protocol.reply, proof.protocol.file, '--output', file);
-  const bytes = await readFile(file),
-    digest = createHash('sha256').update(bytes).digest('hex');
+  const bytes = await readFile(file);
+    const digest = createHash('sha256').update(bytes).digest('hex');
   assert.equal(digest, proof.reviewedPatchSha256);
-  await spaces.revoke(founder, proof.board, grant.id, 'composer-withdraw-worker');
+  await spaces.revoke({ reader: founder, name: proof.board, id: grant.id, request: 'composer-withdraw-worker' });
   await assert.rejects(cli('profiles', proof.board, proof.path), /unavailable/i);
   const checked = await verifyPrivateForumBodies(rest, proof.channel, [body]);
   return {

@@ -6,21 +6,28 @@ import { fileURLToPath } from 'node:url';
 export const artifactExtensions = new Set(['.md', '.markdown', '.txt', '.rst', '.pdf', '.csv', '.html', '.svg',
   '.docx', '.xlsx', '.pptx', '.odt', '.ods', '.odp', '.png', '.jpg', '.jpeg', '.gif', '.webp', '.avif', '.mp4', '.webm', '.mov']);
 
+const lineSuffix = /(?::\d+(?::\d+)?|#L\d+(?:-L?\d+)?)$/;
+const beforeFragment = (path: string) => path.split('#', 1)[0] ?? '';
+
+function decodedPath(path: string, url: boolean): string | undefined {
+  if (path.startsWith('file:')) return fileURLToPath(path);
+  if (path.startsWith('sandbox:/')) {
+    const rest = path.slice('sandbox:'.length);
+    return url ? decodeURIComponent(beforeFragment(rest)) : rest;
+  }
+  if (/^[a-z][a-z\d+.-]*:/i.test(path) || path.startsWith('//')) return undefined;
+  return url ? decodeURIComponent(beforeFragment(path)) : path;
+}
+
 export function localReference(value: string, url: boolean): string | undefined {
-  let path = value.trim();
-  path = path.replace(/(?::\d+(?::\d+)?|#L\d+(?:-L?\d+)?)$/, '');
-  try {
-    if (path.startsWith('file:')) path = fileURLToPath(path);
-    else if (path.startsWith('sandbox:/')) path = url ? decodeURIComponent(path.slice('sandbox:'.length).split('#')[0]!) : path.slice('sandbox:'.length);
-    else if (/^[a-z][a-z\d+.-]*:/i.test(path) || path.startsWith('//')) return;
-    else if (url) path = decodeURIComponent(path.split('#')[0]!);
-  } catch { return; }
-  path = path.replace(/(?::\d+(?::\d+)?|#L\d+(?:-L?\d+)?)$/, '');
-  if (!path || /[\x00-\x1f\x7f*?<>|]/.test(path) || path.length > 4096) return;
+  let path: string | undefined;
+  try { path = decodedPath(value.trim().replace(lineSuffix, ''), url); } catch { return undefined; }
+  path = path?.replace(lineSuffix, '');
+  if (!path || /[\x00-\x1f\x7f*?<>|]/.test(path) || path.length > 4096) return undefined;
   return path;
 }
 
-/** Parse Markdown structure so examples, HTML, and command/code blocks are never scanned. */
+/** File references in Markdown text. The structure is parsed so that examples, HTML and code blocks are skipped. */
 export function fileReferences(text: string): string[] {
   const root = fromMarkdown(text.slice(0, 256_000));
   const definitions = new Map<string, string>();

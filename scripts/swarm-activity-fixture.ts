@@ -10,26 +10,33 @@ import { interactPresence } from '../src/discord-presence.js';
 import { interactActivity } from '../src/discord-activity.js';
 import type { PilotForum } from './swarm-forum.js';
 
+interface ActivityReply {
+  content: string;
+  components: Array<{ toJSON(): { components: Array<{ label?: string; custom_id: string }> } }>;
+}
+interface ActivityItem { entry: number; reason: string; seen: boolean; message: string }
+
 export const analyticsReply='Acknowledged the published evidence for the scripted analytics check.';
 export const activityFixtureText = 'Activity pilot check for the assigned reviewer';
-export async function verifyForumActivity(
-  board: BoardService,
-  dir: string,
-  discord: PilotForum,
-  post: ThreadChannel,
-  owner: string,
-  task: string,
-  agent: string,
-  evidence: number,
-  evidenceMessage: string,
-  delivery: Promise<string>,
-  historyConfig?: Config,
-  answerDelivery?: Promise<string>
-) {
+export async function verifyForumActivity({ board, dir, discord, post, owner, task, agent, evidence, evidenceMessage, delivery, historyConfig, answerDelivery }: {
+  board: BoardService;
+  dir: string;
+  discord: PilotForum;
+  post: ThreadChannel;
+  owner: string;
+  task: string;
+  agent: string;
+  evidence: number;
+  evidenceMessage: string;
+  delivery: Promise<string>;
+  historyConfig?: Config;
+  answerDelivery?: Promise<string>;
+}) {
   const worker = (...args: string[]) =>
     boardCli(dir, [...args, '--credential-file', join(dir, 'replacement-agent.key')]).then(JSON.parse);
   const mobile = async (token?: string) => {
-    let reply: any, flags: number | undefined;
+    let reply: ActivityReply | undefined;
+    let flags: number | undefined;
     await interactActivity(
       {
         user: { id: owner },
@@ -44,29 +51,30 @@ export async function verifyForumActivity(
           flags = value.flags;
         },
         deferUpdate: async () => {},
-        editReply: async (value: any) => {
+        editReply: async (value: ActivityReply) => {
           reply = value;
         },
-        reply: async (value: any) => {
+        reply: async (value: { content: string }) => {
           throw new Error(value.content);
         }
       } as unknown as Parameters<typeof interactActivity>[0],
       board
     );
     if (!token) assert.equal(flags, MessageFlags.Ephemeral);
+    assert(reply);
     return reply;
   };
-  const first = await mobile(),
-    link = 'https://discord.com/channels/' + discord.guild + '/' + post.id + '/';
+  const first = await mobile();
+    const link = 'https://discord.com/channels/' + discord.guild + '/' + post.id + '/';
   assert(
     first.content.includes(link + evidenceMessage) && first.content.includes('Evidence from the assigned worker.')
   );
   const read = first.components
-    .flatMap((r: any) => r.toJSON().components)
-    .find((b: any) => b.label === 'Mark all read');
+    .flatMap((r) => r.toJSON().components)
+    .find((b) => b.label === 'Mark all read');
   assert(read);
   const before = await worker('activity', task, 'mentions');
-  const presence = chatDevice(i=>interactPresence(i as Parameters<typeof interactPresence>[0],board),discord.guild,board.tasks.forum,post.id,owner);
+  const presence = chatDevice({ invoke: i=>interactPresence(i as Parameters<typeof interactPresence>[0],board), guild: discord.guild, forum: board.tasks.forum, channel: post.id, owner });
   const list = await presence({command:'presence'});
   const show = await presence({select:list.control('Choose an agent'),values:[agent]});
   assert.equal(list.flags,MessageFlags.Ephemeral);
@@ -90,8 +98,8 @@ export async function verifyForumActivity(
     const member=JSON.parse(await boardCli(dir,['health',owner]));
     assert(host.ready && host.registryReadable && host.host.waits>=1 && host.storage.databaseBytes>0 && host.storage.freeBytes>0);
     assert(member.ready && member.visibleHeldAgents===1 && !('host' in member));
-    const ops=chatDevice(i=>interactOperations(i as Parameters<typeof interactOperations>[0],board,historyConfig),discord.guild,board.tasks.forum,post.id,owner);
-    const dash=await ops({command:'operations'}), service=await ops({button:dash.control('Service health')});
+    const ops=chatDevice({ invoke: i=>interactOperations(i as Parameters<typeof interactOperations>[0],board,historyConfig), guild: discord.guild, forum: board.tasks.forum, channel: post.id, owner });
+    const dash=await ops({command:'operations'}); const service=await ops({button:dash.control('Service health')});
     assert.equal(dash.flags,MessageFlags.Ephemeral);
     assert(service.content.includes('Board service health** · Ready') && service.content.includes('Visible agents holding a poll · 1'));
     health={hostWaits:host.host.waits,visibleHeld:member.visibleHeldAgents,registryBytes:host.storage.databaseBytes,
@@ -104,7 +112,7 @@ export async function verifyForumActivity(
   );
   const [addressed, message] = await Promise.all([wait, delivery]);
   assert.deepEqual(
-    addressed.items.map((i: any) => [i.entry, i.reason, i.seen]),
+    addressed.items.map((i: ActivityItem) => [i.entry, i.reason, i.seen]),
     [[seq, 'mention', false]]
   );
   const pending=await worker('presence');
@@ -129,19 +137,19 @@ export async function verifyForumActivity(
     assert.equal(refreshed.visibleHeldAgents,0);
   }
   const current = await worker('activity', task, 'mentions');
-  assert(current.items.some((i: any) => i.entry === seq && i.message === message && i.seen === false));
+  assert(current.items.some((i: ActivityItem) => i.entry === seq && i.message === message && !i.seen));
   const ack = await worker('activity-read', task, 'page', '--cursor', addressed.panel, '--request-id', 'activity-ack');
   assert.equal(ack.marked, 1);
   const saved = await worker('activity', task, 'all');
-  assert(saved.items.some((i: any) => i.entry === seq && i.seen === true));
+  assert(saved.items.some((i: ActivityItem) => i.entry === seq && i.seen));
   await worker('activity-poll',task,'--cursor',addressed.checkpoint);
   let advanced=await worker('presence');
   assert.equal(advanced.poll.waiting,false);
   assert(advanced.poll.cursor>pending.poll.cursor);
-  let listeners, analytics;
+  let listeners; let analytics;
   if (historyConfig) {
     // Keep the real consumer polling until the daemon's regular sampler sees it.
-    const until=Date.now()+80_000, from=new Date(quiet.poll.polledAt-60_000).toISOString();
+    const until=Date.now()+80_000; const from=new Date(quiet.poll.polledAt-60_000).toISOString();
     let sampledAt:number|undefined;
     while(Date.now()<until) {
       const report=JSON.parse(await boardCli(dir,['listeners',owner,from,new Date(Date.now()+1).toISOString()]));
@@ -154,7 +162,7 @@ export async function verifyForumActivity(
     const bounds=[sampledAt,sampledAt+60_000].map(v=>new Date(v).toISOString());
     const report=JSON.parse(await boardCli(dir,['listeners',owner,...bounds]));
     assert.deepEqual(report.series,[{at:sampledAt,count:1,min:1,max:1,samples:1,expectedSamples:1}]);
-    const ops=chatDevice(i=>interactOperations(i as Parameters<typeof interactOperations>[0],board,historyConfig),discord.guild,board.tasks.forum,post.id,owner);
+    const ops=chatDevice({ invoke: i=>interactOperations(i as Parameters<typeof interactOperations>[0],board,historyConfig), guild: discord.guild, forum: board.tasks.forum, channel: post.id, owner });
     const dashboard=await ops({command:'operations'});
     assert.equal(dashboard.flags,MessageFlags.Ephemeral);
     const panel=await ops({button:dashboard.control('Listener history')});
@@ -162,7 +170,7 @@ export async function verifyForumActivity(
     listeners={bounds,sampledAt,count:1,operatorPanel:true};
     const question=await discord.analyticsQuestion(post.id,agent);
     const source={channel:post.id,message:question.id};
-    await board.recordDiscordReply('discord:'+owner,question.id,source,board.scopedTask(task),{text:question.content,source},[]);
+    await board.recordDiscordReply({ actor: 'discord:'+owner,request: question.id,input: source,task: board.scopedTask(task),entry: {text:question.content,source},files: [] });
     const analyticsStart=new Date(quiet.poll.polledAt-120_000).toISOString();
     const readAnalytics=()=>boardCli(dir,['analytics',owner,analyticsStart,new Date(Date.now()+1).toISOString()]).then(JSON.parse);
     const beforeAnswer=await readAnalytics();

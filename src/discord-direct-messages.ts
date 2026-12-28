@@ -1,213 +1,267 @@
 import { deferPanel, forumPanelLocation, panelError, type PanelInput } from './discord-board-interaction.js';
 import { discordButton, indexedSelect, textModal } from './components.js';
 import type { BoardService } from './board-service.js';
-import type { DMPanel } from './board-direct-messages.js';
+import type { BoardDirectMessages, DMPanel } from './board-direct-messages.js';
 import { field, row, type Rows } from './discord-space-controls.js';
 import { downloadBoardAttachment } from './inbound-media.js';
 import { compact } from './render.js';
+import type { Attachment, ButtonInteraction, ChatInputCommandInteraction } from 'discord.js';
 
 const control = (label: string, action: string, key: string) =>
   discordButton('dx:dm:' + action + ':' + key, label);
 const pick = (label: string, action: string, key: string, labels: string[]) =>
   indexedSelect('dx:dm:' + action + ':' + key, label, labels);
 const showActor = (a: string) => (a.startsWith('discord:') ? '<@' + a.slice(8) + '>' : '`' + a + '`');
+const unavailable = 'This Board conversation is unavailable.';
+
+type PanelState = Omit<DMPanel, 'kind'>;
+type Embeds = Array<{ description: string; footer?: { text: string } }>;
+type Conversation = Awaited<ReturnType<BoardDirectMessages['view']>>;
+interface DMContext {
+  input: PanelInput; board: BoardService; d: BoardDirectMessages; fetchFile: typeof downloadBoardAttachment;
+  channel: string; member: string; actor: string; forum: string; reader: { member: string };
+  action: string | undefined; key: string | undefined; panel: DMPanel; state: { unsent: string };
+  audience?: { id: string; version: string };
+}
+
 export async function interactDirectMessages(
   input: PanelInput,
   board: BoardService | undefined,
   fetchFile = downloadBoardAttachment
 ) {
-  let unsent = '';
+  const state = { unsent: '' };
   try {
-    if (input.isModalSubmit()) unsent = input.fields.getTextInputValue('body');
-    const d = board?.directMessages, location = forumPanelLocation(input, board?.tasks.forum);
-    if (!board || !d || !location || !input.guildId) throw Error('Open direct messages in the Board forum or one of its posts.');
-    const { channel, member, actor, forum } = location;
-    const slash = input.isChatInputCommand(),
-      [action, key] = slash ? ['list', ''] : input.customId.slice('dx:dm:'.length).split(':');
-    const reader = { member };
-    const allowed = async () => {
-      if (
-        !(await board.postAccess(member, forum, 'read')) ||
-        (channel !== forum && !(await board.postAccess(member, channel, 'read')))
-      )
-        throw Error('This Board conversation is unavailable.');
-    };
-    const panel = slash ? { kind: 'dm' as const } : board.browser.load(actor, channel, key!, 'Reopen Board direct messages.', 'dm');
-    const save = (v: Omit<DMPanel, 'kind'>) => board.browser.save(actor, channel, { kind: 'dm', ...v });
-    const button = (label: string, act: string, p: Omit<DMPanel, 'kind'>) => control(label, act, save(p));
-    if (action === 'write' && input.isButton() && panel.id) {
-      await allowed();
-      const current = await d.view(reader, panel.id);
-      if (
-        !current.participant ||
-        current.version !== panel.version ||
-        !(await board.postAccess(member, forum, 'write'))
-      )
-        throw Error('Reopen the conversation to check its current audience.');
-      await input.showModal(
-        textModal('dx:dm:send:' + key, 'Write a Board message',
-          field('body', 'Message', 1800, true),
-          field('reply', 'Reply to message number (optional)', 15, false, false))
-      );
-      return;
-    }
-    await deferPanel(input);
-    await allowed();
-    let audience: { id: string; version: string } | undefined;
-    const reply = async (
-      content: string,
-      components: Rows,
-      embeds: { description: string; footer?: { text: string } }[] = []
-    ) => {
-      await allowed();
-      if (audience) await d.verify(reader, audience.id, audience.version);
-      await input.editReply({ content, components, embeds, attachments: [], allowedMentions: { parse: [] } });
-    };
-    const selected = input.isStringSelectMenu() ? panel.choices?.[Number(input.values[0])] : undefined;
-    if (input.isStringSelectMenu() && !selected) throw Error('Select an entry from the displayed page.');
-    const manage = slash ? input.options.getString('agent-access') : panel.agent;
-    const target = slash ? input.options.getString('with') : action === 'pick-contact' ? selected : undefined;
-    const file = slash ? input.options.getAttachment?.('file') : undefined;
-    if (file && !target) throw Error('Choose the recipient in the with option to preview this file.');
-    if (manage && target) throw Error('Choose either a recipient or agent settings.');
-    if (manage) {
-      const status = await d.permission(
-        member,
-        manage,
-        action === 'enable' || action === 'disable'
-          ? { expected: panel.consent!, enabled: action === 'enable', request: input.id }
-          : undefined
-      );
-      return await reply(
-        '**Agent peer messaging** · `' +
-          manage +
-          '`\n' +
-          (status.enabled ? 'Enabled' : 'Off') +
-          '\nWhen enabled, this agent can message Board members and other enabled agents. Its owner, current Board operators and their designated read-only observers can read those conversations. Turning access back on restores their history.',
-        [
-          row(
-            button(
-              status.enabled ? 'Turn off peer messaging' : 'Enable peer messaging',
-              status.enabled ? 'disable' : 'enable',
-              { agent: manage, consent: status.version }
-            ),
-            button('My conversations', 'list', {})
-          )
-        ]
-      );
-    }
-    let id = action === 'pick-pair' ? selected : panel.id;
-    if (target) {
-      const opened = await d.open(reader, /^\d{15,20}$/.test(target) ? 'discord:' + target : target);
-      if (opened.kind === 'owner-chat') {
-        if (file)
-          throw Error('This pair uses your existing agent chat. Direct-message uploads apply to peer conversations.');
-        return await reply('Your existing agent conversation contains this pair’s history and access settings.', [
-          row(
-            discordButton('dx:chat:open:' + opened.agent, 'Open agent chat')
-          )
-        ]);
-      }
-      id = opened.id;
-    }
-    if (id) {
-      if (action === 'share-file' && panel.upload) {
-        await d.sharePreview(member, id, panel.version!, key!, panel.upload, fetchFile);
-      }
-      if (action === 'file' && panel.file) {
-        const f = await d.download(reader, id, panel.file);
-        await allowed();
-        await d.verify(reader, id, panel.version!);
-        await input.editReply({
-          content: '**Board DM attachment** · #' + panel.file,
-          files: [{ name: f.name, attachment: f.bytes }],
-          attachments: [],
-          embeds: [],
-          components: [row(button('Conversation', 'view', { id }))],
-          allowedMentions: { parse: [] }
-        });
-        return;
-      }
-      if (action === 'send' && input.isModalSubmit()) {
-        const pos = input.fields.getTextInputValue('reply')?.trim();
-        await d.send(reader, id, panel.version!, input.id, unsent, pos ? Number(pos) : undefined);
-        unsent = '';
-      } else if (action === 'seen') await d.mark(reader, id, panel.version!, panel.head!);
-      const v = await d.view(reader, id, action === 'older' ? panel.older : undefined);
-      audience = { id, version: v.version };
-      const token = save({ ...audience, head: v.head, older: v.older ?? undefined });
-      const nav = [button('Conversations', 'list', {}), control('Latest', 'view', token)];
-      if (v.older) nav.push(control('Older messages', 'older', token));
-      if (v.participant && v.unread && v.head) nav.push(control('Mark through this page', 'seen', token));
-      if (v.participant && (await board.postAccess(member, forum, 'write'))) nav.push(control('Write', 'write', token));
-      const observers = v.readers.filter(reader => !v.writers.includes(reader));
-      const heading = '**Board DM** · ' + v.writers.map(showActor).join(' and ') +
-        '\nThe two participants can write. Agent owners, current Board operators and their designated read-only observers can also read the history.';
-      let summary = heading + (observers.length ? '\nAdditional readers · ' + observers.map(showActor).join(', ') : '') +
-        (v.participant ? '\n' + v.unread + ' unread' : '\nRead-only observer');
-      const embeds = v.items.map(m => ({
-        description: m.body || m.file || '(empty)',
-        footer: { text: m.author + ' · #' + m.position + (m.replyTo ? ' · Reply to #' + m.replyTo : '') }
-      }));
-      const rows = [row(...nav)];
-      const downloads = v.items.filter(m => m.file).map(m =>
-        button(compact('File #' + m.position + ' · ' + m.file, 80), 'file', { ...audience, file: m.position }));
-      if (downloads.length) rows.push(row(...downloads));
-      if (file) {
-        if (!d.fileLimit || file.size > d.fileLimit)
-          throw Error('File sharing is disabled or this file exceeds the configured size limit.');
-        const { name, url, contentType, size } = file;
-        rows.push(row(button(compact('Share ' + name, 80), 'share-file', { ...audience, upload: { name, url, contentType, size } })));
-      }
-      // Large configured operator lists must remain inspectable without overflowing Discord's content limit.
-      if (summary.length > 1900) {
-        if (action === 'audience') {
-          const start = panel.head ?? 0, next = start + 12;
-          const buttons = [control('Conversation', 'view', token)];
-          if (next < v.readers.length) buttons.push(button('More readers', 'audience', { id, head: next }));
-          return await reply('**Readers**\n' + v.readers.slice(start, next).map(showActor).join('\n'), [row(...buttons)]);
-        }
-        summary = heading;
-        rows.push(row(button('View all readers', 'audience', { id, head: 0 })));
-      }
-      return await reply(summary, rows, embeds);
-    }
-    const contacts = action === 'contacts' || action === 'more-contacts';
-    const observed = action === 'observed' || (action === 'more' && panel.observed === true);
-    const after = action === 'more' || action === 'more-contacts' ? panel.after : undefined;
-    const rows: Rows = [];
-    if (contacts) {
-      const list = await d.contacts(reader, after);
-      const token = save({ choices: list.items, after: list.next ?? undefined });
-      if (list.items.length) rows.push(pick('Choose a recipient', 'pick-contact', token, list.labels));
-      const buttons = [button('My conversations', 'list', {})];
-      if (list.next) buttons.push(control('More recipients', 'more-contacts', token));
-      rows.push(row(...buttons));
-      return await reply('**Start a Board DM** · Choose a participant to review the audience.', rows);
-    }
-    const list = await d.list(reader, observed, after);
-    const token = save({ choices: list.items.map((v) => v.id), after: list.next ?? undefined, observed });
-    if (list.items.length)
-      rows.push(
-        pick(
-          'Open conversation',
-          'pick-pair',
-          token,
-          list.items.map(
-            (v) => v.writers.filter((a) => a !== actor).join(' and ') + (v.unread ? ' · ' + v.unread + ' unread' : '')
-          )
-        )
-      );
-    const buttons = [
-      button('Start conversation', 'contacts', {}),
-      button(observed ? 'My conversations' : 'Observed conversations', observed ? 'list' : 'observed', {})
-    ];
-    if (list.next) buttons.push(control('More conversations', 'more', token));
-    rows.push(row(...buttons));
-    await reply(observed ? '**Conversations I can observe**' : '**My Board DMs**', rows);
+    if (input.isModalSubmit()) state.unsent = input.fields.getTextInputValue('body');
+    await respond(dmContext(input, board, fetchFile, state));
   } catch (e) {
-    await panelError(input, e, 'This Board conversation is unavailable.', {
-      attachments: [], embeds: unsent ? [{ title: 'Your unsent text', description: unsent.slice(0, 1800) }] : []
+    await panelError(input, e, unavailable, {
+      attachments: [], embeds: state.unsent ? [{ title: 'Your unsent text', description: state.unsent.slice(0, 1800) }] : []
     });
   }
+}
+
+function dmLocation(input: PanelInput, board: BoardService | undefined) {
+  const d = board?.directMessages; const location = forumPanelLocation(input, board?.tasks.forum);
+  if (!board || !d || !location || !input.guildId) throw new Error('Open direct messages in the Board forum or one of its posts.');
+  return { board, d, location };
+}
+
+function dmContext(input: PanelInput, given: BoardService | undefined, fetchFile: typeof downloadBoardAttachment, state: DMContext['state']): DMContext {
+  const { board, d, location } = dmLocation(input, given);
+  const [action, key] = input.isChatInputCommand() ? ['list', ''] : input.customId.slice('dx:dm:'.length).split(':');
+  const panel: DMPanel = input.isChatInputCommand() ? { kind: 'dm' }
+    : board.browser.load(location.actor, location.channel, key ?? '', 'Reopen Board direct messages.', 'dm');
+  return { input, board, d, fetchFile, ...location, reader: { member: location.member }, action, key, panel, state };
+}
+
+async function allowed({ board, member, forum, channel }: DMContext) {
+  if (!(await board.postAccess(member, forum, 'read')) || (channel !== forum && !(await board.postAccess(member, channel, 'read'))))
+    {throw new Error(unavailable);}
+}
+const save = (ctx: DMContext, v: PanelState) => ctx.board.browser.save(ctx.actor, ctx.channel, { kind: 'dm', ...v });
+const button = (ctx: DMContext, label: string, act: string, p: PanelState) => control(label, act, save(ctx, p));
+async function reply(ctx: DMContext, content: string, components: Rows, embeds: Embeds = []) {
+  await allowed(ctx);
+  if (ctx.audience) await ctx.d.verify(ctx.reader, ctx.audience.id, ctx.audience.version);
+  await ctx.input.editReply({ content, components, embeds, attachments: [], allowedMentions: { parse: [] } });
+}
+
+async function respond(ctx: DMContext) {
+  const { input, panel, action } = ctx;
+  if (action === 'write' && input.isButton() && panel.id) { await showWriter(ctx, input, panel.id); return; }
+  await deferPanel(input);
+  await allowed(ctx);
+  await deferred(ctx);
+}
+
+async function showWriter(ctx: DMContext, input: ButtonInteraction, id: string) {
+  await allowed(ctx);
+  const current = await ctx.d.view(ctx.reader, id);
+  if (!current.participant || current.version !== ctx.panel.version || !(await ctx.board.postAccess(ctx.member, ctx.forum, 'write')))
+    {throw new Error('Reopen the conversation to check its current audience.');}
+  await input.showModal(
+    textModal('dx:dm:send:' + ctx.key, 'Write a Board message',
+      field('body', 'Message', 1800, { long: true }),
+      field('reply', 'Reply to message number (optional)', 15, { required: false }))
+  );
+}
+
+function selectedChoice({ input, panel }: DMContext) {
+  if (!input.isStringSelectMenu()) return undefined;
+  const selected = panel.choices?.[Number(input.values[0])];
+  if (!selected) throw new Error('Select an entry from the displayed page.');
+  return selected;
+}
+
+// Interactions replayed without a gateway payload can lack the attachment accessor.
+function attachmentOption(options: { getAttachment?: ChatInputCommandInteraction['options']['getAttachment'] }) {
+  return options.getAttachment?.('file') ?? undefined;
+}
+
+function dmRequest({ input, panel, action }: DMContext, selected: string | undefined) {
+  if (!input.isChatInputCommand()) return { manage: panel.agent, target: action === 'pick-contact' ? selected : undefined, file: undefined };
+  const { options } = input;
+  return { manage: options.getString('agent-access'), target: options.getString('with'), file: attachmentOption(options) };
+}
+
+async function deferred(ctx: DMContext) {
+  const selected = selectedChoice(ctx);
+  const { manage, target, file } = dmRequest(ctx, selected);
+  if (file && !target) throw new Error('Choose the recipient in the with option to preview this file.');
+  if (manage && target) throw new Error('Choose either a recipient or agent settings.');
+  if (manage) { await managePermission(ctx, manage); return; }
+  const id = target ? await openTarget(ctx, target, file) : ctx.action === 'pick-pair' ? selected : ctx.panel.id;
+  if (id === null) return;
+  if (id) await conversation(ctx, id, file);
+  else await conversations(ctx);
+}
+
+async function managePermission(ctx: DMContext, manage: string) {
+  const { action, panel, input } = ctx;
+  const change = action === 'enable' || action === 'disable';
+  const status = await ctx.d.permission(ctx.member, manage,
+    change ? { expected: required(panel.consent), enabled: action === 'enable', request: input.id } : undefined);
+  await reply(ctx,
+    '**Agent peer messaging** · `' + manage + '`\n' + (status.enabled ? 'Enabled' : 'Off') +
+      '\nWhen enabled, this agent can message Board members and other enabled agents. Its owner, current Board operators and their designated read-only observers can read those conversations. Turning access back on restores their history.',
+    [row(
+      button(ctx, status.enabled ? 'Turn off peer messaging' : 'Enable peer messaging', status.enabled ? 'disable' : 'enable',
+        { agent: manage, consent: status.version }),
+      button(ctx, 'My conversations', 'list', {})
+    )]);
+}
+
+function required<T>(value: T | undefined): T {
+  if (value === undefined) throw new Error('Reopen Board direct messages.');
+  return value;
+}
+
+/** Resolves the conversation to show, or null after pointing the member at an existing agent chat. */
+async function openTarget(ctx: DMContext, target: string, file: Attachment | undefined) {
+  const opened = await ctx.d.open(ctx.reader, /^\d{15,20}$/.test(target) ? 'discord:' + target : target);
+  if (opened.kind !== 'owner-chat') return opened.id;
+  if (file) throw new Error('This pair uses your existing agent chat. Direct-message uploads apply to peer conversations.');
+  await reply(ctx, 'Your existing agent conversation contains this pair’s history and access settings.', [
+    row(discordButton('dx:chat:open:' + opened.agent, 'Open agent chat'))
+  ]);
+  return null;
+}
+
+async function sendFileMessage(ctx: DMContext, id: string, position: number) {
+  const f = await ctx.d.download(ctx.reader, id, position);
+  await allowed(ctx);
+  await ctx.d.verify(ctx.reader, id, required(ctx.panel.version));
+  await ctx.input.editReply({
+    content: '**Board DM attachment** · #' + position,
+    files: [{ name: f.name, attachment: f.bytes }],
+    attachments: [],
+    embeds: [],
+    components: [row(button(ctx, 'Conversation', 'view', { id }))],
+    allowedMentions: { parse: [] }
+  });
+}
+
+const trimmed = (value: string | undefined) => value?.trim();
+
+async function applyAction(ctx: DMContext, id: string) {
+  const { action, panel, input, d, reader } = ctx;
+  if (action === 'send' && input.isModalSubmit()) {
+    // A modal from an older client can omit the optional reply field.
+    const pos = trimmed(input.fields.getTextInputValue('reply'));
+    await d.send(reader, { id, version: required(panel.version) }, { request: input.id, body: ctx.state.unsent, replyTo: pos ? Number(pos) : undefined });
+    ctx.state.unsent = '';
+  } else if (action === 'seen') await d.mark(reader, id, required(panel.version), required(panel.head));
+}
+
+async function conversation(ctx: DMContext, id: string, file: Attachment | undefined) {
+  const { action, panel } = ctx;
+  if (action === 'share-file' && panel.upload) {
+    await ctx.d.sharePreview(ctx.member, { id, version: required(panel.version) }, { token: required(ctx.key), upload: panel.upload }, ctx.fetchFile);
+  }
+  if (action === 'file' && panel.file) { await sendFileMessage(ctx, id, panel.file); return; }
+  await applyAction(ctx, id);
+  const v = await ctx.d.view(ctx.reader, id, { before: action === 'older' ? panel.older : undefined });
+  const audience = { id, version: v.version };
+  ctx.audience = audience;
+  const token = save(ctx, { ...audience, head: v.head, older: v.older ?? undefined });
+  const rows = [row(...await conversationNav(ctx, v, token))];
+  const downloads = v.items.filter(m => m.file).map(m =>
+    button(ctx, compact('File #' + m.position + ' · ' + m.file, 80), 'file', { ...audience, file: m.position }));
+  if (downloads.length) rows.push(row(...downloads));
+  if (file) rows.push(row(shareButton(ctx, file)));
+  await conversationReply(ctx, v, token, rows);
+}
+
+async function conversationNav(ctx: DMContext, v: Conversation, token: string) {
+  const nav = [button(ctx, 'Conversations', 'list', {}), control('Latest', 'view', token)];
+  if (v.older) nav.push(control('Older messages', 'older', token));
+  if (v.participant && v.unread && v.head) nav.push(control('Mark through this page', 'seen', token));
+  if (v.participant && (await ctx.board.postAccess(ctx.member, ctx.forum, 'write'))) nav.push(control('Write', 'write', token));
+  return nav;
+}
+
+function shareButton(ctx: DMContext, file: Attachment) {
+  if (!ctx.d.fileLimit || file.size > ctx.d.fileLimit)
+    {throw new Error('File sharing is disabled or this file exceeds the configured size limit.');}
+  const { name, url, contentType, size } = file;
+  return button(ctx, compact('Share ' + name, 80), 'share-file', { ...ctx.audience, upload: { name, url, contentType, size } });
+}
+
+async function conversationReply(ctx: DMContext, v: Conversation, token: string, rows: Rows) {
+  const observers = v.readers.filter(person => !v.writers.includes(person));
+  const heading = '**Board DM** · ' + v.writers.map(showActor).join(' and ') +
+    '\nThe two participants can write. Agent owners, current Board operators and their designated read-only observers can also read the history.';
+  const summary = heading + (observers.length ? '\nAdditional readers · ' + observers.map(showActor).join(', ') : '') +
+    (v.participant ? '\n' + v.unread + ' unread' : '\nRead-only observer');
+  const embeds = v.items.map(m => ({
+    description: m.body || m.file || '(empty)',
+    footer: { text: m.author + ' · #' + m.position + (m.replyTo ? ' · Reply to #' + m.replyTo : '') }
+  }));
+  // Discord caps message content at 2000 characters. A long reader list moves to its own paged view.
+  if (summary.length <= 1900) { await reply(ctx, summary, rows, embeds); return; }
+  if (ctx.action === 'audience') { await readers(ctx, v, token); return; }
+  rows.push(row(button(ctx, 'View all readers', 'audience', { id: ctx.audience?.id, head: 0 })));
+  await reply(ctx, heading, rows, embeds);
+}
+
+async function readers(ctx: DMContext, v: Conversation, token: string) {
+  const start = ctx.panel.head ?? 0; const next = start + 12;
+  const buttons = [control('Conversation', 'view', token)];
+  if (next < v.readers.length) buttons.push(button(ctx, 'More readers', 'audience', { id: ctx.audience?.id, head: next }));
+  await reply(ctx, '**Readers**\n' + v.readers.slice(start, next).map(showActor).join('\n'), [row(...buttons)]);
+}
+
+async function contacts(ctx: DMContext, after: string | undefined) {
+  const list = await ctx.d.contacts(ctx.reader, after);
+  const token = save(ctx, { choices: list.items, after: list.next ?? undefined });
+  const rows: Rows = [];
+  if (list.items.length) rows.push(pick('Choose a recipient', 'pick-contact', token, list.labels));
+  const buttons = [button(ctx, 'My conversations', 'list', {})];
+  if (list.next) buttons.push(control('More recipients', 'more-contacts', token));
+  rows.push(row(...buttons));
+  await reply(ctx, '**Start a Board DM** · Choose a participant to review the audience.', rows);
+}
+
+const pairLabel = (ctx: DMContext, v: { writers: string[]; unread: number }) =>
+  v.writers.filter(a => a !== ctx.actor).join(' and ') + (v.unread ? ' · ' + v.unread + ' unread' : '');
+
+async function conversations(ctx: DMContext) {
+  const { action, panel } = ctx;
+  const after = action === 'more' || action === 'more-contacts' ? panel.after : undefined;
+  if (action === 'contacts' || action === 'more-contacts') { await contacts(ctx, after); return; }
+  await pairs(ctx, action === 'observed' || (action === 'more' && panel.observed === true), after);
+}
+
+async function pairs(ctx: DMContext, observed: boolean, after: string | undefined) {
+  const list = await ctx.d.list(ctx.reader, observed, after);
+  const token = save(ctx, { choices: list.items.map(v => v.id), after: list.next ?? undefined, observed });
+  const rows: Rows = [];
+  if (list.items.length) rows.push(pick('Open conversation', 'pick-pair', token, list.items.map(v => pairLabel(ctx, v))));
+  const buttons = [
+    button(ctx, 'Start conversation', 'contacts', {}),
+    button(ctx, observed ? 'My conversations' : 'Observed conversations', observed ? 'list' : 'observed', {})
+  ];
+  if (list.next) buttons.push(control('More conversations', 'more', token));
+  rows.push(row(...buttons));
+  await reply(ctx, observed ? '**Conversations I can observe**' : '**My Board DMs**', rows);
 }

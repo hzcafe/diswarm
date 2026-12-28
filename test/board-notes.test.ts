@@ -3,7 +3,7 @@ import { expect, test } from 'bun:test';
 import { mkdtempSync, rmSync, writeFileSync, existsSync, copyFileSync, cpSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { MessageFlags } from 'discord.js';
+import { MessageFlags, type Interaction } from 'discord.js';
 import { BoardService } from '../src/board-service.js';
 import { Database } from 'bun:sqlite';
 import { verifyNotesBackup } from '../src/board-notes-backup.js';
@@ -12,26 +12,34 @@ import { DiscordAdapter } from '../src/discord.js';
 import type { Config } from '../src/config.js';
 import { Store } from '../src/store.js';
 
-const guild = '1020',
-  forum = '1021',
-  channel = '1022',
-  alice = '111111111111111111',
-  bob = '222222222222222222',
-  boundary = '1030';
+type NotesReply = {
+  content: string;
+  files: Array<{ name: string; attachment: { toString(): string } }>;
+  components: Array<{ toJSON(): { components: Array<{ options: Array<{ value: string }> }> } }>;
+};
+type NotesModal = { custom_id: string; components: Array<{ component: { type: number } }> };
+type NotesAck = { flags?: number };
+const guild = '1020';
+  const forum = '1021';
+  const channel = '1022';
+  const alice = '111111111111111111';
+  const bob = '222222222222222222';
+  const boundary = '1030';
 function fixture(enabled = true) {
-  const dir = mkdtempSync(join(tmpdir(), 'discordex-notes-')),
-    path = join(dir, 'db.sqlite');
-  const config = { guildId: guild, allowedUserIds: [alice, bob], boardForumId: forum, boardNotes: enabled } as Config;
-  let store = new Store(path),
-    allow = true;
+  const dir = mkdtempSync(join(tmpdir(), 'discordex-notes-'));
+    const path = join(dir, 'db.sqlite');
+  const partialConfig: Partial<Config> = { guildId: guild, allowedUserIds: [alice, bob], boardForumId: forum, boardNotes: enabled };
+  const config = partialConfig as Config;
+  let store = new Store(path);
+    let allow = true;
   const start = () => {
-    const b = new BoardService(
+    const b = new BoardService({
       store,
       forum,
-      () => {},
+      flush: () => {},
       config,
-      async () => allow
-    );
+      discordAccess: async () => allow
+    });
     b.listen(dir);
     return b;
   };
@@ -48,11 +56,10 @@ function fixture(enabled = true) {
     kind: 'command' | 'button' | 'modal' | 'select',
     customId = '',
     data = '',
-    member = alice,
-    post = channel
+    { member = alice, post = channel }: { member?: string; post?: string } = {}
   ) {
     const adapter = new DiscordAdapter(config, store, board);
-    let reply: any, modal: any, ack: any;
+    let reply: NotesReply | undefined; let modal: NotesModal | undefined; let ack: NotesAck | undefined;
     const input = {
       guildId: guild,
       user: { id: member },
@@ -70,26 +77,26 @@ function fixture(enabled = true) {
       values: [data],
       deferred: false,
       replied: false,
-      deferReply: async (options: any) => {
+      deferReply: async (options: NotesAck) => {
         ack = options;
         input.deferred = true;
       },
       deferUpdate: async () => {
         input.deferred = true;
       },
-      reply: async (payload: any) => {
+      reply: async (payload: NotesReply) => {
         reply = payload;
       },
-      editReply: async (payload: any) => {
+      editReply: async (payload: NotesReply) => {
         reply = payload;
       },
-      showModal: async (value: any) => {
+      showModal: async (value: { toJSON(): NotesModal }) => {
         modal = value.toJSON();
       }
     };
     try {
-      await (adapter as any).interact(input);
-      return { reply, modal, ack };
+      await adapter['interact'](input as unknown as Interaction);
+      return { reply: reply!, modal, ack: ack! };
     } finally {
       await adapter.client.destroy();
     }
@@ -142,32 +149,32 @@ test('Discord notes go to the upstream authority with separate authors, stale dr
     expect(opened.ack.flags).toBe(MessageFlags.Ephemeral);
     expect(opened.reply.content).toContain('v0');
     const edit = 'dx:notes:edit:' + boundary + ':0';
-    const first = (await f.interaction('button', edit)).modal,
-      other = (await f.interaction('button', edit, '', bob)).modal;
-    expect(first.custom_id).toBe(other.custom_id);
+    const first = (await f.interaction('button', edit)).modal;
+      const other = (await f.interaction('button', edit, '', { member: bob })).modal;
+    expect(first!.custom_id).toBe(other!.custom_id);
     const [a, b] = await Promise.all([
-      f.interaction('modal', first.custom_id, 'First draft'),
-      f.interaction('modal', other.custom_id, 'Second draft', bob)
+      f.interaction('modal', first!.custom_id, 'First draft'),
+      f.interaction('modal', other!.custom_id, 'Second draft', { member: bob })
     ]);
     const winner = a.reply.content.includes('saved') ? alice : bob;
     const loser = winner === alice ? b : a;
     expect(loser.reply.content).toContain('now at version 1');
-    expect(loser.reply.files[0].attachment.toString()).toBe(winner === alice ? 'Second draft' : 'First draft');
+    expect(loser.reply.files[0]!.attachment.toString()).toBe(winner === alice ? 'Second draft' : 'First draft');
     expect((await f.run('notes', f.task.id)).author).toBe('discord:' + winner);
     const upload = (await f.interaction('button', 'dx:notes:upload:' + boundary + ':1')).modal;
-    expect(upload.components[0].component.type).toBe(19);
+    expect(upload!.components[0]!.component.type).toBe(19);
     await f.restart();
     const reopened = await f.interaction('command');
     expect(reopened.reply.content).toContain(winner === alice ? 'First draft' : 'Second draft');
     const versions = await f.interaction('button', 'dx:notes:history:' + boundary + ':');
-    expect(versions.reply.components[0].toJSON().components[0].options[0].value).toBe('1');
+    expect(versions.reply.components[0]!.toJSON().components[0]!.options[0]!.value).toBe('1');
     const download = 'dx:notes:download:' + boundary + ':1';
-    expect((await f.interaction('button', download)).reply.files[0].name).toBe('notes-v1.md');
+    expect((await f.interaction('button', download)).reply.files[0]!.name).toBe('notes-v1.md');
     f.access(false);
     expect((await f.interaction('button', download)).reply.files).toEqual([]);
     expect((await f.interaction('button', edit)).modal).toBeUndefined();
     f.access(true);
-    expect((await f.interaction('command', '', '', alice, 'unrelated')).reply.content).toContain('current task post');
+    expect((await f.interaction('command', '', '', { member: alice, post: 'unrelated' })).reply.content).toContain('current task post');
     f.board.unlink(channel);
     f.board.act('discord:' + bob, 'again', {
       action: 'create',
@@ -186,8 +193,8 @@ test('Discord notes go to the upstream authority with separate authors, stale dr
 test('credentialed worker and host CLI preserve UTF-8, optimistic revisions, receipt replay, files and history pagination', async () => {
   const f = fixture();
   try {
-    const file = join(f.dir, 'notes.md'),
-      key = join(f.dir, 'agent.key');
+    const file = join(f.dir, 'notes.md');
+      const key = join(f.dir, 'agent.key');
     const { agent } = await f.run('pair', alice, 'reviewer', '--credential-file', key);
     const worker = credentialCommands(f.run, key);
     const save = (v: number, request: string, ...auth: string[]) =>
@@ -213,8 +220,8 @@ test('credentialed worker and host CLI preserve UTF-8, optimistic revisions, rec
       expect((await save(v, 'next-' + v)).version).toBe(v + 1);
     }
     const page = await worker('note-history', f.task.id);
-    expect(page.versions.map((v: any) => v.version)).toEqual([13, 12, 11, 10, 9, 8, 7, 6, 5, 4]);
-    expect((await worker('note-history', f.task.id, page.older)).versions.map((v: any) => v.version)).toEqual([
+    expect(page.versions.map((v: { version: number }) => v.version)).toEqual([13, 12, 11, 10, 9, 8, 7, 6, 5, 4]);
+    expect((await worker('note-history', f.task.id, page.older)).versions.map((v: { version: number }) => v.version)).toEqual([
       3, 2, 1
     ]);
     expect((await worker('notes', f.task.id, '1')).body).toBe(body);
@@ -238,8 +245,8 @@ test('credentialed worker and host CLI preserve UTF-8, optimistic revisions, rec
 test('notes recheck the original audience during a download and decline an obsolete queued save', async () => {
   const f = fixture();
   try {
-    const notes = f.board.notes!,
-      access = notes.member(alice, channel);
+    const notes = f.board.notes!;
+      const access = notes.member(alice, channel);
     const large = '📘'.repeat(4000);
     await notes.save(access, 'original', 0, large);
     let checks = 0;
@@ -252,8 +259,8 @@ test('notes recheck the original audience during a download and decline an obsol
     };
     await expect(notes.read(revoked, 1)).rejects.toThrow('unavailable');
     f.access(true);
-    const gate = Promise.withResolvers<void>(),
-      queued = Promise.withResolvers<void>();
+    const gate = Promise.withResolvers<void>();
+      const queued = Promise.withResolvers<void>();
     let calls = 0;
     const pending = notes.save(
       {
@@ -288,12 +295,12 @@ test('notes recheck the original audience during a download and decline an obsol
 });
 
 test('independent Board mounts contend for one revision and recover an identical retried write', async () => {
-  const f = fixture(),
-    first = f.board.notes!,
-    second = new BoardNotes(f.store, f.board, f.dir);
+  const f = fixture();
+    const first = f.board.notes!;
+    const second = new BoardNotes(f.store, f.board, f.dir);
   try {
-    const a = first.member(alice, channel),
-      b = second.member(bob, channel);
+    const a = first.member(alice, channel);
+      const b = second.member(bob, channel);
     const results = await Promise.allSettled([first.save(a, 'race-a', 0, 'A'), second.save(b, 'race-b', 0, 'B')]);
     expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
     expect(results.find((r) => r.status === 'rejected')?.reason.message).toContain('version 1');
@@ -310,11 +317,11 @@ test('independent Board mounts contend for one revision and recover an identical
 });
 
 test('offline verification scans earlier pages and checks each acknowledgement without changing the backup', async () => {
-  const f = fixture(),
-    backup = mkdtempSync(join(tmpdir(), 'dx-notes-copy-'));
+  const f = fixture();
+    const backup = mkdtempSync(join(tmpdir(), 'dx-notes-copy-'));
   try {
-    const notes = f.board.notes!,
-      writer = notes.member(alice, channel);
+    const notes = f.board.notes!;
+      const writer = notes.member(alice, channel);
     let bytes = 0;
     for (let n = 0; n < 102; n++) {
       const body = 'revision ' + n;
