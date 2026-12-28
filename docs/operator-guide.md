@@ -61,7 +61,7 @@ On macOS, use a terminal or launchd.
    journalctl --user -u diswarm -f
    ```
 
-3. Run `loginctl enable-linger` to keep the service running after logout. Include agent executables in `PATH`. `OOMPolicy=continue` keeps the service running if a tool runs out of memory.
+3. Run `loginctl enable-linger` to keep the service running after logout. Include agent executables in `PATH`. `OOMPolicy=continue` survives a tool's OOM kill.
 
 ## Connect a first session
 
@@ -89,9 +89,7 @@ Diswarm runs Claude Code through the Agent SDK.
   "allowedUserIds": ["100000000000000003"],
   "approverUserIds": ["100000000000000003"],
   "projectRoots": ["/srv/projects/app"],
-  "harnesses": {
-    "claudeSdk": { "ownerUserId": "100000000000000003" }
-  }
+  "harnesses": { "claudeSdk": { "ownerUserId": "100000000000000003" } }
 }
 ```
 
@@ -130,7 +128,7 @@ Workers default to Codex. Set `swarm.implementerProvider` to `"claude"` for Clau
 
 ## Sharing files
 
-Files that an agent names in a reply are uploaded from the session's working directory. To share from other directories, add them to `artifacts.roots`, which is separate from `projectRoots`. Anyone who can read the post can download what is uploaded. Sharing reads files through Linux's `/proc/self/fd`, so it works only on Linux.
+Files that an agent names in a reply are uploaded from the session's working directory. To share from other directories, add them to `artifacts.roots`, which is separate from `projectRoots`. Anyone who can read the post can download what is uploaded.
 
 ## Upgrading
 
@@ -152,7 +150,7 @@ Files that an agent names in a reply are uploaded from the session's working dir
 | --- | --- | --- |
 | Messages and approvals | Allowed members and designated approvers | Session owner only |
 | Mode or model change | Next turn | Next step, even mid-turn |
-| Bridge restart | External daemon keeps running | Resumes with `autoContinueAfterRestart` |
+| Bridge restart | External daemon keeps running | Keeps running with `claudeSdk.host`, else `autoContinueAfterRestart` resumes |
 | Open terminal | Can share the session | Close before linking |
 | Usage | Available anytime | After a reply, with estimated cost |
 

@@ -1,4 +1,3 @@
-import { withDeadline } from './deadline.js';
 import { shareInFlight } from './keyed-queue.js';
 import { Inbox } from './claude-query.js';
 import type { CanUseTool } from '@anthropic-ai/claude-agent-sdk';
@@ -6,7 +5,7 @@ import { expireLinkedApproval, PermissionRelay } from './permission-relay.js';
 import type { Goals } from './goals.js';
 import { Models } from './models.js';
 import { noActiveTurn, type ApprovalResponse, type SessionHarness, type TurnControl } from './session-harness.js';
-import type { Approval, SteerStatus, Store } from './store.js';
+import type { Approval, Input, SteerStatus, Store } from './store.js';
 import type { Binding, Delivery } from './types.js';
 import type { ClaudeSdkConfig } from './harness-config.js';
 import { claudeSdkHarness, type ClaudeSdkPort } from './claude-sdk-port.js';
@@ -17,6 +16,8 @@ import { ClaudePermissions } from './claude-sdk-permissions.js';
 import { bindingEffort, ClaudeStatuses } from './claude-sdk-status.js';
 import { handleMessage, type HandlerContext } from './claude-sdk-messages.js';
 import { ClaudeSessionLinks, inputImages } from './claude-sdk-discovery.js';
+import { openedSession, savePrompts, unreceived } from './claude-sdk-hosted.js';
+import { confirmFromHistory, isCommand } from './claude-sdk-inputs.js';
 
 export type { ClaudeSdkConfig };
 export { claudeSdkHarness, claudeSdkPort, openInClaudeProcess, type ClaudeSdkPort } from './claude-sdk-port.js';
@@ -36,6 +37,8 @@ export class ClaudeSdkSessions implements SessionHarness {
   private readonly core: ClaudeCore;
   private readonly lives: Map<string, Live>;
   private readonly starting = new Map<string, Promise<Live>>();
+  /** With a Claude host, sessions open once the bridge knows which queries the host kept running. */
+  private ready?: Promise<void>;
   private generation = crypto.randomUUID();
   private readonly steered = new Set<string>();
   private readonly store: Store;
@@ -70,19 +73,42 @@ export class ClaudeSdkSessions implements SessionHarness {
   status(): string { return 'ready · ' + this.lives.size + (this.lives.size === 1 ? ' session' : ' sessions') + ' running'; }
   start(): void {
     this.core.stopped = false;
+    const { host } = this.sdk;
+    if (host) {
+      host.start();
+      // Without an answer from the host, every session picks up as it does without one.
+      this.ready = host.running().catch(() => new Set<string>()).then(keys => this.resume(keys))
+        .catch((error: unknown) => this.log('Claude host sessions: ' + String(error)));
+    } else this.resume(new Set());
+    this.links.start();
+  }
+  /** A query the host still runs is followed again from the start of its turn. Any other session picks up as after a restart. */
+  private resume(running: Set<string>): void {
     for (const b of this.store.bindings()) {
       if (!this.core.owns(b)) continue;
       this.statuses.restore(b.threadId);
+      if (running.has(b.threadId) && this.host.eligible(b)) {
+        this.continuations.restoreHosted(b);
+        shareInFlight(this.starting, b.threadId, () => this.open(b)).catch((error: unknown) => this.log('Claude host session ' + b.threadId + ': ' + String(error)));
+        continue;
+      }
       this.continuations.restore(b);
       this.retire(b);
     }
-    this.links.start();
   }
   stop(): void {
     this.core.stopped = true;
     this.continuations.waits.stop();
     this.links.stop();
-    for (const live of this.lives.values()) this.close(live, 'Diswarm stopped.');
+    const { host } = this.sdk;
+    for (const live of this.lives.values()) {
+      if (!host) { this.close(live, 'Diswarm stopped.'); continue; }
+      // The turn carries on in the host, and the next bridge takes it up again with its cards and approvals.
+      this.lives.delete(live.key);
+      live.inbox.close();
+      host.detach(live.query);
+    }
+    host?.stop();
   }
 
   /**
@@ -106,10 +132,9 @@ export class ClaudeSdkSessions implements SessionHarness {
 
   private async open(binding: Binding): Promise<Live> {
     const nativeId = this.core.nativeIn(binding);
-    if (await this.sdk.openElsewhere(nativeId)) throw new Error('This Claude session is open in another Claude process.');
+    const { epoch, pending, latest, resumed } = await openedSession(this.core, binding, this.continuations.waits.get(binding.threadId));
     const inbox = new Inbox();
-    const epoch = crypto.randomUUID();
-    const state: SessionState = { key: binding.threadId, nativeId, epoch, inbox, pending: new Map(), turn: [], background: 0, interrupting: false,
+    const state: SessionState = { key: binding.threadId, nativeId, epoch, inbox, pending, latest, turn: [], background: 0, interrupting: false,
       responses: new Map(), agents: new Map(), agentTasks: new Map(), backgroundAgents: new Set(), said: '', commentary: '',
       approvals: new PermissionRelay(this.store, epoch, work => void this.host.serial(async () => work())) };
     const canUseTool: CanUseTool = (tool, input, options) => this.permissions.permission(state, tool, input, options);
@@ -126,13 +151,26 @@ export class ClaudeSdkSessions implements SessionHarness {
       permissionMode: this.permissions.savedMode(binding.threadId), settingSources: ['user', 'project', 'local'],
       ...(this.settings.allowBypassPermissions ? { allowDangerouslySkipPermissions: true } : {}),
       ...(allowedTools.length ? { allowedTools } : {}), ...(grants.directories.length ? { additionalDirectories: grants.directories } : {}),
-      ...(binding.model ? { model: binding.model } : {}), ...(effort ? { effort } : {}) });
+      ...(binding.model ? { model: binding.model } : {}), ...(effort ? { effort } : {}) }, binding.threadId);
     const session = Object.assign(state, { query });
     this.lives.set(binding.threadId, session);
     void this.pump(session);
+    if (resumed) this.reattached(session, binding);
     return session;
   }
+  /** Send again what did not reach the host. A host that started the query afresh lost the turn, which ends as a stopped session's does. */
+  private reattached(live: Live, binding: Binding): void {
+    const opened = this.sdk.host?.opened(live.query);
+    if (!opened) return;
+    if (!opened.attached) { this.endCards(live, binding, 'The Claude host had stopped this session. Send a message to continue.'); return; }
+    const lost = unreceived(this.core, live, opened.received);
+    for (const id of lost) live.pending.delete(messageUuid(id));
+    void this.submit(live, binding, lost.map(id => this.store.input(id)).filter(i => i !== undefined));
+  }
   private ensure(binding: Binding): Promise<Live> {
+    return this.ready ? this.ready.then(() => this.ensureNow(binding)) : this.ensureNow(binding);
+  }
+  private ensureNow(binding: Binding): Promise<Live> {
     if (!this.core.owns(binding) || !this.host.eligible(binding)) throw new Error('This project is outside the configured projectRoots');
     const live = this.lives.get(binding.threadId);
     if (live) return Promise.resolve(live);
@@ -144,7 +182,11 @@ export class ClaudeSdkSessions implements SessionHarness {
     try {
       for await (const message of live.query) {
         if (live.inbox.closed) break;
-        await this.host.serial(async () => { if (!live.inbox.closed) handleMessage(this.context, live, message); });
+        await this.host.serial(async () => {
+          if (live.inbox.closed) return;
+          handleMessage(this.context, live, message);
+          if (message.type === 'result') savePrompts(this.core, live);
+        });
       }
     } catch (error) {
       reason = 'The Claude session stopped: ' + (error instanceof Error ? error.message : String(error)).replace(/\.$/, '') + '. Send a message to continue.';
@@ -172,8 +214,10 @@ export class ClaudeSdkSessions implements SessionHarness {
     const ready = this.store.readyInputs(binding.threadId).filter(i => i.state === 'new');
     if (!ready.length) return;
     if (this.continuations.supersededByInput(binding)) this.continuations.cancelWaiting(binding, 'A newer message superseded the automatic continuation.');
-    const live = await this.ensure(binding);
-    for (const input of ready) {
+    await this.submit(await this.ensure(binding), binding, ready);
+  }
+  private async submit(live: Live, binding: Binding, inputs: Input[]): Promise<void> {
+    for (const input of inputs) {
       const images = inputImages(input.images);
       const id = messageUuid(input.id);
       live.latest = { uuid: id, cursor: input.id };
@@ -181,7 +225,7 @@ export class ClaudeSdkSessions implements SessionHarness {
       live.pending.set(id, { kind: 'input', inputId: input.id });
       // Claude runs a slash command only when it starts the message, so a known command goes without the sender header.
       const body = input.text.replace(discordHeader, '');
-      const command = await this.isCommand(live, body);
+      const command = await isCommand(this.core, live, body);
       const text = command ? body : input.text;
       if (command && /^\/goal(\s|$)/.test(body)) this.tracker.noteCommand(binding, body.slice(5).trim(), id);
       live.inbox.send([{ type: 'text', text }, ...images], { uuid: id });
@@ -189,41 +233,12 @@ export class ClaudeSdkSessions implements SessionHarness {
     }
   }
 
-  /** True when the text starts with a slash command this Claude process lists, such as `/goal` or a skill. */
-  private async isCommand(live: Live, text: string): Promise<boolean> {
-    const name = /^\/([A-Za-z0-9][\w:.-]*)(?:\s|$)/.exec(text)?.[1];
-    if (!name) return false;
-    live.commands ??= (async () => {
-      try {
-        const commands = await withDeadline(live.query.supportedCommands(), 5000);
-        return new Set(commands.map(c => c.name));
-      } catch (error) {
-        this.log('Claude slash commands: ' + String(error));
-        live.commands = undefined;
-        return new Set<string>();
-      }
-    })();
-    return (await live.commands).has(name);
-  }
-
-  private async confirmFromHistory(binding: Binding, ids: string[]): Promise<void> {
-    try {
-      const received = await this.sdk.received(this.core.nativeIn(binding), binding.cwd);
-      const confirmed = ids.filter(id => received.has(messageUuid(id)));
-      if (!confirmed.length) return;
-      await this.host.serial(async () => {
-        if (this.core.stopped) return;
-        for (const id of confirmed) if (this.store.input(id)?.state === 'unknown') this.store.confirmInput(id);
-        void this.host.flush();
-      });
-    } catch (error) { this.log('Claude history for ' + binding.threadId + ': ' + String(error)); }
-  }
   private retire(binding: Binding, epoch?: string): void {
     const ids = this.store.pendingInputs(binding.threadId)
       .filter(i => (i.state === 'submitting' || i.state === 'queued') && (!epoch || i.queueId === epoch))
       .map(i => i.id);
     for (const id of ids) this.store.uncertainInput(id, binding.channelId, 'Claude');
-    if (ids.length) void this.confirmFromHistory(binding, ids);
+    if (ids.length) void confirmFromHistory(this.core, binding, ids);
     for (const a of this.store.pendingApprovals(binding.threadId)) {
       if (!epoch || a.epoch === epoch) expireLinkedApproval(this.store, a.token);
     }
@@ -282,6 +297,7 @@ export class ClaudeSdkSessions implements SessionHarness {
     const id = messageUuid('steer:' + request.interactionId);
     live.latest = { uuid: id, cursor: request.interactionId };
     live.pending.set(id, { kind: 'steer', inputId: current });
+    savePrompts(this.core, live);
     // Claude reads the steer only after an open permission request is answered, so the steer declines it.
     live.approvals.end('The user steered the turn from Discord instead of answering.');
     live.steered = live.step?.id;
@@ -306,6 +322,7 @@ export class ClaudeSdkSessions implements SessionHarness {
     live.pending.set(id, { kind: 'input', inputId: bridgeTurn + id });
     live.inbox.send([{ type: 'text', text }], { uuid: id, ...(urgent && { priority: 'now' }) });
     if (quiet) this.core.quiet.add(bridgeTurn + id);
+    savePrompts(this.core, live);
     this.core.publish(binding, bridgeTurn + id, { status: 'working', text: 'Working…' });
     void this.host.flush();
     return id;

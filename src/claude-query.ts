@@ -25,8 +25,9 @@ export class Inbox implements AsyncIterable<SDKUserMessage> {
   private readonly reader = new ReadableStream<SDKUserMessage>({ start: controller => { this.controller = controller; } }).getReader();
 
   send(content: SDKUserMessage['message']['content'], options: Pick<SDKUserMessage, 'uuid' | 'priority'> = {}): void {
-    this.controller?.enqueue({ type: 'user', parent_tool_use_id: null, message: { role: 'user', content }, ...options });
+    this.push({ type: 'user', parent_tool_use_id: null, message: { role: 'user', content }, ...options });
   }
+  push(message: SDKUserMessage): void { this.controller?.enqueue(message); }
   get closed() { return this.controller === undefined; }
   close(): void { this.controller?.close(); this.controller = undefined; }
   async *[Symbol.asyncIterator]() {
@@ -41,7 +42,7 @@ export class Inbox implements AsyncIterable<SDKUserMessage> {
 /** A turn continued after a bridge restart that then worked this long was not what brought the bridge down, so the count of restarts in a row starts again. */
 export const restartSettledMs = 10 * 60_000;
 /** The SDK's live usage query. Its name says it may change, so callers treat a missing or failing one as no answer. */
-export function liveUsage(query: Query): Promise<SDKControlGetUsageResponse> | undefined {
+export function liveUsage(query: Partial<Pick<Query, 'usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET'>>): Promise<SDKControlGetUsageResponse> | undefined {
   if (typeof query.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET !== 'function') return undefined;
   return withDeadline(query.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true }), 3000);
 }

@@ -1,15 +1,35 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import type { Options, Query, SDKSessionInfo, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
+import type { Options, Query, SDKMessage, SDKSessionInfo, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import { claudeSdkModule } from './claude-query.js';
 import type { ClaudeSdkConfig } from './harness-config.js';
 
 export const claudeSdkHarness = { id: 'claude-sdk', name: 'Claude Code SDK' } as const;
 
+/** The controls of a running `query()` this harness uses, so a query run by `diswarm claude-host` can stand in for one. */
+export type SessionQuery = AsyncIterable<SDKMessage> & Pick<Query, 'interrupt' | 'setModel' | 'setPermissionMode' | 'applyFlagSettings'
+  | 'supportedModels' | 'supportedCommands' | 'getContextUsage' | 'close'> & Partial<Pick<Query, 'usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET'>>;
+
+/** What the host had of a query when the bridge attached to it: whether it was already running, and the messages it was sent. */
+export interface Attached { attached: boolean; received: Set<string> }
+
+/** Queries that run in `diswarm claude-host` and outlive the bridge. */
+export interface HostedQueries {
+  start(): void;
+  stop(): void;
+  /** The session keys the host runs a query for now. */
+  running(): Promise<Set<string>>;
+  /** Stop following a query and leave it running in the host. */
+  detach(query: SessionQuery): void;
+  opened(query: SessionQuery): Attached | undefined;
+}
+
 /** The subset of `@anthropic-ai/claude-agent-sdk` this harness uses. Tests supply a fake. */
 export interface ClaudeSdkPort {
-  query(prompt: AsyncIterable<SDKUserMessage>, options: Options): Promise<Query>;
+  /** `key` names the Diswarm session, which a host uses to find a query it already runs. */
+  query(prompt: AsyncIterable<SDKUserMessage>, options: Options, key: string): Promise<SessionQuery>;
+  host?: HostedQueries;
   listSessions(options: { limit: number }): Promise<SDKSessionInfo[]>;
   /** True when another live Claude process has this session open. */
   openElsewhere(sessionId: string): Promise<boolean>;

@@ -124,6 +124,14 @@ export class PermissionRelay {
     return entry.answer(response);
   }
 
+  /** Close the request with this id, which Claude Code withdrew. Its card can be from an earlier bridge of the same epoch. */
+  withdraw(id: string): void {
+    const approval = this.store.resolveApproval(this.epoch, id);
+    if (!approval) return;
+    this.open.get(approval.token)?.cancel('The request was cancelled.');
+    expireLinkedApproval(this.store, approval.token);
+  }
+
   end(reason: string): void {
     for (const entry of this.open.values()) entry.cancel(reason);
   }

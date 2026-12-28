@@ -136,7 +136,7 @@ Yes. Set `harnesses.codex.enabled` to `false` and configure `harnesses.claudeSdk
 
 ### What happens to a running turn when Diswarm restarts?
 
-Codex keeps working if its daemon runs separately. The post catches up on reconnect. Claude Code stops. Set `autoContinueAfterRestart` to resume.
+Codex keeps working if its daemon runs separately, and Claude Code with `claudeSdk.host`. The post catches up on reconnect.
 
 ## Documentation
 

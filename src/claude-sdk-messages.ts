@@ -70,6 +70,11 @@ function namedUuids(message: object): string[] {
   return Array.isArray(named) ? named.filter((u): u is string => typeof u === 'string') : [];
 }
 
+/** A card a message starts is keyed by the message's uuid, so a bridge that replays the turn from a Claude host finds the same card. */
+function messageKey(message: object): string {
+  return 'uuid' in message && typeof message.uuid === 'string' && message.uuid ? message.uuid : crypto.randomUUID();
+}
+
 function onFallback(ctx: HandlerContext, live: Live, message: SystemOf<'model_refusal_fallback'>, binding: Binding | undefined): void {
   const fallback = message.fallback_model;
   if (message.scope === 'local' || !binding || !fallback) return;
@@ -86,7 +91,7 @@ function onInit(ctx: HandlerContext, live: Live, message: SystemOf<'init'>, bind
   live.turn = named.filter(u => live.pending.has(u));
   if (!named.length && binding) {
     // Claude started this turn by itself, for example when a background task it left running finished.
-    const own = crypto.randomUUID();
+    const own = messageKey(message);
     live.pending.set(own, { kind: 'input', inputId: bridgeTurn + 'own-' + own });
     live.turn = [own];
     ctx.core.publish(binding, bridgeTurn + 'own-' + own, { status: 'working', text: 'Working…' });
@@ -221,11 +226,12 @@ function finishAgent(ctx: HandlerContext, live: Live, binding: Binding, block: T
     : { status: 'complete', text: agentReport(report), agent });
 }
 
-function onToolResults(ctx: HandlerContext, live: Live, content: UserBlocks, binding: Binding): void {
+function onToolResults(ctx: HandlerContext, live: Live, results: { content: UserBlocks; key: string }, binding: Binding): void {
+  const { content } = results;
   const blocked = content.some(b => b.type === 'text' && typeof b.text === 'string' && b.text.startsWith(stopHookFeedback));
   if (blocked && live.said.trim()) {
     // The turn carries on, so without a card of its own the answer Claude gave would go unseen. A Codex goal posts each turn's answer.
-    ctx.core.publish(binding, bridgeTurn + 'report-' + crypto.randomUUID(), { status: 'complete', text: live.said.trim() });
+    ctx.core.publish(binding, bridgeTurn + 'report-' + results.key, { status: 'complete', text: live.said.trim() });
   }
   if (blocked) live.commentary = '';
   live.said = '';
@@ -249,7 +255,7 @@ function onUser(ctx: HandlerContext, live: Live, message: Message<'user'>, bindi
   const read = replayUuid(message);
   if (read && live.pending.get(read)?.kind === 'input') { onReplay(ctx, live, read, binding); return; }
   const content = userContent(message);
-  if (message.parent_tool_use_id === null && Array.isArray(content)) { onToolResults(ctx, live, content, binding); return; }
+  if (message.parent_tool_use_id === null && Array.isArray(content)) { onToolResults(ctx, live, { content, key: messageKey(message) }, binding); return; }
   if (typeof content !== 'string') return;
   // A local slash command such as `/compact` reports here and ends with an empty result.
   const output = /<local-command-stdout>([\s\S]*?)<\/local-command-stdout>/.exec(content)?.[1]?.trim();
